@@ -1,0 +1,72 @@
+package com.creneaulibre.backend;
+
+import static com.creneaulibre.backend.FixedClockConfig.NOW;
+
+import com.creneaulibre.backend.domain.Clinic;
+import com.creneaulibre.backend.domain.NotifyChannel;
+import com.creneaulibre.backend.domain.OfferStatus;
+import com.creneaulibre.backend.domain.Service;
+import com.creneaulibre.backend.domain.Slot;
+import com.creneaulibre.backend.domain.SlotOffer;
+import com.creneaulibre.backend.domain.SlotStatus;
+import com.creneaulibre.backend.domain.WaitlistEntry;
+import com.creneaulibre.backend.repository.ClinicRepository;
+import com.creneaulibre.backend.repository.ServiceRepository;
+import com.creneaulibre.backend.repository.SlotOfferRepository;
+import com.creneaulibre.backend.repository.SlotRepository;
+import com.creneaulibre.backend.repository.WaitlistEntryRepository;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+import org.springframework.boot.test.context.TestComponent;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/** Jeux de données validés (commit) en base : les tests n'ouvrent pas de transaction englobante. */
+@TestComponent
+public class TestData {
+
+    public static final Instant STARTS_AT = Instant.parse("2027-01-15T14:30:00Z");
+
+    private final ClinicRepository clinics;
+    private final ServiceRepository services;
+    private final WaitlistEntryRepository entries;
+    private final SlotRepository slots;
+    private final SlotOfferRepository offers;
+    private final JdbcTemplate jdbc;
+
+    public TestData(ClinicRepository clinics, ServiceRepository services, WaitlistEntryRepository entries,
+            SlotRepository slots, SlotOfferRepository offers, JdbcTemplate jdbc) {
+        this.clinics = clinics;
+        this.services = services;
+        this.entries = entries;
+        this.slots = slots;
+        this.offers = offers;
+        this.jdbc = jdbc;
+    }
+
+    /** Toutes les autres tables sont vidées par ON DELETE CASCADE. */
+    public void clear() {
+        jdbc.update("DELETE FROM clinics");
+    }
+
+    public Slot slot(SlotStatus status) {
+        Clinic clinic = clinics.save(new Clinic("Clinique Rosemont", "rosemont", "admin@rosemont.ca"));
+        Service service = services.save(new Service(clinic, "Nettoyage dentaire", 30));
+        return slots.save(new Slot(
+                clinic, service, "Dr. Tremblay", STARTS_AT, STARTS_AT.plus(Duration.ofMinutes(30)), status));
+    }
+
+    public SlotOffer pendingOffer(Slot slot, String patientName) {
+        return offer(slot, patientName, OfferStatus.PENDING, NOW.plus(Duration.ofMinutes(15)));
+    }
+
+    public SlotOffer offer(Slot slot, String patientName, OfferStatus status, Instant expiresAt) {
+        WaitlistEntry entry = entries.save(new WaitlistEntry(slot.getClinic(), slot.getService(), patientName,
+                "patient@example.com", null, NotifyChannel.EMAIL));
+        return offers.save(new SlotOffer(slot, entry, newToken(), status, expiresAt, NOW.minusSeconds(60)));
+    }
+
+    public static String newToken() {
+        return (UUID.randomUUID().toString() + UUID.randomUUID()).replace("-", "");
+    }
+}
