@@ -1,0 +1,17 @@
+# Tests autonomes : H2 en mémoire, en mode MySQL. La migration V1 y est appliquée telle quelle.
+#   MODE=MySQL                         -> ENUM, INDEX en ligne, ON UPDATE CURRENT_TIMESTAMP
+#   DATABASE_TO_LOWER / CASE_INSENSITIVE_IDENTIFIERS -> noms de tables et colonnes comme sous MySQL
+#   LOCK_TIMEOUT                       -> laisse les transactions concurrentes attendre le verrou
+#   TIME ZONE=UTC                      -> CURRENT_TIMESTAMP en UTC, comme la session MySQL
+#
+# Pour lancer les mêmes tests sur un vrai MySQL 8 (base DÉDIÉE : les tests en effacent les données) :
+#   TEST_DB_URL='jdbc:mysql://localhost:3306/creneaulibre_test?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true' \
+#   TEST_DB_USERNAME=... TEST_DB_PASSWORD=... mvn -B test
+spring:
+  datasource:
+    url: ${TEST_DB_URL:jdbc:h2:mem:creneaulibre;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;LOCK_TIMEOUT=10000;DB_CLOSE_DELAY=-1;TIME ZONE=UTC}
+    username: ${TEST_DB_USERNAME:sa}
+    password: ${TEST_DB_PASSWORD:}
+    hikari:
+      # Au moins une connexion par thread du test de concurrence.
+      maximum-pool-size: 20
