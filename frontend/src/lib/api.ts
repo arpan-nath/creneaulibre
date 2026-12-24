@@ -1,0 +1,175 @@
+import type {
+  ApiErrorCode,
+  AuthResponse,
+  CancelSlotResponse,
+  ClaimOfferResponse,
+  CreateSlotRequest,
+  CreateWaitlistEntryRequest,
+  HealthResponse,
+  LoginRequest,
+  PublicOfferResponse,
+  RegisterRequest,
+  SlotDto,
+  SlotStatus,
+  WaitlistEntryDto,
+} from "@/types/api";
+
+const BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080/api"
+).replace(/\/+$/, "");
+
+export class ApiError extends Error {
+  /** Statut HTTP, ou 0 si aucune réponse n'a été reçue (erreur réseau). */
+  readonly status: number;
+  readonly code: ApiErrorCode | null;
+
+  constructor(
+    status: number,
+    code: ApiErrorCode | null,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+interface RequestOptions {
+  method?: "GET" | "POST";
+  body?: unknown;
+  jwt?: string;
+  cache?: RequestCache;
+  signal?: AbortSignal;
+}
+
+async function toApiError(response: Response): Promise<ApiError> {
+  let code: string | null = null;
+  let message = `Request failed with status ${response.status}`;
+  try {
+    const body: unknown = await response.json();
+    if (typeof body === "object" && body !== null) {
+      if ("code" in body && typeof body.code === "string") code = body.code;
+      if ("message" in body && typeof body.message === "string") {
+        message = body.message;
+      }
+    }
+  } catch {
+    // Corps absent ou non JSON : on garde le message générique.
+  }
+  return new ApiError(response.status, code, message);
+}
+
+async function request<T>(
+  path: string,
+  { method = "GET", body, jwt, cache, signal }: RequestOptions = {},
+): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (jwt) headers.Authorization = `Bearer ${jwt}`;
+
+  let response: Response;
+  try {
+    response = await fetch(`${BASE_URL}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache,
+      signal,
+    });
+  } catch (cause) {
+    throw new ApiError(0, null, "Network error", { cause });
+  }
+
+  if (!response.ok) throw await toApiError(response);
+
+  try {
+    return (await response.json()) as T;
+  } catch (cause) {
+    throw new ApiError(response.status, null, "Invalid JSON response", {
+      cause,
+    });
+  }
+}
+
+// Santé
+export function getHealth(): Promise<HealthResponse> {
+  return request("/health");
+}
+
+// Authentification
+export function registerClinic(body: RegisterRequest): Promise<AuthResponse> {
+  return request("/auth/register", { method: "POST", body });
+}
+
+export function loginClinic(body: LoginRequest): Promise<AuthResponse> {
+  return request("/auth/login", { method: "POST", body });
+}
+
+// Offres publiques
+export function getPublicOffer(
+  token: string,
+  signal?: AbortSignal,
+): Promise<PublicOfferResponse> {
+  return request(`/public/offers/${encodeURIComponent(token)}`, {
+    cache: "no-store",
+    signal,
+  });
+}
+
+export function claimOffer(token: string): Promise<ClaimOfferResponse> {
+  return request(`/public/offers/${encodeURIComponent(token)}/claim`, {
+    method: "POST",
+    cache: "no-store",
+  });
+}
+
+// Créneaux (JWT)
+export function listSlots(
+  jwt: string,
+  clinicId: number,
+  status?: SlotStatus,
+): Promise<SlotDto[]> {
+  const query = status ? `?status=${status}` : "";
+  return request(`/clinics/${clinicId}/slots${query}`, { jwt });
+}
+
+export function createSlot(
+  jwt: string,
+  clinicId: number,
+  body: CreateSlotRequest,
+): Promise<SlotDto> {
+  return request(`/clinics/${clinicId}/slots`, { method: "POST", body, jwt });
+}
+
+export function cancelSlot(
+  jwt: string,
+  clinicId: number,
+  slotId: number,
+): Promise<CancelSlotResponse> {
+  return request(`/clinics/${clinicId}/slots/${slotId}/cancel`, {
+    method: "POST",
+    jwt,
+  });
+}
+
+// Liste d'attente (JWT)
+export function listWaitlist(
+  jwt: string,
+  clinicId: number,
+): Promise<WaitlistEntryDto[]> {
+  return request(`/clinics/${clinicId}/waitlist`, { jwt });
+}
+
+export function createWaitlistEntry(
+  jwt: string,
+  clinicId: number,
+  body: CreateWaitlistEntryRequest,
+): Promise<WaitlistEntryDto> {
+  return request(`/clinics/${clinicId}/waitlist`, {
+    method: "POST",
+    body,
+    jwt,
+  });
+}
