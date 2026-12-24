@@ -19,23 +19,28 @@ type ClaimState =
   | {
       kind: "confirmed";
       offer: PublicOfferResponse;
-      claim: ClaimOfferResponse;
+      /** Absent si la confirmation vient du GET et non du POST. */
+      claim?: ClaimOfferResponse;
     }
-  /** alreadyClaimed : le GET indique que cette offre même a été réclamée. */
-  | { kind: "taken"; alreadyClaimed: boolean }
+  | { kind: "taken" }
   | { kind: "expired" }
   | { kind: "notFound" }
   | { kind: "loadError" }
   | { kind: "claimError"; offer: PublicOfferResponse };
 
+/**
+ * Le token est propre à un patient : CLAIMED signifie que ce patient a obtenu
+ * le créneau, SUPERSEDED qu'un autre l'a pris.
+ */
 function fromOffer(offer: PublicOfferResponse): ClaimState {
   switch (offer.status) {
     case "PENDING":
       return { kind: "ready", offer };
     case "CLAIMED":
-      return { kind: "taken", alreadyClaimed: true };
-    case "EXPIRED":
+      return { kind: "confirmed", offer };
     case "SUPERSEDED":
+      return { kind: "taken" };
+    case "EXPIRED":
       return { kind: "expired" };
     default:
       return { kind: "loadError" };
@@ -45,10 +50,20 @@ function fromOffer(offer: PublicOfferResponse): ClaimState {
 function fromError(error: unknown, fallback: ClaimState): ClaimState {
   if (error instanceof ApiError) {
     if (error.status === 404) return { kind: "notFound" };
-    if (error.status === 409) return { kind: "taken", alreadyClaimed: false };
+    if (error.status === 409) return { kind: "taken" };
     if (error.status === 410) return { kind: "expired" };
   }
   return fallback;
+}
+
+/**
+ * Seuls 404 et 410 sont des refus certains. Tout autre échec, 409 compris,
+ * peut suivre une réclamation réussie dont la réponse s'est perdue.
+ */
+function isDefiniteRefusal(error: unknown): boolean {
+  return (
+    error instanceof ApiError && (error.status === 404 || error.status === 410)
+  );
 }
 
 export function ClaimOffer({ token }: { token: string }) {
@@ -64,12 +79,14 @@ export function ClaimOffer({ token }: { token: string }) {
     if (claimStartedRef.current) return;
 
     const controller = new AbortController();
+    // Une réponse tardive ne doit pas écraser une réclamation commencée.
+    const isStale = () => controller.signal.aborted || claimStartedRef.current;
     getPublicOffer(token, controller.signal).then(
       (offer) => {
-        if (!controller.signal.aborted) setState(fromOffer(offer));
+        if (!isStale()) setState(fromOffer(offer));
       },
       (error: unknown) => {
-        if (!controller.signal.aborted) {
+        if (!isStale()) {
           setState(fromError(error, { kind: "loadError" }));
         }
       },
@@ -88,12 +105,40 @@ export function ClaimOffer({ token }: { token: string }) {
     setState({ kind: "claiming", offer });
     try {
       const result = await claimOffer(token);
-      setState({ kind: "confirmed", offer, claim: result });
+      if (result?.status === "CLAIMED") {
+        setState({ kind: "confirmed", offer, claim: result });
+        return;
+      }
     } catch (error) {
-      const next = fromError(error, { kind: "claimError", offer });
-      if (next.kind === "claimError") claimStartedRef.current = false;
-      setState(next);
+      if (isDefiniteRefusal(error)) {
+        setState(fromError(error, { kind: "claimError", offer }));
+        return;
+      }
     }
+    await reconcile(offer);
+  }
+
+  /** Relit l'offre pour connaître l'issue réelle. Le verrou doit être pris. */
+  async function reconcile(offer: PublicOfferResponse) {
+    let next: ClaimState = { kind: "claimError", offer };
+    try {
+      const current = fromOffer(await getPublicOffer(token));
+      if (current.kind !== "loadError") next = current;
+    } catch {
+      // Issue toujours inconnue : ne rien affirmer, proposer de réessayer.
+    }
+    if (next.kind === "ready" || next.kind === "claimError") {
+      claimStartedRef.current = false;
+    }
+    setState(next);
+  }
+
+  /** Vérifie d'abord l'issue : le POST n'est renvoyé que si l'offre est libre. */
+  function retryClaim(offer: PublicOfferResponse) {
+    if (claimStartedRef.current) return;
+    claimStartedRef.current = true;
+    setState({ kind: "claiming", offer });
+    void reconcile(offer);
   }
 
   switch (state.kind) {
@@ -134,7 +179,13 @@ export function ClaimOffer({ token }: { token: string }) {
             title={t.claim.confirmedTitle}
             text={t.claim.confirmedText}
           >
-            <OfferDetails offer={{ ...state.offer, ...pickClaim(state.claim) }} />
+            <OfferDetails
+              offer={
+                state.claim
+                  ? { ...state.offer, ...pickClaim(state.claim) }
+                  : state.offer
+              }
+            />
           </StatusPanel>
         </ClaimCard>
       );
@@ -145,11 +196,7 @@ export function ClaimOffer({ token }: { token: string }) {
           <StatusPanel
             tone="taken"
             title={t.claim.takenTitle}
-            text={
-              state.alreadyClaimed
-                ? t.claim.alreadyClaimedText
-                : t.claim.takenText
-            }
+            text={t.claim.takenText}
           />
         </ClaimCard>
       );
@@ -192,7 +239,7 @@ export function ClaimOffer({ token }: { token: string }) {
             <button
               type="button"
               onClick={() =>
-                state.kind === "loadError" ? retryLoad() : claim(state.offer)
+                state.kind === "loadError" ? retryLoad() : retryClaim(state.offer)
               }
               className={`${primaryButton} mt-6 w-full`}
             >

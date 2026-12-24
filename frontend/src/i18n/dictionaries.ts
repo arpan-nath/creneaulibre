@@ -80,8 +80,6 @@ const fr = {
     takenTitle: "Ce créneau est déjà pris",
     takenText:
       "Une autre personne a été plus rapide. Vous n'avez rien à faire.",
-    alreadyClaimedText:
-      "Ce créneau a déjà été réclamé avec ce lien. Si c'était vous, votre rendez-vous tient toujours.",
     expiredTitle: "Cette offre a expiré",
     expiredText: "Ce lien ne permet plus de réclamer le créneau.",
     notFoundTitle: "Offre introuvable",
@@ -179,8 +177,6 @@ const en: Dictionary = {
     confirmedText: "The slot is yours. Make a note of the date and time.",
     takenTitle: "This slot is already taken",
     takenText: "Someone else was faster. There is nothing you need to do.",
-    alreadyClaimedText:
-      "This slot was already claimed with this link. If that was you, your appointment still stands.",
     expiredTitle: "This offer has expired",
     expiredText: "This link can no longer be used to claim the slot.",
     notFoundTitle: "Offer not found",
