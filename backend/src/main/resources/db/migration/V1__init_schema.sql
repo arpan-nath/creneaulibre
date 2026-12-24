@@ -1,0 +1,75 @@
+CREATE TABLE clinics (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  name VARCHAR(150) NOT NULL,
+  slug VARCHAR(100) NOT NULL UNIQUE,
+  timezone VARCHAR(64) NOT NULL DEFAULT 'America/Toronto',
+  contact_email VARCHAR(255) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE users (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  clinic_id BIGINT NOT NULL,
+  email VARCHAR(255) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  role ENUM('OWNER', 'STAFF') NOT NULL DEFAULT 'OWNER',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_users_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
+);
+
+CREATE TABLE services (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  clinic_id BIGINT NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  duration_minutes INT NOT NULL DEFAULT 30,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_services_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
+);
+
+CREATE TABLE waitlist_entries (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  clinic_id BIGINT NOT NULL,
+  service_id BIGINT NOT NULL,
+  patient_name VARCHAR(150) NOT NULL,
+  patient_email VARCHAR(255),
+  patient_phone VARCHAR(32),
+  notify_channel ENUM('EMAIL', 'SMS', 'BOTH') NOT NULL DEFAULT 'EMAIL',
+  status ENUM('WAITING', 'NOTIFIED', 'CLAIMED', 'CANCELLED') NOT NULL DEFAULT 'WAITING',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_waitlist_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
+  CONSTRAINT fk_waitlist_service FOREIGN KEY (service_id) REFERENCES services(id) ON DELETE CASCADE,
+  INDEX idx_waitlist_match (clinic_id, service_id, status, created_at)
+);
+
+CREATE TABLE slots (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  clinic_id BIGINT NOT NULL,
+  service_id BIGINT NOT NULL,
+  practitioner_name VARCHAR(150) NOT NULL,
+  starts_at DATETIME NOT NULL,
+  ends_at DATETIME NOT NULL,
+  status ENUM('BOOKED', 'OPEN', 'CLAIMED', 'EXPIRED') NOT NULL DEFAULT 'BOOKED',
+  claimed_by_entry_id BIGINT NULL,
+  version BIGINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_slots_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
+  CONSTRAINT fk_slots_service FOREIGN KEY (service_id) REFERENCES services(id) ON DELETE CASCADE,
+  CONSTRAINT fk_slots_claimed_entry FOREIGN KEY (claimed_by_entry_id) REFERENCES waitlist_entries(id) ON DELETE SET NULL,
+  INDEX idx_slots_clinic_status (clinic_id, status, starts_at)
+);
+
+CREATE TABLE slot_offers (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  slot_id BIGINT NOT NULL,
+  waitlist_entry_id BIGINT NOT NULL,
+  token CHAR(64) NOT NULL UNIQUE,
+  status ENUM('PENDING', 'CLAIMED', 'EXPIRED', 'SUPERSEDED') NOT NULL DEFAULT 'PENDING',
+  expires_at DATETIME NOT NULL,
+  sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  claimed_at DATETIME NULL,
+  CONSTRAINT fk_offers_slot FOREIGN KEY (slot_id) REFERENCES slots(id) ON DELETE CASCADE,
+  CONSTRAINT fk_offers_entry FOREIGN KEY (waitlist_entry_id) REFERENCES waitlist_entries(id) ON DELETE CASCADE,
+  INDEX idx_offers_slot_status (slot_id, status),
+  INDEX idx_offers_expiry (status, expires_at)
+);
