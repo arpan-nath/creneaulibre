@@ -3,12 +3,14 @@ import type {
   AuthResponse,
   CancelSlotResponse,
   ClaimOfferResponse,
+  CreateServiceRequest,
   CreateSlotRequest,
   CreateWaitlistEntryRequest,
   HealthResponse,
   LoginRequest,
   PublicOfferResponse,
   RegisterRequest,
+  ServiceDto,
   SlotDto,
   SlotStatus,
   WaitlistEntryDto,
@@ -163,32 +165,64 @@ export function claimOffer(token: string): Promise<ClaimOfferResponse> {
   });
 }
 
+// Services (JWT)
+export function getServices(
+  jwt: string,
+  clinicId: number,
+  signal?: AbortSignal,
+): Promise<ServiceDto[]> {
+  return request(`/clinics/${clinicId}/services`, { jwt, signal });
+}
+
+export function createService(
+  jwt: string,
+  clinicId: number,
+  body: CreateServiceRequest,
+  signal?: AbortSignal,
+): Promise<ServiceDto> {
+  return request(`/clinics/${clinicId}/services`, {
+    method: "POST",
+    body,
+    jwt,
+    signal,
+  });
+}
+
 // Créneaux (JWT)
 export function listSlots(
   jwt: string,
   clinicId: number,
   status?: SlotStatus,
+  signal?: AbortSignal,
 ): Promise<SlotDto[]> {
   const query = status ? `?status=${status}` : "";
-  return request(`/clinics/${clinicId}/slots${query}`, { jwt });
+  return request(`/clinics/${clinicId}/slots${query}`, { jwt, signal });
 }
 
 export function createSlot(
   jwt: string,
   clinicId: number,
   body: CreateSlotRequest,
+  signal?: AbortSignal,
 ): Promise<SlotDto> {
-  return request(`/clinics/${clinicId}/slots`, { method: "POST", body, jwt });
+  return request(`/clinics/${clinicId}/slots`, {
+    method: "POST",
+    body,
+    jwt,
+    signal,
+  });
 }
 
 export function cancelSlot(
   jwt: string,
   clinicId: number,
   slotId: number,
+  signal?: AbortSignal,
 ): Promise<CancelSlotResponse> {
   return request(`/clinics/${clinicId}/slots/${slotId}/cancel`, {
     method: "POST",
     jwt,
+    signal,
   });
 }
 
@@ -196,18 +230,21 @@ export function cancelSlot(
 export function listWaitlist(
   jwt: string,
   clinicId: number,
+  signal?: AbortSignal,
 ): Promise<WaitlistEntryDto[]> {
-  return request(`/clinics/${clinicId}/waitlist`, { jwt });
+  return request(`/clinics/${clinicId}/waitlist`, { jwt, signal });
 }
 
 export function createWaitlistEntry(
   jwt: string,
   clinicId: number,
   body: CreateWaitlistEntryRequest,
+  signal?: AbortSignal,
 ): Promise<WaitlistEntryDto> {
   return request(`/clinics/${clinicId}/waitlist`, {
     method: "POST",
     body,
     jwt,
+    signal,
   });
 }

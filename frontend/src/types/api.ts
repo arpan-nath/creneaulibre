@@ -1,4 +1,4 @@
-/** Types alignés sur docs/API_CONTRACT.md (v1). */
+/** Types alignés sur docs/API_CONTRACT.md (v1.1). */
 
 /** Date ISO-8601 UTC, ex. "2027-01-15T14:30:00Z". */
 export type IsoDateString = string;
@@ -26,13 +26,22 @@ export interface AuthResponse {
   email: string;
 }
 
-// 3. Créneaux
+// 3. Services
+export interface ServiceDto {
+  id: number;
+  clinicId: number;
+  name: string;
+  durationMinutes: number;
+}
+
+export interface CreateServiceRequest {
+  name: string;
+  durationMinutes: number;
+}
+
+// 4. Créneaux
 export type SlotStatus = "BOOKED" | "OPEN" | "CLAIMED" | "EXPIRED";
 
-/**
- * Le contrat ne détaille pas les champs de SlotDto : ils sont déduits de la
- * table `slots` (docs/SCHEMA.sql) et restent à confirmer avec le backend.
- */
 export interface SlotDto {
   id: number;
   clinicId: number;
@@ -55,15 +64,11 @@ export interface CancelSlotResponse {
   offersSent: number;
 }
 
-// 4. Liste d'attente
+// 5. Liste d'attente
 export type NotifyChannel = "EMAIL" | "SMS" | "BOTH";
 
 export type WaitlistStatus = "WAITING" | "NOTIFIED" | "CLAIMED" | "CANCELLED";
 
-/**
- * Le contrat ne détaille pas les champs de WaitlistEntryDto : ils sont déduits
- * de la table `waitlist_entries` et restent à confirmer avec le backend.
- */
 export interface WaitlistEntryDto {
   id: number;
   clinicId: number;
@@ -85,7 +90,7 @@ export interface CreateWaitlistEntryRequest {
   notifyChannel: NotifyChannel;
 }
 
-// 5. Réclamation publique
+// 6. Réclamation publique
 export type OfferStatus = "PENDING" | "CLAIMED" | "EXPIRED" | "SUPERSEDED";
 
 export interface PublicOfferResponse {
@@ -110,7 +115,11 @@ export interface ClaimOfferResponse {
 export type KnownApiErrorCode =
   | "OFFER_NOT_FOUND"
   | "SLOT_ALREADY_CLAIMED"
-  | "OFFER_EXPIRED";
+  | "OFFER_EXPIRED"
+  | "INVALID_CREDENTIALS"
+  | "EMAIL_ALREADY_EXISTS"
+  | "CLINIC_SLUG_EXISTS"
+  | "WAITLIST_ENTRY_INELIGIBLE";
 
 /** `string & {}` accepte tout code tout en gardant l'autocomplétion. */
 export type ApiErrorCode = KnownApiErrorCode | (string & {});
