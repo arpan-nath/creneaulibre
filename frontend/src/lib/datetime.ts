@@ -10,6 +10,12 @@ const DATE: Intl.DateTimeFormatOptions = {
   month: "long",
   year: "numeric",
 };
+const COMPACT_DATE: Intl.DateTimeFormatOptions = {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+};
 const TIME: Intl.DateTimeFormatOptions = {
   hour: "numeric",
   minute: "2-digit",
@@ -45,4 +51,76 @@ export function formatTimeRange(
 ): string {
   const start = format(startIso, lang, { ...TIME, timeZoneName: undefined });
   return `${start} – ${format(endIso, lang, TIME)}`;
+}
+
+/** Date abrégée et heures, ex. « ven. 15 janv. 2027, 9 h 30 – 10 h 00 HNE ». */
+export function formatCompactRange(
+  startIso: IsoDateString,
+  endIso: IsoDateString,
+  lang: Lang,
+): string {
+  const day = (iso: IsoDateString) => format(iso, lang, COMPACT_DATE);
+  if (day(startIso) === day(endIso)) {
+    return `${day(startIso)}, ${formatTimeRange(startIso, endIso, lang)}`;
+  }
+  const start = format(startIso, lang, { ...TIME, timeZoneName: undefined });
+  return `${day(startIso)}, ${start} – ${day(endIso)}, ${format(endIso, lang, TIME)}`;
+}
+
+const WALL_CLOCK = new Intl.DateTimeFormat("en-US", {
+  timeZone: TIME_ZONE,
+  hourCycle: "h23",
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "numeric",
+  second: "numeric",
+});
+
+/** Décalage de Toronto (heure locale − UTC), en ms, à un instant donné. */
+function torontoOffset(instant: number): number {
+  const parts: Partial<Record<Intl.DateTimeFormatPartTypes, number>> = {};
+  for (const { type, value } of WALL_CLOCK.formatToParts(instant)) {
+    parts[type] = Number(value);
+  }
+  const { year = 0, month = 1, day, hour, minute, second } = parts;
+  return Date.UTC(year, month - 1, day, hour, minute, second) - instant;
+}
+
+export type LocalTimeError = "invalid" | "nonexistent" | "ambiguous";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Convertit la valeur d'un champ datetime-local ("2027-01-15T09:30"), lue comme
+ * heure de Toronto, en ISO-8601 UTC. Au printemps une heure n'existe pas ; à
+ * l'automne une heure se répète et désigne deux instants : on refuse les deux.
+ */
+export function torontoLocalToUtc(
+  value: string,
+): { iso: IsoDateString } | { error: LocalTimeError } {
+  const local = /^[1-9]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}/.exec(value)?.[0];
+  // L'heure locale est d'abord lue comme si elle était en UTC.
+  const wall = local ? Date.parse(`${local}:00Z`) : NaN;
+  // La relecture écarte une date hors calendrier, comme le 31 février.
+  if (
+    Number.isNaN(wall) ||
+    new Date(wall).toISOString().slice(0, 16) !== local
+  ) {
+    return { error: "invalid" };
+  }
+
+  // Décalages en vigueur de part et d'autre d'un éventuel changement d'heure.
+  const offsets = new Set([
+    torontoOffset(wall - DAY_MS),
+    torontoOffset(wall + DAY_MS),
+  ]);
+  const instants = [...offsets]
+    .map((offset) => wall - offset)
+    .filter((instant) => instant + torontoOffset(instant) === wall);
+
+  if (instants.length === 0) return { error: "nonexistent" };
+  if (instants.length > 1) return { error: "ambiguous" };
+  return { iso: new Date(instants[0]).toISOString().replace(".000Z", "Z") };
 }

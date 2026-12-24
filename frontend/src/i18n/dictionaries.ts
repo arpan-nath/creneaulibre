@@ -2,6 +2,7 @@ const fr = {
   header: {
     home: "CréneauLibre, accueil",
     login: "Espace clinique",
+    dashboard: "Tableau de bord",
     language: "Langue",
   },
   home: {
@@ -52,16 +53,16 @@ const fr = {
     errorCredentials: "Courriel ou mot de passe incorrect.",
     errorEmailTaken:
       "Un compte existe déjà avec ce courriel. Connectez-vous plutôt.",
+    errorClinicTaken:
+      "Une clinique est déjà inscrite sous ce nom. Choisissez un autre nom, par exemple en ajoutant votre quartier ou votre ville.",
+    errorConflict:
+      "Ces informations sont déjà utilisées par un autre compte. Modifiez le nom de la clinique ou le courriel, ou connectez-vous.",
     errorInvalid:
       "Certaines informations ont été refusées. Vérifiez les champs et réessayez.",
     errorNetwork:
       "Impossible de joindre le serveur. Vérifiez votre connexion et réessayez.",
     errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
-    loginSuccess: "Vous êtes connecté",
-    registerSuccess: "Votre compte est créé",
-    successText: "Le tableau de bord de la clinique arrive bientôt.",
-    signedInAs: "Compte :",
-    backHome: "Retour à l'accueil",
+    redirecting: "Ouverture du tableau de bord…",
   },
   claim: {
     loading: "Chargement de votre offre…",
@@ -90,7 +91,101 @@ const fr = {
       "Impossible d'afficher votre offre. Vérifiez votre connexion et réessayez.",
     errorClaimText:
       "Nous n'avons pas pu confirmer la réservation. Vérifiez votre connexion et réessayez.",
+    unconfirmed:
+      "Votre tentative précédente n'a pas pu être confirmée. Le créneau est toujours offert : vous pouvez réessayer.",
     retry: "Réessayer",
+  },
+  dashboard: {
+    title: "Tableau de bord",
+    loading: "Chargement du tableau de bord…",
+    signedInAs: "Compte :",
+    logout: "Déconnexion",
+    refresh: "Actualiser",
+    refreshing: "Actualisation…",
+    refreshFailed:
+      "L'actualisation a échoué. Les listes affichées ne sont peut-être plus à jour.",
+    loadFailed:
+      "Impossible de charger le tableau de bord. Vérifiez votre connexion et réessayez.",
+    retry: "Réessayer",
+    sections: "Sections du tableau de bord",
+    slotsTab: "Créneaux",
+    waitlistTab: "Liste d'attente",
+    servicesTab: "Services",
+    service: "Service",
+    servicePlaceholder: "Choisir un service",
+    serviceFallback: "Service #{id}",
+    noServiceHint: "Ajoutez d'abord un service dans la section Services.",
+    optional: "facultatif",
+    required: "Ce champ est requis.",
+    errorSession: "Votre session a expiré. Reconnectez-vous.",
+    errorUncertain:
+      "Nous n'avons pas pu confirmer l'ajout. Vérifiez votre connexion, puis la liste avant de réessayer, pour éviter un doublon.",
+    errorInvalid:
+      "Certaines informations ont été refusées. Vérifiez les champs et réessayez.",
+    errorConflict:
+      "Cet ajout entre en conflit avec des données existantes. Vérifiez la liste et réessayez.",
+    errorIneligible:
+      "Ce patient ne peut pas être ajouté à la liste d'attente pour ce service.",
+    errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
+    filterLabel: "Filtrer par statut",
+    filterAll: "Tous",
+    slotBooked: "Réservé",
+    slotOpen: "Libre",
+    slotClaimed: "Repris",
+    slotExpired: "Expiré",
+    slotsEmpty: "Aucun créneau pour l'instant.",
+    slotsEmptyFilter: "Aucun créneau avec ce statut.",
+    addSlot: "Ajouter un créneau",
+    addingSlot: "Ajout du créneau…",
+    slotAdded: "Le créneau est ajouté.",
+    practitioner: "Praticien",
+    startsAt: "Début",
+    endsAt: "Fin",
+    timeZoneHint:
+      "Heure de Toronto (heure de l'Est), quel que soit le fuseau de votre appareil.",
+    timeInvalid: "Entrez une date et une heure valides.",
+    timeNonexistent:
+      "Cette heure n'existe pas à Toronto : l'horloge avance d'une heure ce jour-là. Choisissez une autre heure.",
+    timeAmbiguous:
+      "Cette heure survient deux fois à Toronto : l'horloge recule d'une heure ce jour-là. Choisissez une autre heure.",
+    endBeforeStart: "La fin doit être après le début.",
+    cancelSlot: "Annuler le rendez-vous",
+    cancelling: "Annulation…",
+    cancelDone: "Rendez-vous annulé : {details}.",
+    offersNone: "Aucune offre envoyée : personne n'attend pour ce service.",
+    offersOne: "{count} offre envoyée à la liste d'attente.",
+    offersMany: "{count} offres envoyées à la liste d'attente.",
+    cancelConflict:
+      "Ce rendez-vous ne peut plus être annulé. Vérifiez son statut dans la liste.",
+    cancelUncertain:
+      "Nous n'avons pas pu confirmer l'annulation. Vérifiez votre connexion, puis le statut du créneau avant de réessayer.",
+    waitlistEmpty: "Personne n'est en attente pour l'instant.",
+    waitlistWaiting: "En attente",
+    waitlistNotified: "Prévenu",
+    waitlistClaimed: "Créneau obtenu",
+    waitlistCancelled: "Annulé",
+    addEntry: "Ajouter un patient",
+    addingEntry: "Ajout du patient…",
+    entryAdded: "Le patient est ajouté à la liste d'attente.",
+    patientName: "Nom du patient",
+    channel: "Prévenir par",
+    channelSummary: "Prévenir par : {channel}",
+    channelEmail: "Courriel",
+    channelSms: "SMS",
+    channelBoth: "Courriel et SMS",
+    email: "Courriel",
+    phone: "Téléphone",
+    emailInvalid: "Entrez un courriel valide, par exemple nom@exemple.ca.",
+    phoneInvalid:
+      "Entrez un numéro valide, par exemple 514 555-0199, ou avec l'indicatif du pays, comme +33 1 23 45 67 89.",
+    servicesEmpty: "Aucun service pour l'instant.",
+    addService: "Ajouter un service",
+    addingService: "Ajout du service…",
+    serviceAdded: "Le service est ajouté.",
+    serviceName: "Nom du service",
+    duration: "Durée en minutes",
+    durationInvalid: "Entrez un nombre entier de minutes supérieur à 0.",
+    minutes: "{count} min",
   },
 };
 
@@ -100,6 +195,7 @@ const en: Dictionary = {
   header: {
     home: "CréneauLibre, home",
     login: "Clinic sign-in",
+    dashboard: "Dashboard",
     language: "Language",
   },
   home: {
@@ -150,16 +246,16 @@ const en: Dictionary = {
     errorCredentials: "Incorrect email or password.",
     errorEmailTaken:
       "An account already exists with this email. Sign in instead.",
+    errorClinicTaken:
+      "A clinic is already registered under this name. Choose another name, for example by adding your neighbourhood or city.",
+    errorConflict:
+      "This information is already used by another account. Change the clinic name or the email, or sign in.",
     errorInvalid:
       "Some of the information was rejected. Check the fields and try again.",
     errorNetwork:
       "Could not reach the server. Check your connection and try again.",
     errorGeneric: "Something went wrong. Try again in a moment.",
-    loginSuccess: "You are signed in",
-    registerSuccess: "Your account has been created",
-    successText: "The clinic dashboard is coming soon.",
-    signedInAs: "Account:",
-    backHome: "Back to home",
+    redirecting: "Opening the dashboard…",
   },
   claim: {
     loading: "Loading your offer…",
@@ -187,7 +283,100 @@ const en: Dictionary = {
       "We could not display your offer. Check your connection and try again.",
     errorClaimText:
       "We could not confirm the booking. Check your connection and try again.",
+    unconfirmed:
+      "Your previous attempt could not be confirmed. The slot is still being offered, so you can try again.",
     retry: "Try again",
+  },
+  dashboard: {
+    title: "Dashboard",
+    loading: "Loading the dashboard…",
+    signedInAs: "Account:",
+    logout: "Sign out",
+    refresh: "Refresh",
+    refreshing: "Refreshing…",
+    refreshFailed: "Refresh failed. The lists shown may be out of date.",
+    loadFailed:
+      "Could not load the dashboard. Check your connection and try again.",
+    retry: "Try again",
+    sections: "Dashboard sections",
+    slotsTab: "Slots",
+    waitlistTab: "Waitlist",
+    servicesTab: "Services",
+    service: "Service",
+    servicePlaceholder: "Choose a service",
+    serviceFallback: "Service #{id}",
+    noServiceHint: "Add a service in the Services section first.",
+    optional: "optional",
+    required: "This field is required.",
+    errorSession: "Your session has expired. Sign in again.",
+    errorUncertain:
+      "We could not confirm that this was added. Check your connection, then check the list before trying again, to avoid a duplicate.",
+    errorInvalid:
+      "Some of the information was rejected. Check the fields and try again.",
+    errorConflict:
+      "This conflicts with existing data. Check the list and try again.",
+    errorIneligible:
+      "This patient cannot be added to the waitlist for this service.",
+    errorGeneric: "Something went wrong. Try again in a moment.",
+    filterLabel: "Filter by status",
+    filterAll: "All",
+    slotBooked: "Booked",
+    slotOpen: "Open",
+    slotClaimed: "Claimed",
+    slotExpired: "Expired",
+    slotsEmpty: "No slots yet.",
+    slotsEmptyFilter: "No slots with this status.",
+    addSlot: "Add a slot",
+    addingSlot: "Adding slot…",
+    slotAdded: "The slot has been added.",
+    practitioner: "Practitioner",
+    startsAt: "Start",
+    endsAt: "End",
+    timeZoneHint:
+      "Toronto time (Eastern Time), whatever time zone your device uses.",
+    timeInvalid: "Enter a valid date and time.",
+    timeNonexistent:
+      "This time does not exist in Toronto: clocks go forward one hour that day. Choose another time.",
+    timeAmbiguous:
+      "This time occurs twice in Toronto: clocks go back one hour that day. Choose another time.",
+    endBeforeStart: "The end must be after the start.",
+    cancelSlot: "Cancel appointment",
+    cancelling: "Cancelling…",
+    cancelDone: "Appointment cancelled: {details}.",
+    offersNone: "No offers sent: nobody is waiting for this service.",
+    offersOne: "{count} offer sent to the waitlist.",
+    offersMany: "{count} offers sent to the waitlist.",
+    cancelConflict:
+      "This appointment can no longer be cancelled. Check its status in the list.",
+    cancelUncertain:
+      "We could not confirm the cancellation. Check your connection, then check the slot's status before trying again.",
+    waitlistEmpty: "Nobody is waiting right now.",
+    waitlistWaiting: "Waiting",
+    waitlistNotified: "Notified",
+    waitlistClaimed: "Got a slot",
+    waitlistCancelled: "Cancelled",
+    addEntry: "Add a patient",
+    addingEntry: "Adding patient…",
+    entryAdded: "The patient has been added to the waitlist.",
+    patientName: "Patient name",
+    channel: "Notify by",
+    channelSummary: "Notify by: {channel}",
+    channelEmail: "Email",
+    channelSms: "Text message",
+    channelBoth: "Email and text message",
+    email: "Email",
+    phone: "Phone",
+    emailInvalid: "Enter a valid email, for example name@example.com.",
+    phoneInvalid:
+      "Enter a valid number, for example 514-555-0199, or include the country code, such as +33 1 23 45 67 89.",
+    servicesEmpty: "No services yet.",
+    addService: "Add a service",
+    addingService: "Adding service…",
+    serviceAdded: "The service has been added.",
+    serviceName: "Service name",
+    duration: "Duration in minutes",
+    durationInvalid: "Enter a whole number of minutes greater than 0.",
+    minutes: "{count} min",
   },
 };
 

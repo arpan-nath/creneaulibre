@@ -1,0 +1,226 @@
+"use client";
+
+import { useLanguage } from "@/i18n/LanguageProvider";
+import { createWaitlistEntry } from "@/lib/api";
+import { EMAIL_PATTERN, normalizePhone } from "@/lib/validation";
+import type {
+  CreateWaitlistEntryRequest,
+  NotifyChannel,
+  WaitlistEntryDto,
+  WaitlistStatus,
+} from "@/types/api";
+import { FormAlert, FormStatus, SelectField, TextField } from "../fields";
+import { primaryButton } from "../styles";
+import {
+  Badge,
+  emptyList,
+  fill,
+  listItem,
+  PanelLayout,
+  ServiceSelect,
+  useAddForm,
+  useServiceName,
+  type BadgeTone,
+  type FieldErrors,
+  type MessageKey,
+  type PanelProps,
+  type Parsed,
+} from "./shared";
+
+type Field =
+  | "patientName"
+  | "notifyChannel"
+  | "patientEmail"
+  | "patientPhone"
+  | "serviceId";
+
+const INITIAL: Record<Field, string> = {
+  patientName: "",
+  notifyChannel: "EMAIL",
+  patientEmail: "",
+  patientPhone: "",
+  serviceId: "",
+};
+
+const CHANNELS: Record<NotifyChannel, MessageKey> = {
+  EMAIL: "channelEmail",
+  SMS: "channelSms",
+  BOTH: "channelBoth",
+};
+
+const STATUSES: Record<WaitlistStatus, { label: MessageKey; tone: BadgeTone }> =
+  {
+    WAITING: { label: "waitlistWaiting", tone: "neutral" },
+    NOTIFIED: { label: "waitlistNotified", tone: "warning" },
+    CLAIMED: { label: "waitlistClaimed", tone: "success" },
+    CANCELLED: { label: "waitlistCancelled", tone: "muted" },
+  };
+
+function parse(
+  values: Record<Field, string>,
+): Parsed<Field, CreateWaitlistEntryRequest> {
+  const errors: FieldErrors<Field> = {};
+  const notifyChannel = values.notifyChannel as NotifyChannel;
+  const patientName = values.patientName.trim();
+  const email = values.patientEmail.trim();
+  const phone = values.patientPhone.trim();
+  const normalizedPhone = normalizePhone(phone);
+
+  if (!patientName) errors.patientName = "required";
+  if (!email) {
+    if (notifyChannel !== "SMS") errors.patientEmail = "required";
+  } else if (!EMAIL_PATTERN.test(email)) errors.patientEmail = "emailInvalid";
+  if (!phone) {
+    if (notifyChannel !== "EMAIL") errors.patientPhone = "required";
+  } else if (!normalizedPhone) errors.patientPhone = "phoneInvalid";
+  if (!values.serviceId) errors.serviceId = "required";
+
+  if (Object.keys(errors).length > 0) return { errors };
+  const body: CreateWaitlistEntryRequest = {
+    serviceId: Number(values.serviceId),
+    patientName,
+    notifyChannel,
+    ...(email && { patientEmail: email }),
+    ...(normalizedPhone && { patientPhone: normalizedPhone }),
+  };
+  return { body };
+}
+
+interface WaitlistPanelProps extends PanelProps {
+  entries: WaitlistEntryDto[];
+  onSaved: (entry: WaitlistEntryDto) => void;
+}
+
+export function WaitlistPanel({ entries, ...props }: WaitlistPanelProps) {
+  const { t } = useLanguage();
+  const d = t.dashboard;
+  const serviceName = useServiceName(props.services);
+
+  return (
+    <PanelLayout
+      title={d.waitlistTab}
+      formId="waitlist-form"
+      formTitle={d.addEntry}
+      form={<WaitlistForm {...props} />}
+    >
+      {entries.length === 0 ? (
+        <p className={emptyList}>{d.waitlistEmpty}</p>
+      ) : (
+        <ul className="space-y-3">
+          {entries.map((entry) => {
+            const status = STATUSES[entry.status];
+            return (
+              <li key={entry.id} className={listItem}>
+                <div className="flex items-start justify-between gap-3">
+                  <p className="min-w-0 font-semibold break-words">
+                    {entry.patientName}
+                  </p>
+                  <Badge tone={status.tone} label={d[status.label]} />
+                </div>
+                <p className="mt-1 break-words text-stone-700">
+                  {serviceName(entry.serviceId)}
+                </p>
+                {entry.patientEmail && (
+                  <p className="mt-2 text-sm break-all text-stone-700">
+                    {entry.patientEmail}
+                  </p>
+                )}
+                {entry.patientPhone && (
+                  <p className="mt-1 text-sm text-stone-700 tabular-nums">
+                    {entry.patientPhone}
+                  </p>
+                )}
+                <p className="mt-2 text-sm text-stone-600">
+                  {fill(d.channelSummary, {
+                    channel: d[CHANNELS[entry.notifyChannel]],
+                  })}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </PanelLayout>
+  );
+}
+
+function WaitlistForm({
+  session,
+  services,
+  onError,
+  onSaved,
+}: Omit<WaitlistPanelProps, "entries">) {
+  const { t } = useLanguage();
+  const d = t.dashboard;
+  const form = useAddForm({
+    id: "waitlist",
+    initial: INITIAL,
+    parse,
+    submit: async (body) =>
+      onSaved(await createWaitlistEntry(session.token, session.clinicId, body)),
+    onError,
+  });
+  const channel = form.values.notifyChannel;
+  const emailRequired = channel !== "SMS";
+  const phoneRequired = channel !== "EMAIL";
+  const label = (text: string, required: boolean) =>
+    required ? text : `${text} (${d.optional})`;
+
+  return (
+    <form noValidate onSubmit={form.handleSubmit} className="space-y-5">
+      <TextField
+        {...form.field("patientName")}
+        label={d.patientName}
+        required
+        readOnly={form.pending}
+        maxLength={150}
+        autoComplete="off"
+      />
+      <SelectField
+        {...form.field("notifyChannel", ["patientEmail", "patientPhone"])}
+        label={d.channel}
+        required
+        disabled={form.pending}
+      >
+        {(Object.keys(CHANNELS) as NotifyChannel[]).map((value) => (
+          <option key={value} value={value}>
+            {d[CHANNELS[value]]}
+          </option>
+        ))}
+      </SelectField>
+      <TextField
+        {...form.field("patientEmail")}
+        label={label(d.email, emailRequired)}
+        type="email"
+        required={emailRequired}
+        readOnly={form.pending}
+        maxLength={255}
+        autoComplete="off"
+      />
+      <TextField
+        {...form.field("patientPhone")}
+        label={label(d.phone, phoneRequired)}
+        type="tel"
+        required={phoneRequired}
+        readOnly={form.pending}
+        maxLength={32}
+        autoComplete="off"
+      />
+      <ServiceSelect
+        {...form.field("serviceId")}
+        services={services}
+        required
+        disabled={form.pending}
+      />
+      <FormAlert message={form.formError && d[form.formError]} />
+      <button
+        type="submit"
+        disabled={form.pending}
+        className={`${primaryButton} w-full`}
+      >
+        {form.pending ? d.addingEntry : d.addEntry}
+      </button>
+      <FormStatus message={form.succeeded && d.entryAdded} />
+    </form>
+  );
+}

@@ -1,0 +1,142 @@
+import type {
+  InputHTMLAttributes,
+  ReactNode,
+  SelectHTMLAttributes,
+} from "react";
+
+const control =
+  "min-h-12 w-full min-w-0 rounded-lg border border-stone-500 bg-white px-3 text-base aria-invalid:border-red-700 disabled:bg-stone-100";
+
+interface FieldProps {
+  id: string;
+  name: string;
+  label: string;
+  hint?: string;
+  error?: string;
+  /** Identifiant d'une note partagée par plusieurs champs. */
+  describedBy?: string;
+  onChange: (value: string) => void;
+}
+
+function describe(
+  id: string,
+  note: string | undefined,
+  error: string | undefined,
+  describedBy: string | undefined,
+) {
+  const ids = [note && `${id}-note`, describedBy].filter(Boolean);
+  return {
+    "aria-invalid": error ? true : undefined,
+    "aria-describedby": ids.length > 0 ? ids.join(" ") : undefined,
+  };
+}
+
+function FieldLayout({
+  id,
+  label,
+  hint,
+  error,
+  children,
+}: Pick<FieldProps, "id" | "label" | "hint" | "error"> & {
+  children: ReactNode;
+}) {
+  const note = error ?? hint;
+  return (
+    <div className="min-w-0">
+      <label htmlFor={id} className="mb-1.5 block font-medium">
+        {label}
+      </label>
+      {children}
+      {note && (
+        <p
+          id={`${id}-note`}
+          className={`mt-1.5 text-sm ${error ? "text-red-700" : "text-stone-600"}`}
+        >
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export type TextFieldProps = FieldProps &
+  Omit<InputHTMLAttributes<HTMLInputElement>, keyof FieldProps>;
+
+export function TextField({
+  id,
+  name,
+  label,
+  hint,
+  error,
+  describedBy,
+  onChange,
+  ...input
+}: TextFieldProps) {
+  return (
+    <FieldLayout id={id} label={label} hint={hint} error={error}>
+      <input
+        {...input}
+        {...describe(id, error ?? hint, error, describedBy)}
+        id={id}
+        name={name}
+        onChange={(event) => onChange(event.target.value)}
+        className={control}
+      />
+    </FieldLayout>
+  );
+}
+
+export type SelectFieldProps = FieldProps &
+  Omit<SelectHTMLAttributes<HTMLSelectElement>, keyof FieldProps>;
+
+export function SelectField({
+  id,
+  name,
+  label,
+  hint,
+  error,
+  describedBy,
+  onChange,
+  children,
+  ...select
+}: SelectFieldProps) {
+  return (
+    <FieldLayout id={id} label={label} hint={hint} error={error}>
+      <select
+        {...select}
+        {...describe(id, error ?? hint, error, describedBy)}
+        id={id}
+        name={name}
+        onChange={(event) => onChange(event.target.value)}
+        className={control}
+      >
+        {children}
+      </select>
+    </FieldLayout>
+  );
+}
+
+/** Le conteneur reste dans la page pour que son contenu soit annoncé. */
+export function FormAlert({ message }: { message: ReactNode }) {
+  return (
+    <div role="alert">
+      {message && (
+        <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">
+          {message}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function FormStatus({ message }: { message: ReactNode }) {
+  return (
+    <div role="status">
+      {message && (
+        <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-900">
+          {message}
+        </p>
+      )}
+    </div>
+  );
+}
