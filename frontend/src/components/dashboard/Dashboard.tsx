@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import {
   useCallback,
   useEffect,
@@ -21,6 +20,7 @@ import type { ServiceDto, SlotDto, WaitlistEntryDto } from "@/types/api";
 import { FormAlert } from "../fields";
 import { LoadingCard, RequireSession } from "../RequireSession";
 import { card, primaryButton, secondaryButton } from "../styles";
+import { DashboardNav, RoleBadge } from "./DashboardNav";
 import { ServicesPanel } from "./ServicesPanel";
 import {
   isAuthError,
@@ -78,7 +78,7 @@ function ClinicDashboard({
 }: {
   auth: AuthenticatedState;
 }) {
-  const { clinicId, email } = session;
+  const { clinicId, email, role } = session;
   const { t } = useLanguage();
   const d = t.dashboard;
   const [data, setData] = useState<ClinicData | null>(null);
@@ -195,13 +195,11 @@ function ClinicDashboard({
         <div className="min-w-0">
           <h1 className="text-3xl font-bold tracking-tight">{d.title}</h1>
           <p className="mt-1 text-stone-700">
-            {d.signedInAs} <strong className="break-all">{email}</strong>
+            {d.signedInAs} <strong className="break-all">{email}</strong>{" "}
+            <RoleBadge role={role} />
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link href="/dashboard/billing" className={secondaryButton}>
-            {d.billing}
-          </Link>
           {data && (
             <button
               type="button"
@@ -222,6 +220,8 @@ function ClinicDashboard({
           </button>
         </div>
       </div>
+
+      <DashboardNav />
 
       <SubscriptionAlert session={session} paymentRequired={paymentRequired} />
 

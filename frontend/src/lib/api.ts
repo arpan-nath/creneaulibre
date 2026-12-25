@@ -1,20 +1,26 @@
 import type {
+  AcceptInvitationRequest,
   ApiErrorCode,
   AuthResponse,
   BillingPortalResponse,
   BillingStatusDto,
+  CalendarFeedDto,
+  CalendarImportIcsRequest,
+  CalendarImportIcsResponse,
   CancelSlotResponse,
   CheckoutSessionRequest,
   CheckoutSessionResponse,
   ClaimOfferResponse,
   CreateServiceRequest,
   CreateSlotRequest,
+  CreateStaffInvitationRequest,
   CreateWaitlistEntryRequest,
   HealthResponse,
   LoginRequest,
   MeResponse,
   PaidPlan,
   PublicClinicDto,
+  PublicInvitationDto,
   PublicOfferResponse,
   PublicWaitlistJoinRequest,
   PublicWaitlistJoinResponse,
@@ -23,6 +29,8 @@ import type {
   SlotDto,
   SlotOfferDto,
   SlotStatus,
+  StaffInvitationDto,
+  StaffOverviewDto,
   WaitlistEntryDto,
 } from "@/types/api";
 
@@ -57,7 +65,7 @@ export function isRateLimited(error: unknown): boolean {
 }
 
 interface RequestOptions {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "DELETE";
   body?: unknown;
   /** The contract defines no body for this response (204). */
   emptyResponse?: boolean;
@@ -173,8 +181,14 @@ export function loginClinic(body: LoginRequest): Promise<AuthResponse> {
   return request("/auth/login", { method: "POST", body });
 }
 
-export function getMe(signal?: AbortSignal): Promise<MeResponse> {
-  return request("/auth/me", { cache: "no-store", signal });
+export async function getMe(signal?: AbortSignal): Promise<MeResponse> {
+  const me = await request<MeResponse>("/auth/me", {
+    cache: "no-store",
+    signal,
+  });
+  // An API older than v1.5 sends no role: its only users are owners. The role
+  // only adapts the interface, the API enforces the permissions.
+  return { ...me, role: me.role === "STAFF" ? "STAFF" : "OWNER" };
 }
 
 export function logout(signal?: AbortSignal): Promise<void> {
@@ -347,6 +361,108 @@ export function createBillingPortalSession(
 ): Promise<BillingPortalResponse> {
   return request(`/clinics/${clinicId}/billing/portal`, {
     method: "POST",
+    signal,
+  });
+}
+
+// Team (session cookie)
+export function getStaff(
+  clinicId: number,
+  signal?: AbortSignal,
+): Promise<StaffOverviewDto> {
+  return request(`/clinics/${clinicId}/staff`, { cache: "no-store", signal });
+}
+
+export function createStaffInvitation(
+  clinicId: number,
+  email: string,
+  signal?: AbortSignal,
+): Promise<StaffInvitationDto> {
+  const body: CreateStaffInvitationRequest = { email };
+  return request(`/clinics/${clinicId}/staff/invitations`, {
+    method: "POST",
+    body,
+    signal,
+  });
+}
+
+export function revokeStaffInvitation(
+  clinicId: number,
+  invitationId: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  return request(`/clinics/${clinicId}/staff/invitations/${invitationId}`, {
+    method: "DELETE",
+    emptyResponse: true,
+    signal,
+  });
+}
+
+export function removeStaffMember(
+  clinicId: number,
+  userId: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  return request(`/clinics/${clinicId}/staff/${userId}`, {
+    method: "DELETE",
+    emptyResponse: true,
+    signal,
+  });
+}
+
+// Public invitations
+export function getPublicInvitation(
+  token: string,
+  signal?: AbortSignal,
+): Promise<PublicInvitationDto> {
+  return request(`/public/invitations/${encodeURIComponent(token)}`, {
+    cache: "no-store",
+    signal,
+  });
+}
+
+/** On success, the response also sets the session cookie. */
+export function acceptPublicInvitation(
+  token: string,
+  body: AcceptInvitationRequest,
+  signal?: AbortSignal,
+): Promise<AuthResponse> {
+  return request(`/public/invitations/${encodeURIComponent(token)}/accept`, {
+    method: "POST",
+    body,
+    signal,
+  });
+}
+
+// Calendar (session cookie)
+export function getCalendarFeed(
+  clinicId: number,
+  signal?: AbortSignal,
+): Promise<CalendarFeedDto> {
+  return request(`/clinics/${clinicId}/calendar`, {
+    cache: "no-store",
+    signal,
+  });
+}
+
+export function rotateCalendarFeedToken(
+  clinicId: number,
+  signal?: AbortSignal,
+): Promise<CalendarFeedDto> {
+  return request(`/clinics/${clinicId}/calendar/rotate-token`, {
+    method: "POST",
+    signal,
+  });
+}
+
+export function importCalendarIcs(
+  clinicId: number,
+  body: CalendarImportIcsRequest,
+  signal?: AbortSignal,
+): Promise<CalendarImportIcsResponse> {
+  return request(`/clinics/${clinicId}/calendar/import-ics`, {
+    method: "POST",
+    body,
     signal,
   });
 }

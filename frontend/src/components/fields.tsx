@@ -2,6 +2,7 @@ import type {
   InputHTMLAttributes,
   ReactNode,
   SelectHTMLAttributes,
+  TextareaHTMLAttributes,
 } from "react";
 
 const control =
@@ -112,6 +113,33 @@ export function SelectField({
       >
         {children}
       </select>
+    </FieldLayout>
+  );
+}
+
+export type TextAreaFieldProps = FieldProps &
+  Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, keyof FieldProps>;
+
+export function TextAreaField({
+  id,
+  name,
+  label,
+  hint,
+  error,
+  describedBy,
+  onChange,
+  ...textarea
+}: TextAreaFieldProps) {
+  return (
+    <FieldLayout id={id} label={label} hint={hint} error={error}>
+      <textarea
+        {...describe(id, error ?? hint, error, describedBy)}
+        {...textarea}
+        id={id}
+        name={name}
+        onChange={(event) => onChange(event.target.value)}
+        className={`${control} block py-2`}
+      />
     </FieldLayout>
   );
 }

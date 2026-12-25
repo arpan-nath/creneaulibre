@@ -27,7 +27,7 @@ function subscribe(listener: () => void) {
 }
 
 /** Current time, refreshed every minute. 0 while prerendering. */
-function useNow(): number {
+export function useNow(): number {
   return useSyncExternalStore(
     subscribe,
     () => (now ||= Date.now()),
