@@ -30,6 +30,7 @@ import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /** Volontairement sans @Transactional : chaque réclamation valide sa propre transaction. */
@@ -158,6 +159,102 @@ class SlotClaimServiceTest {
         assertRefused(offer.getToken(), Reason.SLOT_ALREADY_CLAIMED);
 
         assertThat(reload(slot).getStatus()).isEqualTo(SlotStatus.OPEN);
+    }
+
+    // Priorité stricte des contrôles (contrat v1.1, section 6) : cas où deux conditions sont vraies à la fois.
+
+    @ParameterizedTest
+    @EnumSource(value = OfferStatus.class, names = {"CLAIMED", "SUPERSEDED"})
+    void aUsedOfferIsAlreadyClaimedEvenOnceExpired(OfferStatus status) {
+        Slot slot = data.slot(SlotStatus.OPEN);
+        SlotOffer offer = data.offer(slot, "Marie", status, NOW.minusSeconds(60));
+
+        assertRefused(offer.getToken(), Reason.SLOT_ALREADY_CLAIMED);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OfferStatus.class, names = {"PENDING", "EXPIRED"})
+    void anExpiredOfferOnAClaimedSlotIsAlreadyClaimed(OfferStatus status) {
+        Slot slot = data.slot(SlotStatus.CLAIMED);
+        SlotOffer offer = data.offer(slot, "Marie", status, NOW.minusSeconds(60));
+
+        assertRefused(offer.getToken(), Reason.SLOT_ALREADY_CLAIMED);
+    }
+
+    @Test
+    void aClaimedSlotThatHasStartedIsAlreadyClaimed() {
+        Slot slot = data.slot(SlotStatus.CLAIMED, NOW.minusSeconds(60));
+        SlotOffer offer = data.pendingOffer(slot, "Marie");
+
+        assertRefused(offer.getToken(), Reason.SLOT_ALREADY_CLAIMED);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = WaitlistStatus.class, names = {"CANCELLED", "CLAIMED"})
+    void aClaimedSlotPrevailsOverAnIneligibleEntry(WaitlistStatus entryStatus) {
+        Slot slot = data.slot(SlotStatus.CLAIMED);
+        SlotOffer offer = data.pendingOffer(slot, "Marie");
+        data.setEntryStatus(offer, entryStatus);
+
+        assertRefused(offer.getToken(), Reason.SLOT_ALREADY_CLAIMED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0, 1, 3600})
+    void rejectsAValidOfferFromTheInstantTheSlotStarts(long secondsSinceStart) {
+        Slot slot = data.slot(SlotStatus.OPEN, NOW.minusSeconds(secondsSinceStart));
+        SlotOffer offer = data.pendingOffer(slot, "Marie");
+
+        assertRefused(offer.getToken(), Reason.OFFER_EXPIRED);
+
+        assertThat(reload(slot).getStatus()).isEqualTo(SlotStatus.OPEN);
+    }
+
+    @Test
+    void acceptsAClaimUntilTheLastSecond() {
+        Slot slot = data.slot(SlotStatus.OPEN, NOW.plusSeconds(1));
+        SlotOffer offer = data.offer(slot, "Marie", OfferStatus.PENDING, NOW.plusSeconds(1));
+
+        service.claim(offer.getToken());
+
+        assertSlotClaimedBy(slot, offer);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = WaitlistStatus.class, names = {"CANCELLED", "CLAIMED"})
+    void expirationPrevailsOverAnIneligibleEntry(WaitlistStatus entryStatus) {
+        Slot slot = data.slot(SlotStatus.OPEN);
+        SlotOffer offer = data.offer(slot, "Marie", OfferStatus.PENDING, NOW.minusSeconds(60));
+        data.setEntryStatus(offer, entryStatus);
+
+        assertRefused(offer.getToken(), Reason.OFFER_EXPIRED);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = WaitlistStatus.class, names = {"CANCELLED", "CLAIMED"})
+    void rejectsAValidOfferWhoseEntryIsIneligible(WaitlistStatus entryStatus) {
+        Slot slot = data.slot(SlotStatus.OPEN);
+        SlotOffer offer = data.pendingOffer(slot, "Marie");
+        data.setEntryStatus(offer, entryStatus);
+
+        assertRefused(offer.getToken(), Reason.WAITLIST_ENTRY_INELIGIBLE);
+
+        assertThat(reload(slot).getStatus()).isEqualTo(SlotStatus.OPEN);
+        assertThat(reload(slot).getClaimedByEntry()).isNull();
+        assertThat(reload(offer).getStatus()).isEqualTo(OfferStatus.PENDING);
+        assertThat(entryOf(offer).getStatus()).isEqualTo(entryStatus);
+    }
+
+    @Test
+    void aNotifiedEntryCanClaim() {
+        Slot slot = data.slot(SlotStatus.OPEN);
+        SlotOffer offer = data.pendingOffer(slot, "Marie");
+        data.setEntryStatus(offer, WaitlistStatus.NOTIFIED);
+
+        service.claim(offer.getToken());
+
+        assertSlotClaimedBy(slot, offer);
+        assertThat(entryOf(offer).getStatus()).isEqualTo(WaitlistStatus.CLAIMED);
     }
 
     @RepeatedTest(10)

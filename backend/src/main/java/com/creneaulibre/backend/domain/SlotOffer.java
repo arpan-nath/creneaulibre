@@ -65,8 +65,21 @@ public class SlotOffer {
         this.sentAt = sentAt;
     }
 
-    public boolean isExpiredAt(Instant now) {
-        return status == OfferStatus.EXPIRED || !expiresAt.isAfter(now);
+    /**
+     * Issue d'une réclamation à l'instant donné, le statut enregistré n'étant pas mis à jour à l'échéance.
+     * L'ordre est celui du contrat : « déjà pris » l'emporte toujours sur « expiré ».
+     */
+    public OfferStatus statusAt(Instant now) {
+        if (status == OfferStatus.CLAIMED || status == OfferStatus.SUPERSEDED) {
+            return status;
+        }
+        if (slot.getStatus() == SlotStatus.CLAIMED) {
+            return OfferStatus.SUPERSEDED;
+        }
+        if (status == OfferStatus.EXPIRED || !now.isBefore(expiresAt) || !now.isBefore(slot.getStartsAt())) {
+            return OfferStatus.EXPIRED;
+        }
+        return OfferStatus.PENDING;
     }
 
     public void markClaimed(Instant now) {
