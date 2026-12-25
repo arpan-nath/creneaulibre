@@ -22,10 +22,13 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     restart: unless-stopped
+    stop_grace_period: 25s
     depends_on:
       mysql:
         condition: service_healthy
     environment:
+      # Par défaut « dev » pour la démo locale (Journalisation des notifications).
+      # En production, utiliser un profil hors dev/test et définir JWT_SECRET + NOTIFICATION_WEBHOOK_URL (https://).
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
       DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-creneaulibre}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
       DB_USERNAME: ${MYSQL_USER:-creneaulibre}
@@ -36,6 +39,11 @@ services:
       NOTIFICATION_WEBHOOK_URL: ${NOTIFICATION_WEBHOOK_URL:-}
     ports:
       - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
   frontend:
     build:
@@ -45,9 +53,8 @@ services:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080/api}
     restart: unless-stopped
     depends_on:
-      - backend
-    environment:
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080/api}
+      backend:
+        condition: service_healthy
     ports:
       - "3000:3000"
 
