@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useState } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
-import { ApiError, listSlotOffers } from "@/lib/api";
+import { ApiError, isRateLimited, listSlotOffers } from "@/lib/api";
 import { formatDateTime } from "@/lib/datetime";
 import type { OfferStatus, SlotOfferDto } from "@/types/api";
 import { FormAlert } from "../fields";
@@ -41,7 +41,7 @@ interface SlotOffersProps extends Pick<PanelProps, "session" | "onError"> {
 
 /** Offres d'un créneau, lues à l'affichage du composant. */
 export function SlotOffers({
-  session: { token, clinicId },
+  session: { clinicId },
   slotId,
   version,
   onError,
@@ -59,6 +59,7 @@ export function SlotOffers({
    */
   const toMessage = useEffectEvent((error: unknown): MessageKey => {
     if (isAuthError(error) || isForbidden(error)) return onError(error);
+    if (isRateLimited(error)) return "errorRateLimited";
     return error instanceof ApiError && error.status === 404
       ? "offersNotFound"
       : "offersFailed";
@@ -67,7 +68,7 @@ export function SlotOffers({
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    listSlotOffers(token, clinicId, slotId, signal).then(
+    listSlotOffers(clinicId, slotId, signal).then(
       (offers) => {
         if (!signal.aborted) setResult({ request, offers, error: null });
       },
@@ -83,7 +84,7 @@ export function SlotOffers({
       },
     );
     return () => controller.abort();
-  }, [token, clinicId, slotId, request]);
+  }, [clinicId, slotId, request]);
 
   const error = loading ? null : result.error;
 

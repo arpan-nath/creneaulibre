@@ -92,7 +92,7 @@ function ServiceForm({
     initial: INITIAL,
     parse,
     submit: async (body) =>
-      onSaved(await createService(session.token, session.clinicId, body)),
+      onSaved(await createService(session.clinicId, body)),
     onError,
   });
 

@@ -1,4 +1,4 @@
-/** Types alignés sur docs/API_CONTRACT.md (v1.3). */
+/** Types aligned with docs/API_CONTRACT.md (v1.4). */
 
 /** Date ISO-8601 UTC, ex. "2027-01-15T14:30:00Z". */
 export type IsoDateString = string;
@@ -21,12 +21,30 @@ export interface LoginRequest {
 }
 
 export interface AuthResponse {
+  /** For non-browser clients. The frontend uses the cookie, never this value. */
   token: string;
   clinicId: number;
-  /** Absents d'un backend antérieur à la v1.3 et des anciennes sessions. */
-  clinicSlug?: string;
-  clinicName?: string;
+  clinicSlug: string;
+  clinicName: string;
   email: string;
+}
+
+export type SubscriptionPlan = "TRIAL" | "SOLO" | "CLINIC";
+
+export type SubscriptionStatus =
+  | "TRIALING"
+  | "ACTIVE"
+  | "PAST_DUE"
+  | "CANCELED";
+
+export interface MeResponse {
+  clinicId: number;
+  clinicSlug: string;
+  clinicName: string;
+  email: string;
+  subscriptionPlan: SubscriptionPlan;
+  subscriptionStatus: SubscriptionStatus;
+  trialEndsAt: IsoDateString | null;
 }
 
 // 3. Services
@@ -160,14 +178,44 @@ export interface PublicWaitlistJoinResponse {
   status: "WAITING";
 }
 
+// 9. Billing and Stripe subscriptions
+/** Plans that can be bought through Stripe Checkout. */
+export type PaidPlan = Exclude<SubscriptionPlan, "TRIAL">;
+
+export interface BillingStatusDto {
+  plan: SubscriptionPlan;
+  status: SubscriptionStatus;
+  trialEndsAt: IsoDateString | null;
+  currentPeriodEnd: IsoDateString | null;
+  stripeConfigured: boolean;
+  hasCustomer: boolean;
+  activeWaitlistCount: number;
+  filledSlotsThisMonth: number;
+}
+
+export interface CheckoutSessionRequest {
+  plan: PaidPlan;
+}
+
+export interface CheckoutSessionResponse {
+  checkoutUrl: string;
+}
+
+export interface BillingPortalResponse {
+  portalUrl: string;
+}
+
 // Erreurs
 export type KnownApiErrorCode =
   // 400
   | "VALIDATION_ERROR"
   | "BAD_REQUEST"
+  | "INVALID_SIGNATURE"
   // 401
   | "UNAUTHORIZED"
   | "INVALID_CREDENTIALS"
+  // 402
+  | "SUBSCRIPTION_REQUIRED"
   // 403
   | "FORBIDDEN"
   // 404
@@ -182,7 +230,11 @@ export type KnownApiErrorCode =
   | "WAITLIST_ALREADY_JOINED"
   | "SLOT_NOT_BOOKED"
   // 410
-  | "OFFER_EXPIRED";
+  | "OFFER_EXPIRED"
+  // 429
+  | "TOO_MANY_REQUESTS"
+  // 503
+  | "BILLING_NOT_CONFIGURED";
 
 /** `string & {}` accepte tout code tout en gardant l'autocomplétion. */
 export type ApiErrorCode = KnownApiErrorCode | (string & {});

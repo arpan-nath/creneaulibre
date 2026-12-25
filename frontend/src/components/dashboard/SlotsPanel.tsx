@@ -163,11 +163,7 @@ export function SlotsPanel({
       setCancelled(null);
       setCancelError(null);
       try {
-        const result = await cancelSlot(
-          session.token,
-          session.clinicId,
-          slot.id,
-        );
+        const result = await cancelSlot(session.clinicId, slot.id);
         onSaved(result.slot);
         setCancelled(result);
         reveal(result.slot);
@@ -369,7 +365,7 @@ function SlotForm({
     initial: INITIAL,
     parse,
     submit: async (body) =>
-      onSaved(await createSlot(session.token, session.clinicId, body)),
+      onSaved(await createSlot(session.clinicId, body)),
     onError,
   });
   const timeField = {

@@ -7,7 +7,7 @@ import { useSession } from "@/lib/session";
 
 export function Header() {
   const { lang, setLang, t } = useLanguage();
-  const session = useSession();
+  const signedIn = useSession().status === "authenticated";
 
   return (
     <header className="border-b border-stone-200 bg-white">
@@ -21,10 +21,10 @@ export function Header() {
         </Link>
         <div className="flex min-w-0 items-center gap-2 sm:gap-4">
           <Link
-            href={session ? "/dashboard" : "/login"}
+            href={signedIn ? "/dashboard" : "/login"}
             className="inline-flex min-h-11 min-w-0 items-center text-center text-xs font-medium text-stone-700 hover:text-teal-800 sm:text-sm"
           >
-            {session ? t.header.dashboard : t.header.login}
+            {signedIn ? t.header.dashboard : t.header.login}
           </Link>
           <div
             role="group"

@@ -2,7 +2,12 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
-import { ApiError, claimOffer, getPublicOffer } from "@/lib/api";
+import {
+  ApiError,
+  claimOffer,
+  getPublicOffer,
+  isRateLimited,
+} from "@/lib/api";
 import {
   formatDate,
   formatDateTime,
@@ -17,8 +22,11 @@ type ClaimState =
   | {
       kind: "ready";
       offer: PublicOfferResponse;
-      /** Une tentative a échoué sans que son issue soit certaine. */
-      unconfirmed?: boolean;
+      /**
+       * Why the last attempt did not go through. unconfirmed: its outcome was
+       * unclear. errorRateLimited: refused before being processed (429).
+       */
+      notice?: "unconfirmed" | "errorRateLimited";
     }
   | { kind: "claiming"; offer: PublicOfferResponse }
   | {
@@ -32,8 +40,9 @@ type ClaimState =
   /** L'inscription du patient est annulée ou a déjà servi : refus définitif. */
   | { kind: "ineligible" }
   | { kind: "notFound" }
-  | { kind: "loadError" }
-  | { kind: "claimError"; offer: PublicOfferResponse };
+  | { kind: "loadError"; rateLimited?: boolean }
+  /** Unknown outcome: retrying reads the offer before claiming again. */
+  | { kind: "claimError"; offer: PublicOfferResponse; rateLimited?: boolean };
 
 /**
  * Le token est propre à un patient : CLAIMED signifie que ce patient a obtenu
@@ -103,9 +112,15 @@ export function ClaimOffer({ token }: { token: string }) {
         if (!isStale()) setState(fromOffer(offer));
       },
       (error: unknown) => {
-        if (!isStale()) {
-          setState(fromError(error, { kind: "loadError" }));
-        }
+        if (isStale()) return;
+        const rateLimited = isRateLimited(error);
+        setState((current) =>
+          // Next reruns effects when showing the page again: a rate limit must
+          // not hide an offer that is already displayed.
+          rateLimited && current.kind === "ready"
+            ? { ...current, notice: "errorRateLimited" }
+            : fromError(error, { kind: "loadError", rateLimited }),
+        );
       },
     );
     return () => controller.abort();
@@ -127,6 +142,12 @@ export function ClaimOffer({ token }: { token: string }) {
         return;
       }
     } catch (error) {
+      if (isRateLimited(error)) {
+        // Nothing was processed: the offer still stands and can be claimed.
+        claimStartedRef.current = false;
+        setState({ kind: "ready", offer, notice: "errorRateLimited" });
+        return;
+      }
       if (isDefiniteRefusal(error)) {
         setState(fromError(error, { kind: "claimError", offer }));
         return;
@@ -145,10 +166,11 @@ export function ClaimOffer({ token }: { token: string }) {
     let next: ClaimState = { kind: "claimError", offer };
     try {
       const current = fromOffer(await getPublicOffer(token));
-      if (current.kind === "ready") next = { ...current, unconfirmed: true };
+      if (current.kind === "ready") next = { ...current, notice: "unconfirmed" };
       else if (current.kind !== "loadError") next = current;
-    } catch {
-      // Issue toujours inconnue : ne rien affirmer, proposer de réessayer.
+    } catch (error) {
+      // Outcome still unknown: claim nothing, offer to try again.
+      next = { kind: "claimError", offer, rateLimited: isRateLimited(error) };
     }
     if (next.kind === "ready" || next.kind === "claimError") {
       claimStartedRef.current = false;
@@ -180,9 +202,9 @@ export function ClaimOffer({ token }: { token: string }) {
           <p className="mt-2 text-stone-700">{t.claim.intro}</p>
           <OfferDetails offer={offer} showExpiry />
           <div role="alert">
-            {state.kind === "ready" && state.unconfirmed && (
+            {state.kind === "ready" && state.notice && (
               <p className="mt-6 rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">
-                {t.claim.unconfirmed}
+                {t.claim[state.notice]}
               </p>
             )}
           </div>
@@ -272,11 +294,16 @@ export function ClaimOffer({ token }: { token: string }) {
             tone="error"
             title={t.claim.errorTitle}
             text={
-              state.kind === "loadError"
-                ? t.claim.errorLoadText
-                : t.claim.errorClaimText
+              state.rateLimited
+                ? t.claim.errorRateLimited
+                : state.kind === "loadError"
+                  ? t.claim.errorLoadText
+                  : t.claim.errorClaimText
             }
           >
+            {state.kind === "claimError" && (
+              <OfferDetails offer={state.offer} showExpiry />
+            )}
             <button
               type="button"
               onClick={() =>

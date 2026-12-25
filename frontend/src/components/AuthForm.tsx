@@ -10,8 +10,13 @@ import {
 } from "react";
 import type { Dictionary } from "@/i18n/dictionaries";
 import { useLanguage } from "@/i18n/LanguageProvider";
-import { ApiError, loginClinic, registerClinic } from "@/lib/api";
-import { saveSession, useSession } from "@/lib/session";
+import {
+  ApiError,
+  isRateLimited,
+  loginClinic,
+  registerClinic,
+} from "@/lib/api";
+import { signIn, useSession } from "@/lib/session";
 import { EMAIL_PATTERN } from "@/lib/validation";
 import { FormAlert, TextField } from "./fields";
 import { card, primaryButton } from "./styles";
@@ -47,6 +52,7 @@ function validate(mode: Mode, values: Record<Field, string>): FieldErrors {
 
 function toMessageKey(error: unknown, mode: Mode): MessageKey {
   if (!(error instanceof ApiError)) return "errorGeneric";
+  if (isRateLimited(error)) return "errorRateLimited";
   if (error.status === 0) return "errorNetwork";
   if (mode === "login" && (error.status === 401 || error.status === 403)) {
     return "errorCredentials";
@@ -63,7 +69,7 @@ function toMessageKey(error: unknown, mode: Mode): MessageKey {
 export function AuthForm() {
   const { t } = useLanguage();
   const router = useRouter();
-  const session = useSession();
+  const signedIn = useSession().status === "authenticated";
   const [mode, setMode] = useState<Mode>("login");
   const [values, setValues] = useState<Record<Field, string>>({
     clinicName: "",
@@ -76,10 +82,10 @@ export function AuthForm() {
   const formRef = useRef<HTMLFormElement>(null);
   const submittingRef = useRef(false);
 
-  // Couvre l'arrivée déjà connecté, la connexion réussie et un autre onglet.
+  // Covers arriving signed in, a successful sign-in, and another tab.
   useEffect(() => {
-    if (session) router.replace("/dashboard");
-  }, [session, router]);
+    if (signedIn) router.replace("/dashboard");
+  }, [signedIn, router]);
 
   function changeMode(next: Mode) {
     if (next === mode || loading) return;
@@ -123,20 +129,33 @@ export function AuthForm() {
       password: values.password,
     };
     try {
-      const response =
-        mode === "login"
-          ? await loginClinic(credentials)
-          : await registerClinic({
-              clinicName: values.clinicName.trim(),
-              ...credentials,
-            });
-      setValues({ clinicName: "", email: "", password: "" });
-      saveSession(response);
+      if (mode === "login") await loginClinic(credentials);
+      else {
+        await registerClinic({
+          clinicName: values.clinicName.trim(),
+          ...credentials,
+        });
+      }
+      await openSession();
     } catch (error) {
       setFormError(toMessageKey(error, mode));
     } finally {
       submittingRef.current = false;
       setLoading(false);
+    }
+  }
+
+  /** The credentials were accepted: only reading the session can fail. */
+  async function openSession() {
+    try {
+      await signIn();
+      setValues({ clinicName: "", email: "", password: "" });
+    } catch (error) {
+      // The account now exists, so trying again means signing in.
+      setMode("login");
+      setFormError(
+        isRateLimited(error) ? "errorRateLimited" : "errorSessionOpen",
+      );
     }
   }
 
@@ -156,7 +175,7 @@ export function AuthForm() {
     };
   }
 
-  if (session) {
+  if (signedIn) {
     return (
       <div className="mx-auto max-w-md px-4 py-8 sm:py-14">
         <p role="status" className="font-medium text-stone-700">

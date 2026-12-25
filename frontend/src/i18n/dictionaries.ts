@@ -63,6 +63,12 @@ const fr = {
       "Impossible de joindre le serveur. Vérifiez votre connexion et réessayez.",
     errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
     redirecting: "Ouverture du tableau de bord…",
+    errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
+    errorSessionOpen:
+      "Vos identifiants sont acceptés, mais votre session n'a pas pu s'ouvrir. Vérifiez votre connexion et que votre navigateur accepte les témoins (cookies), puis connectez-vous de nouveau.",
+    sessionUnavailable:
+      "Impossible de vérifier votre session. Vérifiez votre connexion et réessayez.",
+    retry: "Réessayer",
   },
   claim: {
     loading: "Chargement de votre offre…",
@@ -96,6 +102,7 @@ const fr = {
       "Nous n'avons pas pu confirmer la réservation. Vérifiez votre connexion et réessayez.",
     unconfirmed:
       "Votre tentative précédente n'a pas pu être confirmée. Le créneau est toujours offert : vous pouvez réessayer.",
+    errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
     retry: "Réessayer",
   },
   publicWaitlist: {
@@ -131,6 +138,7 @@ const fr = {
       "Cette clinique ou ce service est introuvable. Rechargez la clinique pour voir les services offerts.",
     errorUncertain:
       "Nous n'avons pas pu confirmer votre inscription. Vérifiez votre connexion et réessayez : si elle est déjà enregistrée, nous vous le dirons.",
+    errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
     errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
     reloadClinic: "Recharger la clinique",
     joinedTitle: "Vous êtes sur la liste d'attente",
@@ -161,6 +169,8 @@ const fr = {
     loading: "Chargement du tableau de bord…",
     signedInAs: "Compte :",
     logout: "Déconnexion",
+    loggingOut: "Déconnexion en cours…",
+    billing: "Facturation",
     refresh: "Actualiser",
     refreshing: "Actualisation…",
     refreshFailed:
@@ -180,6 +190,18 @@ const fr = {
     required: "Ce champ est requis.",
     errorSession: "Votre session a expiré. Reconnectez-vous.",
     errorForbidden: "Vous n'avez pas accès à ces données de clinique.",
+    errorSubscription:
+      "Cette action exige un abonnement actif. Consultez la page Facturation.",
+    errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
+    subscriptionPastDue:
+      "Votre dernier paiement a échoué. Régularisez-le pour continuer à offrir vos annulations à la liste d'attente.",
+    subscriptionCanceled:
+      "Votre abonnement est annulé. Réabonnez-vous pour continuer à offrir vos annulations à la liste d'attente.",
+    subscriptionTrialOver:
+      "Votre essai gratuit est terminé. Choisissez un forfait pour continuer à offrir vos annulations à la liste d'attente.",
+    subscriptionRequired:
+      "Un abonnement actif est requis pour offrir vos annulations à la liste d'attente.",
+    subscriptionLink: "Voir la facturation",
     errorUncertain:
       "Nous n'avons pas pu confirmer l'ajout. Vérifiez votre connexion, puis la liste avant de réessayer, pour éviter un doublon.",
     errorInvalid:
@@ -289,6 +311,64 @@ const fr = {
     durationInvalid: "Entrez un nombre entier de minutes supérieur à 0.",
     minutes: "{count} min",
   },
+  billing: {
+    title: "Facturation",
+    back: "Retour au tableau de bord",
+    loading: "Chargement de la facturation…",
+    refresh: "Actualiser",
+    refreshing: "Actualisation…",
+    retry: "Réessayer",
+    loadFailed:
+      "Impossible de charger la facturation. Vérifiez votre connexion et réessayez.",
+    refreshFailed:
+      "L'actualisation a échoué. Les informations affichées ne sont peut-être plus à jour.",
+    checkoutSuccess:
+      "Merci ! Votre abonnement sera à jour d'ici quelques instants. Si le statut ci-dessous n'a pas changé, actualisez la page.",
+    checkoutCancel:
+      "Le paiement n'a pas été complété. Vous pouvez choisir un forfait quand vous le voulez.",
+    notConfigured:
+      "Stripe n'est pas encore configuré dans cet environnement : le paiement en ligne est indisponible pour le moment. Vos données et votre tableau de bord restent accessibles.",
+    statusTitle: "Votre abonnement",
+    statusTrialing: "Essai gratuit",
+    statusTrialOver: "Essai terminé",
+    statusActive: "Actif",
+    statusPastDue: "Paiement en retard",
+    statusCanceled: "Annulé",
+    trialDaysOne: "Il reste {count} jour à votre essai gratuit.",
+    trialDaysMany: "Il reste {count} jours à votre essai gratuit.",
+    trialOverText:
+      "Il reste 0 jour à votre essai gratuit. Choisissez un forfait pour continuer à offrir vos annulations à la liste d'attente.",
+    activeText: "Votre abonnement est en règle.",
+    pastDueText:
+      "Votre dernier paiement a échoué. Mettez à jour votre mode de paiement pour continuer à offrir vos annulations à la liste d'attente.",
+    canceledText:
+      "Votre abonnement est annulé. Choisissez un forfait pour vous réabonner.",
+    currentPlan: "Forfait",
+    trialEnd: "Fin de l'essai",
+    periodEnd: "Fin de la période en cours",
+    planTrial: "Essai",
+    planSolo: "Solo",
+    planClinic: "Clinique",
+    manage: "Gérer mon abonnement",
+    roiTitle: "Ce que CréneauLibre vous rapporte",
+    filledSlots: "Créneaux comblés ce mois-ci",
+    activeWaitlist: "Inscriptions actives sur la liste d'attente",
+    plansTitle: "Forfaits",
+    priceSolo: "29 $ CA / mois",
+    priceClinic: "49 $ CA / mois",
+    current: "Forfait actuel",
+    subscribe: "S'abonner",
+    upgrade: "Passer à ce forfait",
+    downgrade: "Passer à ce forfait",
+    redirecting: "Ouverture de Stripe…",
+    errorForbidden: "Vous n'avez pas accès à la facturation de cette clinique.",
+    errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
+    errorNetwork:
+      "Impossible de joindre le serveur. Vérifiez votre connexion et réessayez.",
+    errorNoCustomer:
+      "Aucun compte de facturation n'existe encore pour cette clinique. Choisissez d'abord un forfait.",
+    errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
+  },
 };
 
 export type Dictionary = typeof fr;
@@ -358,6 +438,12 @@ const en: Dictionary = {
       "Could not reach the server. Check your connection and try again.",
     errorGeneric: "Something went wrong. Try again in a moment.",
     redirecting: "Opening the dashboard…",
+    errorRateLimited: "Too many attempts. Please try again in a moment.",
+    errorSessionOpen:
+      "Your credentials were accepted, but your session could not be opened. Check your connection and that your browser accepts cookies, then sign in again.",
+    sessionUnavailable:
+      "We could not check your session. Check your connection and try again.",
+    retry: "Try again",
   },
   claim: {
     loading: "Loading your offer…",
@@ -390,6 +476,7 @@ const en: Dictionary = {
       "We could not confirm the booking. Check your connection and try again.",
     unconfirmed:
       "Your previous attempt could not be confirmed. The slot is still being offered, so you can try again.",
+    errorRateLimited: "Too many attempts. Please try again in a moment.",
     retry: "Try again",
   },
   publicWaitlist: {
@@ -424,6 +511,7 @@ const en: Dictionary = {
       "This clinic or service could not be found. Reload the clinic to see the services it offers.",
     errorUncertain:
       "We could not confirm that you joined. Check your connection and try again: if you are already on the list, we will let you know.",
+    errorRateLimited: "Too many attempts. Please try again in a moment.",
     errorGeneric: "Something went wrong. Try again in a moment.",
     reloadClinic: "Reload the clinic",
     joinedTitle: "You are on the waitlist",
@@ -454,6 +542,8 @@ const en: Dictionary = {
     loading: "Loading the dashboard…",
     signedInAs: "Account:",
     logout: "Sign out",
+    loggingOut: "Signing out…",
+    billing: "Billing",
     refresh: "Refresh",
     refreshing: "Refreshing…",
     refreshFailed: "Refresh failed. The lists shown may be out of date.",
@@ -472,6 +562,18 @@ const en: Dictionary = {
     required: "This field is required.",
     errorSession: "Your session has expired. Sign in again.",
     errorForbidden: "You don't have access to this clinic's data.",
+    errorSubscription:
+      "This action requires an active subscription. See the Billing page.",
+    errorRateLimited: "Too many attempts. Please try again in a moment.",
+    subscriptionPastDue:
+      "Your last payment failed. Update your payment to keep offering cancellations to your waitlist.",
+    subscriptionCanceled:
+      "Your subscription is canceled. Subscribe again to keep offering cancellations to your waitlist.",
+    subscriptionTrialOver:
+      "Your free trial has ended. Choose a plan to keep offering cancellations to your waitlist.",
+    subscriptionRequired:
+      "An active subscription is required to offer cancellations to your waitlist.",
+    subscriptionLink: "Go to billing",
     errorUncertain:
       "We could not confirm that this was added. Check your connection, then check the list before trying again, to avoid a duplicate.",
     errorInvalid:
@@ -579,6 +681,63 @@ const en: Dictionary = {
     duration: "Duration in minutes",
     durationInvalid: "Enter a whole number of minutes greater than 0.",
     minutes: "{count} min",
+  },
+  billing: {
+    title: "Billing",
+    back: "Back to dashboard",
+    loading: "Loading billing…",
+    refresh: "Refresh",
+    refreshing: "Refreshing…",
+    retry: "Try again",
+    loadFailed: "Could not load billing. Check your connection and try again.",
+    refreshFailed:
+      "Refresh failed. The information shown may be out of date.",
+    checkoutSuccess:
+      "Thank you! Your subscription will be up to date in a few moments. If the status below has not changed, refresh the page.",
+    checkoutCancel:
+      "The payment was not completed. You can choose a plan whenever you like.",
+    notConfigured:
+      "Stripe is not configured in this environment yet, so online payment is unavailable for now. Your data and dashboard remain accessible.",
+    statusTitle: "Your subscription",
+    statusTrialing: "Free trial",
+    statusTrialOver: "Trial ended",
+    statusActive: "Active",
+    statusPastDue: "Payment overdue",
+    statusCanceled: "Canceled",
+    trialDaysOne: "{count} day left in your free trial.",
+    trialDaysMany: "{count} days left in your free trial.",
+    trialOverText:
+      "0 days left in your free trial. Choose a plan to keep offering cancellations to your waitlist.",
+    activeText: "Your subscription is in good standing.",
+    pastDueText:
+      "Your last payment failed. Update your payment method to keep offering cancellations to your waitlist.",
+    canceledText:
+      "Your subscription is canceled. Choose a plan to subscribe again.",
+    currentPlan: "Plan",
+    trialEnd: "Trial ends",
+    periodEnd: "Current period ends",
+    planTrial: "Trial",
+    planSolo: "Solo",
+    planClinic: "Clinic",
+    manage: "Manage billing",
+    roiTitle: "What CréneauLibre brings you",
+    filledSlots: "Slots filled this month",
+    activeWaitlist: "Active waitlist entries",
+    plansTitle: "Plans",
+    priceSolo: "$29 CAD / month",
+    priceClinic: "$49 CAD / month",
+    current: "Current plan",
+    subscribe: "Subscribe",
+    upgrade: "Upgrade",
+    downgrade: "Switch to this plan",
+    redirecting: "Opening Stripe…",
+    errorForbidden: "You don't have access to this clinic's billing.",
+    errorRateLimited: "Too many attempts. Please try again in a moment.",
+    errorNetwork:
+      "Could not reach the server. Check your connection and try again.",
+    errorNoCustomer:
+      "This clinic has no billing account yet. Choose a plan first.",
+    errorGeneric: "Something went wrong. Try again in a moment.",
   },
 };
 
