@@ -26,17 +26,19 @@ class AuthApiTest extends ApiTestSupport {
     void registerCreatesTheClinicItsOwnerAndTheDefaultService() throws Exception {
         postAs(null, REGISTER, registerBody("Clinique Cœur-Santé", " Admin@Rosemont.ca ", PASSWORD))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.length()").value(5))
+                .andExpect(jsonPath("$.length()").value(6))
                 .andExpect(jsonPath("$.token", matchesPattern("[\\w-]+\\.[\\w-]+\\.[\\w-]+")))
                 .andExpect(jsonPath("$.clinicId").isNumber())
                 .andExpect(jsonPath("$.clinicSlug").value("clinique-coeur-sante"))
                 .andExpect(jsonPath("$.clinicName").value("Clinique Cœur-Santé"))
-                .andExpect(jsonPath("$.email").value("admin@rosemont.ca"));
+                .andExpect(jsonPath("$.email").value("admin@rosemont.ca"))
+                .andExpect(jsonPath("$.role").value("OWNER"));
 
         assertThat(jdbc.queryForMap("SELECT name, slug, contact_email FROM clinics")).containsAllEntriesOf(Map.of(
                 "name", "Clinique Cœur-Santé",
                 "slug", "clinique-coeur-sante",
                 "contact_email", "admin@rosemont.ca"));
+        assertThat(jdbc.queryForObject("SELECT calendar_feed_token FROM clinics", String.class)).matches("[0-9a-f]{64}");
         Map<String, Object> user = jdbc.queryForMap("SELECT email, password_hash, role FROM users");
         assertThat(user).containsEntry("email", "admin@rosemont.ca").containsEntry("role", "OWNER");
         assertThat((String) user.get("password_hash")).startsWith("$2").doesNotContain(PASSWORD);
@@ -97,11 +99,12 @@ class AuthApiTest extends ApiTestSupport {
 
         String token = read(postAs(null, LOGIN, loginBody("Admin@rosemont.ca", PASSWORD))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(5))
+                .andExpect(jsonPath("$.length()").value(6))
                 .andExpect(jsonPath("$.clinicId").value(session.clinicId()))
                 .andExpect(jsonPath("$.clinicSlug").value("clinique-rosemont"))
                 .andExpect(jsonPath("$.clinicName").value("Clinique Rosemont"))
-                .andExpect(jsonPath("$.email").value("admin@rosemont.ca")))
+                .andExpect(jsonPath("$.email").value("admin@rosemont.ca"))
+                .andExpect(jsonPath("$.role").value("OWNER")))
                 .get("token").asText();
 
         getAs(token, session.path("/services")).andExpect(status().isOk());

@@ -113,6 +113,16 @@ class SecurityApiTest extends ApiTestSupport {
                         Matchers.containsStringIgnoringCase("authorization")));
     }
 
+    @Test
+    void answersTheDeletePreflight() throws Exception {
+        mockMvc.perform(options("/api/clinics/1/staff/2")
+                        .header(HttpHeaders.ORIGIN, FRONTEND)
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "DELETE"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, FRONTEND))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_METHODS, Matchers.containsString("DELETE")));
+    }
+
     /** Sans cet en-tête sur les erreurs aussi, le navigateur cacherait { code, message } au frontend. */
     @Test
     void exposesResponsesAndErrorsToTheFrontend() throws Exception {

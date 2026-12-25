@@ -37,6 +37,7 @@ class RateLimitApiTest extends ApiTestSupport {
             "/api/public/clinics/inconnue/waitlist, 10, 400",
             "/api/auth/login,                       15, 400",
             "/api/auth/register,                    15, 400",
+            "/api/public/invitations/inconnue/accept, 15, 400",
             "/api/public/offers/inconnu/claim,      20, 404"})
     void refusesRequestsBeyondTheLimitOfOneAddress(String path, int limit, int normalStatus) throws Exception {
         for (int i = 0; i < limit; i++) {
@@ -71,6 +72,7 @@ class RateLimitApiTest extends ApiTestSupport {
 
         for (int i = 0; i < 30; i++) {
             getAs(null, "/api/public/offers/inconnu").andExpect(error(404, "OFFER_NOT_FOUND"));
+            getAs(null, "/api/public/invitations/inconnue").andExpect(error(404, "NOT_FOUND"));
             call("/api/auth/logout", IP).andExpect(status().isNoContent());
         }
         call("/api/auth/register", IP).andExpect(status().isBadRequest());

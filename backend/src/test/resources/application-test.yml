@@ -36,6 +36,7 @@ app:
     api-base-url: http://127.0.0.1:9
   # Valeurs figées : les variables d'environnement du poste ne doivent provoquer aucun envoi réel.
   public-base-url: http://localhost:3000
+  api-public-base-url: http://localhost:8080
   notifications:
     webhook-url: ""
     # base-url : port local fermé, au cas où un test définirait des identifiants sans serveur local.

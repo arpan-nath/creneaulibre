@@ -22,6 +22,7 @@ class RateLimitConfig implements WebMvcConfigurer {
         limit(registry, "/api/public/clinics/{slug}/waitlist", 10);
         limit(registry, "/api/auth/login", 15);
         limit(registry, "/api/auth/register", 15);
+        limit(registry, "/api/public/invitations/{token}/accept", 15);
         limit(registry, "/api/public/offers/{token}/claim", 20);
     }
 

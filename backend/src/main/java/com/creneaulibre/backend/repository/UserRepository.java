@@ -1,13 +1,24 @@
 package com.creneaulibre.backend.repository;
 
 import com.creneaulibre.backend.domain.User;
+import jakarta.persistence.LockModeType;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
 
 public interface UserRepository extends JpaRepository<User, Long> {
 
     boolean existsByEmail(String email);
+
+    List<User> findByClinicIdOrderById(Long clinicId);
+
+    /** SELECT ... FOR UPDATE, limited to the users of the clinic. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.id = :id and u.clinic.id = :clinicId")
+    Optional<User> findByIdAndClinicIdForUpdate(Long id, Long clinicId);
 
     /** Avec la clinique, dont la connexion renvoie le nom et le slug hors transaction. */
     @EntityGraph(attributePaths = "clinic")

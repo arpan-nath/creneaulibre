@@ -50,7 +50,7 @@ public class AuthService {
     @Transactional
     public AuthResponse register(RegisterRequest request) {
         if (users.existsByEmail(request.email())) {
-            throw emailAlreadyExists();
+            throw ApiException.emailAlreadyExists();
         }
         String slug = Slugs.from(request.clinicName());
         if (clinics.existsBySlug(slug)) {
@@ -59,6 +59,7 @@ public class AuthService {
 
         // Les contraintes UNIQUE tranchent entre deux inscriptions simultanées.
         Clinic clinic = new Clinic(request.clinicName(), slug, request.email());
+        clinic.setCalendarFeedToken(RandomTokens.next());
         clinic.startTrial(clock.instant().truncatedTo(ChronoUnit.SECONDS).plus(TRIAL_DURATION));
         try {
             clinic = clinics.saveAndFlush(clinic);
@@ -70,12 +71,12 @@ public class AuthService {
             owner = users.saveAndFlush(new User(
                     clinic, request.email(), passwordEncoder.encode(request.password()), UserRole.OWNER));
         } catch (DataIntegrityViolationException e) {
-            throw emailAlreadyExists();
+            throw ApiException.emailAlreadyExists();
         }
         services.save(new com.creneaulibre.backend.domain.Service(
                 clinic, DEFAULT_SERVICE_NAME, DEFAULT_SERVICE_MINUTES));
 
-        return toResponse(owner);
+        return openSession(owner);
     }
 
     public AuthResponse login(LoginRequest request) {
@@ -86,7 +87,7 @@ public class AuthService {
             throw new ApiException(
                     HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Courriel ou mot de passe incorrect.");
         }
-        return toResponse(user);
+        return openSession(user);
     }
 
     /** @throws ApiException 401 if the account was deleted since its token was issued */
@@ -95,14 +96,11 @@ public class AuthService {
                 HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Ce compte n'existe plus."));
     }
 
-    private AuthResponse toResponse(User user) {
+    /** Issues the JWT of the user, whose clinic must be loaded or loadable. */
+    public AuthResponse openSession(User user) {
         Clinic clinic = user.getClinic();
-        return new AuthResponse(tokens.issue(user.getId(), clinic.getId()), clinic.getId(), clinic.getSlug(),
-                clinic.getName(), user.getEmail());
-    }
-
-    private static ApiException emailAlreadyExists() {
-        return new ApiException(HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", "Ce courriel est déjà utilisé.");
+        return new AuthResponse(tokens.issue(user.getId(), clinic.getId(), user.getRole()), clinic.getId(),
+                clinic.getSlug(), clinic.getName(), user.getEmail(), user.getRole());
     }
 
     private static ApiException clinicSlugExists() {

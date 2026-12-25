@@ -18,14 +18,12 @@ import com.creneaulibre.backend.repository.ServiceRepository;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.repository.SlotRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,21 +39,18 @@ public class SlotService {
     private static final Logger log = LoggerFactory.getLogger(SlotService.class);
 
     static final Duration OFFER_VALIDITY = Duration.ofMinutes(30);
-    /** 32 octets, soit 64 caractères hexadécimaux. */
-    private static final int TOKEN_BYTES = 32;
 
     private final ClinicRepository clinics;
     private final SlotRepository slots;
     private final ServiceRepository services;
     private final SlotOfferRepository offers;
     private final WaitlistEntryRepository entries;
-    private final ClaimLinks links;
+    private final PublicLinks links;
     private final ApplicationEventPublisher events;
     private final Clock clock;
-    private final SecureRandom random = new SecureRandom();
 
     public SlotService(ClinicRepository clinics, SlotRepository slots, ServiceRepository services,
-            SlotOfferRepository offers, WaitlistEntryRepository entries, ClaimLinks links,
+            SlotOfferRepository offers, WaitlistEntryRepository entries, PublicLinks links,
             ApplicationEventPublisher events, Clock clock) {
         this.clinics = clinics;
         this.slots = slots;
@@ -130,7 +125,7 @@ public class SlotService {
         List<OfferNotification> notifications = new ArrayList<>();
         for (WaitlistEntry entry : waiting) {
             SlotOffer offer = offers.save(new SlotOffer(
-                    slot, entry, newToken(), OfferStatus.PENDING, now.plus(OFFER_VALIDITY), now));
+                    slot, entry, RandomTokens.next(), OfferStatus.PENDING, now.plus(OFFER_VALIDITY), now));
             entry.markNotified();
             List<OfferNotification> messages =
                     OfferNotification.forOffer(offer, links.claimUrl(offer.getToken()));
@@ -154,11 +149,5 @@ public class SlotService {
                 .filter(entry -> entry.getStatus() == WaitlistStatus.WAITING)
                 .sorted(Comparator.comparing(WaitlistEntry::getCreatedAt).thenComparing(WaitlistEntry::getId))
                 .toList();
-    }
-
-    private String newToken() {
-        byte[] bytes = new byte[TOKEN_BYTES];
-        random.nextBytes(bytes);
-        return HexFormat.of().formatHex(bytes);
     }
 }
