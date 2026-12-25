@@ -134,3 +134,7 @@ npm run dev
 
 - [REST API Contract (v1.5)](docs/API_CONTRACT.md)
 - [MySQL 8 Schema](docs/SCHEMA.sql)
+
+## Production Deployment
+
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the step-by-step Railway + Cloudflare deployment guide (`creneaulibre.ca`).
