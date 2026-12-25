@@ -1,4 +1,4 @@
--- CréneauLibre — Schéma MySQL 8 (référence pour les migrations Flyway dans /backend)
+-- CréneauLibre — MySQL 8 Reference Schema (mirrors Flyway migrations in /backend)
 
 CREATE TABLE clinics (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -6,6 +6,12 @@ CREATE TABLE clinics (
   slug VARCHAR(100) NOT NULL UNIQUE,
   timezone VARCHAR(64) NOT NULL DEFAULT 'America/Toronto',
   contact_email VARCHAR(255) NOT NULL,
+  stripe_customer_id VARCHAR(128) NULL UNIQUE,
+  stripe_subscription_id VARCHAR(128) NULL UNIQUE,
+  subscription_plan ENUM('TRIAL', 'SOLO', 'CLINIC') NOT NULL DEFAULT 'TRIAL',
+  subscription_status ENUM('TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELED') NOT NULL DEFAULT 'TRIALING',
+  trial_ends_at DATETIME NULL,
+  current_period_end DATETIME NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -37,6 +43,7 @@ CREATE TABLE waitlist_entries (
   patient_phone VARCHAR(32),
   notify_channel ENUM('EMAIL', 'SMS', 'BOTH') NOT NULL DEFAULT 'EMAIL',
   status ENUM('WAITING', 'NOTIFIED', 'CLAIMED', 'CANCELLED') NOT NULL DEFAULT 'WAITING',
+  consent_given_at DATETIME NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_waitlist_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
   CONSTRAINT fk_waitlist_service FOREIGN KEY (service_id) REFERENCES services(id) ON DELETE CASCADE,
