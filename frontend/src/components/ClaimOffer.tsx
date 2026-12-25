@@ -64,8 +64,9 @@ function fromError(error: unknown, fallback: ClaimState): ClaimState {
 }
 
 /**
- * Seuls 404 et 410 sont des refus certains. Tout autre échec, 409 compris,
- * peut suivre une réclamation réussie dont la réponse s'est perdue.
+ * 404 et 410 sont des refus certains, comme le 409 reconnu par isIneligible.
+ * Tout autre échec, SLOT_ALREADY_CLAIMED compris, peut suivre une réclamation
+ * réussie dont la réponse s'est perdue.
  */
 function isDefiniteRefusal(error: unknown): boolean {
   return (
@@ -131,7 +132,8 @@ export function ClaimOffer({ token }: { token: string }) {
         return;
       }
       if (isIneligible(error)) {
-        await settleIneligible();
+        // Refus définitif : le verrou reste pris et rien n'invite à réessayer.
+        setState({ kind: "ineligible" });
         return;
       }
     }
@@ -150,21 +152,6 @@ export function ClaimOffer({ token }: { token: string }) {
     }
     if (next.kind === "ready" || next.kind === "claimError") {
       claimStartedRef.current = false;
-    }
-    setState(next);
-  }
-
-  /**
-   * Refus définitif : le verrou reste pris et rien n'invite à réessayer. Seul
-   * un GET CLAIMED l'emporte, car une tentative précédente a pu réussir.
-   */
-  async function settleIneligible() {
-    let next: ClaimState = { kind: "ineligible" };
-    try {
-      const current = fromOffer(await getPublicOffer(token));
-      if (current.kind === "confirmed") next = current;
-    } catch {
-      // Relecture impossible : le refus du POST reste valable.
     }
     setState(next);
   }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { ApiError, cancelWaitlistEntry, createWaitlistEntry } from "@/lib/api";
 import { EMAIL_PATTERN, normalizePhone } from "@/lib/validation";
@@ -83,6 +83,16 @@ function parse(
   return { body };
 }
 
+/** Issue du dernier retrait d'une entrée ; error vaut null en cas de succès. */
+interface Removal {
+  /** Gardé ici car l'entrée peut disparaître à la relecture. */
+  name: string;
+  error: MessageKey | null;
+}
+
+/** Nœud qui affiche l'issue du retrait, et reçoit le focus. */
+const removalId = (entryId: number) => `waitlist-removal-${entryId}`;
+
 interface WaitlistPanelProps extends PanelProps {
   entries: WaitlistEntryDto[];
   onSaved: (entry: WaitlistEntryDto) => void;
@@ -99,9 +109,24 @@ export function WaitlistPanel({
   const { t } = useLanguage();
   const d = t.dashboard;
   const serviceName = useServiceName(props.services);
-  const [removed, setRemoved] = useState<WaitlistEntryDto | null>(null);
-  const [removeError, setRemoveError] = useState<MessageKey | null>(null);
-  const resultRef = useRef<HTMLDivElement>(null);
+  /** Par entrée : plusieurs retraits peuvent se chevaucher. */
+  const [removals, setRemovals] = useState<Record<number, Removal>>({});
+  const orphansRef = useRef<HTMLDivElement>(null);
+  /** Entrée dont le résultat a reçu le focus en dernier. */
+  const focusedIdRef = useRef<number | null>(null);
+
+  // Résultats dont l'entrée n'est plus dans la liste, par exemple après un 404.
+  const orphans = Object.entries(removals).filter(
+    ([id]) => !entries.some((entry) => entry.id === Number(id)),
+  );
+
+  // Si l'entrée qui portait le focus disparaît, le focus suit son résultat.
+  useEffect(() => {
+    const id = focusedIdRef.current;
+    if (id === null || entries.some((entry) => entry.id === id)) return;
+    focusedIdRef.current = null;
+    if (document.activeElement === document.body) orphansRef.current?.focus();
+  }, [entries]);
 
   function toRemoveError(error: unknown): MessageKey {
     const message = onError(error);
@@ -115,8 +140,17 @@ export function WaitlistPanel({
   }
 
   async function remove(entry: WaitlistEntryDto) {
-    setRemoved(null);
-    setRemoveError(null);
+    const settle = (error: MessageKey | null) =>
+      setRemovals((current) => ({
+        ...current,
+        [entry.id]: { name: entry.patientName, error },
+      }));
+
+    setRemovals((current) => {
+      const next = { ...current };
+      delete next[entry.id];
+      return next;
+    });
     try {
       const updated = await cancelWaitlistEntry(
         session.token,
@@ -124,12 +158,29 @@ export function WaitlistPanel({
         entry.id,
       );
       onSaved(updated);
-      setRemoved(updated);
+      settle(null);
     } catch (error) {
-      setRemoveError(toRemoveError(error));
+      settle(toRemoveError(error));
     }
-    // Le bouton utilisé peut disparaître : le focus va au résultat.
-    resultRef.current?.focus();
+    focusRemoval(entry.id);
+  }
+
+  /**
+   * Le bouton utilisé peut disparaître : le focus va au résultat, sauf si
+   * l'utilisateur est déjà passé à autre chose, comme un autre retrait.
+   */
+  function focusRemoval(entryId: number) {
+    const result = document.getElementById(removalId(entryId));
+    const active = document.activeElement;
+    if (
+      active &&
+      active !== document.body &&
+      !result?.closest("li")?.contains(active)
+    ) {
+      return;
+    }
+    focusedIdRef.current = entryId;
+    (result ?? orphansRef.current)?.focus();
   }
 
   return (
@@ -140,14 +191,13 @@ export function WaitlistPanel({
       form={<WaitlistForm {...props} />}
     >
       <div
-        ref={resultRef}
+        ref={orphansRef}
         tabIndex={-1}
-        className={`outline-none ${removed || removeError ? "mb-4" : ""}`}
+        className={`outline-none ${orphans.length > 0 ? "mb-4 space-y-3" : ""}`}
       >
-        <FormStatus
-          message={removed && fill(d.removeDone, { name: removed.patientName })}
-        />
-        <FormAlert message={removeError && d[removeError]} />
+        {orphans.map(([id, removal]) => (
+          <RemovalResult key={id} removal={removal} withName />
+        ))}
       </div>
 
       {entries.length === 0 ? (
@@ -156,6 +206,7 @@ export function WaitlistPanel({
         <ul className="space-y-3">
           {entries.map((entry) => {
             const status = STATUSES[entry.status];
+            const removal = removals[entry.id];
             return (
               <li key={entry.id} className={listItem}>
                 <div className="flex items-start justify-between gap-3">
@@ -195,12 +246,53 @@ export function WaitlistPanel({
                     onConfirm={() => remove(entry)}
                   />
                 )}
+                <div
+                  id={removalId(entry.id)}
+                  tabIndex={-1}
+                  className={`outline-none ${removal ? "mt-3" : ""}`}
+                >
+                  <RemovalResult removal={removal} />
+                </div>
               </li>
             );
           })}
         </ul>
       )}
     </PanelLayout>
+  );
+}
+
+/** Rendu même sans résultat, pour que celui-ci soit annoncé à son arrivée. */
+function RemovalResult({
+  removal,
+  withName = false,
+}: {
+  removal: Removal | undefined;
+  /** Nomme le patient dans l'erreur, quand son entrée n'est plus à côté. */
+  withName?: boolean;
+}) {
+  const { t } = useLanguage();
+  const d = t.dashboard;
+  const error = removal?.error;
+
+  return (
+    <>
+      <FormStatus
+        message={
+          removal && !error && fill(d.removeDone, { name: removal.name })
+        }
+      />
+      <FormAlert
+        message={
+          error && (
+            <>
+              {withName && <strong>{removal.name} — </strong>}
+              {d[error]}
+            </>
+          )
+        }
+      />
+    </>
   );
 }
 
