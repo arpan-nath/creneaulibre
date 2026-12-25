@@ -26,9 +26,11 @@ class AuthApiTest extends ApiTestSupport {
     void registerCreatesTheClinicItsOwnerAndTheDefaultService() throws Exception {
         postAs(null, REGISTER, registerBody("Clinique Cœur-Santé", " Admin@Rosemont.ca ", PASSWORD))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$.length()").value(5))
                 .andExpect(jsonPath("$.token", matchesPattern("[\\w-]+\\.[\\w-]+\\.[\\w-]+")))
                 .andExpect(jsonPath("$.clinicId").isNumber())
+                .andExpect(jsonPath("$.clinicSlug").value("clinique-coeur-sante"))
+                .andExpect(jsonPath("$.clinicName").value("Clinique Cœur-Santé"))
                 .andExpect(jsonPath("$.email").value("admin@rosemont.ca"));
 
         assertThat(jdbc.queryForMap("SELECT name, slug, contact_email FROM clinics")).containsAllEntriesOf(Map.of(
@@ -95,8 +97,10 @@ class AuthApiTest extends ApiTestSupport {
 
         String token = read(postAs(null, LOGIN, loginBody("Admin@rosemont.ca", PASSWORD))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$.length()").value(5))
                 .andExpect(jsonPath("$.clinicId").value(session.clinicId()))
+                .andExpect(jsonPath("$.clinicSlug").value("clinique-rosemont"))
+                .andExpect(jsonPath("$.clinicName").value("Clinique Rosemont"))
                 .andExpect(jsonPath("$.email").value("admin@rosemont.ca")))
                 .get("token").asText();
 
