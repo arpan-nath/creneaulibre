@@ -12,6 +12,7 @@ import type {
   RegisterRequest,
   ServiceDto,
   SlotDto,
+  SlotOfferDto,
   SlotStatus,
   WaitlistEntryDto,
 } from "@/types/api";
@@ -226,6 +227,18 @@ export function cancelSlot(
   });
 }
 
+export function listSlotOffers(
+  jwt: string,
+  clinicId: number,
+  slotId: number,
+  signal?: AbortSignal,
+): Promise<SlotOfferDto[]> {
+  return request(`/clinics/${clinicId}/slots/${slotId}/offers`, {
+    jwt,
+    signal,
+  });
+}
+
 // Liste d'attente (JWT)
 export function listWaitlist(
   jwt: string,
@@ -244,6 +257,19 @@ export function createWaitlistEntry(
   return request(`/clinics/${clinicId}/waitlist`, {
     method: "POST",
     body,
+    jwt,
+    signal,
+  });
+}
+
+export function cancelWaitlistEntry(
+  jwt: string,
+  clinicId: number,
+  entryId: number,
+  signal?: AbortSignal,
+): Promise<WaitlistEntryDto> {
+  return request(`/clinics/${clinicId}/waitlist/${entryId}/cancel`, {
+    method: "POST",
     jwt,
     signal,
   });
