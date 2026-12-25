@@ -246,6 +246,9 @@ const fr = {
     offerLink: "Lien de réclamation",
     openLink: "Ouvrir le lien",
     newTab: "nouvel onglet",
+    publicLinkTitle: "Lien public liste d'attente",
+    publicLinkText:
+      "Partagez ce lien avec vos patients pour qu'ils s'inscrivent eux-mêmes.",
     waitlistEmpty: "Personne n'est en attente pour l'instant.",
     waitlistWaiting: "En attente",
     waitlistNotified: "Prévenu",
@@ -534,6 +537,9 @@ const en: Dictionary = {
     offerLink: "Claim link",
     openLink: "Open link",
     newTab: "new tab",
+    publicLinkTitle: "Public waitlist link",
+    publicLinkText:
+      "Share this link with your patients so they can sign up themselves.",
     waitlistEmpty: "Nobody is waiting right now.",
     waitlistWaiting: "Waiting",
     waitlistNotified: "Notified",
