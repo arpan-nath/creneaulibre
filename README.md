@@ -11,9 +11,9 @@ When a patient cancels an appointment at the last minute, CréneauLibre automati
 | Layer | Technologies |
 | --- | --- |
 | **Backend** | Java 21, Spring Boot 3.5, Spring Security (stateless HS256 JWT in an `HttpOnly` cookie or `Authorization` header + BCrypt), Spring Data JPA, Flyway |
-| **Database** | MySQL 8 (Flyway-versioned schema `V1__init_schema.sql` + `V2__phase2_consent_and_billing.sql`), H2 in MySQL mode for fast local tests |
+| **Database** | MySQL 8 (Flyway-versioned schema `V1__init_schema.sql` + `V2__phase2_consent_and_billing.sql` + `V3__phase3_staff_and_calendar.sql`), H2 in MySQL mode for fast local tests |
 | **Frontend** | Next.js 16 (App Router, `output: "standalone"`), React 19, strict TypeScript, Tailwind CSS 4, bilingual **EN / FR**, mobile-first |
-| **Quality & CI** | 614 JUnit 5 / MockMvc tests (concurrency, expiration, `AFTER_COMMIT`, security, cookie sessions, rate limiting, public waitlist, notification providers, Stripe billing), ESLint + TypeScript + Next.js build, GitHub Actions (H2 + MySQL 8), Docker Compose |
+| **Quality & CI** | 705 JUnit 5 / MockMvc tests (concurrency, expiration, `AFTER_COMMIT`, security, cookie sessions, rate limiting, public waitlist, notification providers, Stripe billing, `OWNER`/`STAFF` RBAC, team invitations, ICS calendar feed and import), ESLint + TypeScript + Next.js build, GitHub Actions (H2 + MySQL 8), Docker Compose |
 
 ---
 
@@ -56,6 +56,10 @@ sequenceDiagram
 - **Per-IP rate limiting (Phase 2)**: login and registration (15 req/min), public waitlist signup (10 req/min) and public offer claim (20 req/min) answer `429 TOO_MANY_REQUESTS` with a `Retry-After` header when exceeded (`RATE_LIMIT_ENABLED`, default `true`).
 - **Consent & phone normalization (Phase 2)**: public waitlist consent is persisted as `consent_given_at` (CASL / Law 25 audit trail), and phone numbers are validated and normalized to E.164.
 - **Stripe billing (Phase 2)**: every clinic gets a 14-day free trial. `/dashboard/billing` shows the subscription status and an ROI summary (slots filled this month, active waitlist entries), and starts Stripe Checkout for the **Solo** ($29 CAD/month) or **Clinic** ($49 CAD/month) plans, or the Stripe Billing Portal to manage an existing subscription. `POST /api/webhooks/stripe` verifies the `Stripe-Signature` HMAC-SHA256 signature, applies events idempotently and ignores stale out-of-order events; a clinic with a running subscription cannot start a second Checkout (`409 SUBSCRIPTION_ALREADY_ACTIVE`). Cancelling a slot requires an active subscription or a running trial (`402 SUBSCRIPTION_REQUIRED` otherwise).
+- **Team roles (Phase 3)**: clinic accounts are either `OWNER` (full access) or `STAFF` (day-to-day slots, waitlist, services, and calendar view/import). Billing changes, team management and calendar feed token rotation are `OWNER`-only (`403 FORBIDDEN` for `STAFF`). The dashboard shows the current role and hides owner-only actions from `STAFF`, including on `/dashboard/billing`, which is read-only for them.
+- **Team invitations (Phase 3)**: from `/dashboard/team`, the `OWNER` invites a colleague by email and shares the generated `/invite/<token>` link (valid 7 days, revocable). The invitee sets a password on the public `/invite/[token]` page and joins the clinic as `STAFF`. Invitation acceptance is serialized with a `FOR UPDATE` lock, so concurrent acceptances of the same link create exactly one account. The `OWNER` can also remove a `STAFF` member.
+- **Immediate JWT revocation (Phase 3)**: every protected request checks that the token's `(userId, clinicId)` still exists in the database and applies the current database role. A removed `STAFF` member therefore gets `401 UNAUTHORIZED` on their next request, even if their JWT has not expired, and tokens issued before v1.5 without a `role` claim keep working.
+- **Calendar sync (Phase 3)**: `/dashboard/calendar` shows a subscribable RFC 5545 `.ics` feed URL (`GET /api/public/calendar/<token>.ics`) that Google Calendar, Apple Calendar and Outlook can subscribe to; the `OWNER` can rotate the feed token to invalidate the previous URL. The same page imports an `.ics` file or pasted calendar text (max 256 KB) exported from Google, Apple, Outlook or Square into booked slots, skipping duplicates and past events. Feed links are built from the public API address `APP_API_PUBLIC_BASE_URL` (default `http://localhost:8080`).
 - **Multi-clinic isolation**: every protected route enforces ownership against the JWT's `clinicId` (`403 FORBIDDEN` on foreign clinic, `404 NOT_FOUND` on foreign resource).
 
 ---
@@ -64,11 +68,11 @@ sequenceDiagram
 
 ```text
 creneaulibre/
-├── backend/                  # Spring Boot 3.5 API + Flyway + 614 tests + Dockerfile
+├── backend/                  # Spring Boot 3.5 API + Flyway + 705 tests + Dockerfile
 ├── frontend/                 # Next.js 16 App Router EN/FR app + Dockerfile
 ├── docs/
-│   ├── SCHEMA.sql            # Reference MySQL 8 schema (6 tables)
-│   └── API_CONTRACT.md       # REST API contract v1.4
+│   ├── SCHEMA.sql            # Reference MySQL 8 schema (7 tables)
+│   └── API_CONTRACT.md       # REST API contract v1.5
 ├── .github/workflows/ci.yml  # GitHub Actions CI (Backend H2 + MySQL 8, Frontend)
 ├── docker-compose.yml        # Full stack: MySQL 8 + Backend + Frontend
 └── .env.example              # Documented environment variables
@@ -90,8 +94,11 @@ docker compose up --build
 - With the `dev` profile (local default), `/claim/{token}` links are available directly from the clinic dashboard (`/dashboard` → **Offers** panel on any cancelled slot) and in backend logs.
 - Billing (`/dashboard/billing`) works without Stripe: it shows the trial status and ROI summary, and online payment stays disabled until Stripe is configured.
 - The clinic dashboard (`/dashboard`) also shows the clinic's public waitlist link (`/waitlist/<clinic-slug>`), which can be copied or shared so patients can sign up themselves.
+- Team management lives at `/dashboard/team` (owner invites and removes `STAFF` members) and calendar sync at `/dashboard/calendar` (`.ics` subscription feed and `.ics` import).
 
 > **Production**: set a profile outside `dev`/`test` (e.g. `SPRING_PROFILES_ACTIVE=prod`), generate `JWT_SECRET` with `openssl rand -hex 32`, and configure notifications: either an `https://` `NOTIFICATION_WEBHOOK_URL`, or the native providers Twilio for SMS (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`) and Resend for email (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`). Both channels must be covered, and a partially filled Twilio or Resend configuration is rejected at startup.
+>
+> **Calendar feeds**: set `APP_API_PUBLIC_BASE_URL` to the public address of the API (default `http://localhost:8080`) so that the `.ics` subscription links point to the deployed backend.
 >
 > **Billing (optional)**: set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID_SOLO` and `STRIPE_PRICE_ID_CLINIC` (all four are required for Checkout), and point a Stripe webhook endpoint at `/api/webhooks/stripe`. Behind a trusted reverse proxy, set `SERVER_FORWARD_HEADERS_STRATEGY=native` so that rate limiting uses the real client address. If the frontend and the API are served from different sites, the session cookie must be `SameSite=None; Secure`.
 
@@ -125,5 +132,5 @@ npm run dev
 
 ## Documentation
 
-- [REST API Contract (v1.4)](docs/API_CONTRACT.md)
+- [REST API Contract (v1.5)](docs/API_CONTRACT.md)
 - [MySQL 8 Schema](docs/SCHEMA.sql)

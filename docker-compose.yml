@@ -37,6 +37,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:-}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       APP_PUBLIC_BASE_URL: ${APP_PUBLIC_BASE_URL:-http://localhost:3000}
+      # Public address of the API, used to build the links of the subscribable .ics calendar feeds.
+      APP_API_PUBLIC_BASE_URL: ${APP_API_PUBLIC_BASE_URL:-http://localhost:8080}
       NOTIFICATION_WEBHOOK_URL: ${NOTIFICATION_WEBHOOK_URL:-}
       # Native providers (optional). Each provider is enabled only when all of its variables are set.
       TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}

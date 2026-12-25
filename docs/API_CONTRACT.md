@@ -4,7 +4,7 @@ Local base URL: `http://localhost:8080/api`
 Public frontend URL (for `claimUrl`, `inviteUrl`, and Stripe redirects): `http://localhost:3000` by default (configurable via `APP_PUBLIC_BASE_URL`).
 Public API base URL (for subscribable `.ics` calendar feeds): `http://localhost:8080` by default (configurable via `APP_API_PUBLIC_BASE_URL`).
 Format: JSON (`Content-Type: application/json`), ISO-8601 UTC timestamps (`2027-01-15T14:30:00Z`).
-CORS: allows `http://localhost:3000` by default with `allowCredentials: true` (explicit origins via `CORS_ALLOWED_ORIGINS`, never `*`).
+CORS: allows `http://localhost:3000` by default with `allowCredentials: true` (explicit origins via `CORS_ALLOWED_ORIGINS`, never `*`) and methods `GET`, `POST`, `DELETE`, `OPTIONS`.
 
 ## Standard Error Format
 All domain and technical errors return:
@@ -32,6 +32,8 @@ Protected endpoints accept authentication via **either**:
 2. `creneaulibre_session` `HttpOnly` cookie (`SameSite=Lax`, `Path=/api`, `Max-Age=86400`, `Secure` outside `dev`/`test` or when `APP_COOKIE_SECURE=true`).
 
 Roles: `OWNER` (full access) and `STAFF` (day-to-day slots, waitlist, services, and calendar import/view; cannot mutate billing, manage team, or rotate calendar feed tokens -> `403 FORBIDDEN`).
+
+Every protected request validates the JWT's `(userId, clinicId)` pair against the database and applies the **current role stored in the database** (the JWT `role` claim is ignored). A token whose user no longer exists, or no longer belongs to that clinic, is rejected with `401 UNAUTHORIZED`, so removing a `STAFF` user (`DELETE /api/clinics/{clinicId}/staff/{userId}`) revokes their sessions immediately. Tokens issued before v1.5 without a `role` claim remain valid and receive the role from the database.
 
 - `POST /api/auth/register` (rate-limited: 15 req/min/IP)
   - Body: `{ "clinicName": "Clinique Rosemont", "email": "admin@rosemont.ca", "password": "..." }`
@@ -125,6 +127,7 @@ Roles: `OWNER` (full access) and `STAFF` (day-to-day slots, waitlist, services, 
   - `204 No Content`
 - `DELETE /api/clinics/{clinicId}/staff/{userId}` (protected, **`OWNER` only**)
   - Removes a `STAFF` user belonging to `{clinicId}` (`400 BAD_REQUEST` if target is `OWNER` or self; `404 NOT_FOUND` if missing or foreign clinic).
+  - **Immediate revocation**: every JWT of the removed user (Bearer header or `creneaulibre_session` cookie) is rejected with `401 UNAUTHORIZED` on all protected routes from the next request, because protected requests check that `(userId, clinicId)` still exists and use the current database role (see section 2). If the removed member may have copied the calendar feed URL, the `OWNER` can invalidate it with `POST /api/clinics/{clinicId}/calendar/rotate-token`.
   - `204 No Content`
 - `GET /api/public/invitations/{token}` (unauthenticated)
   - `200 OK` -> `{ "clinicName": "Clinique Rosemont", "email": "reception@rosemont.ca", "role": "STAFF", "status": "PENDING" | "ACCEPTED" | "REVOKED" | "EXPIRED", "expiresAt": "..." }`
