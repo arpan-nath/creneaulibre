@@ -91,3 +91,19 @@ Standard codes:
   1. Marks `PENDING` `slot_offers` as `EXPIRED` when `expires_at <= now` or `slot.starts_at <= now`.
   2. Marks `OPEN` `slots` as `EXPIRED` when `starts_at <= now`.
   3. Returns `NOTIFIED` `waitlist_entries` with no remaining `PENDING` offer to `WAITING`.
+
+## 8. Public Patient Waitlist Self-Signup (v1.3 — unauthenticated, CASL / Law 25)
+- `AuthResponse` (`POST /api/auth/register` and `POST /api/auth/login`) also includes `clinicSlug` and `clinicName`:
+  `{ "token": "<jwt>", "clinicId": 1, "clinicSlug": "clinique-rosemont", "clinicName": "Clinique Rosemont", "email": "admin@rosemont.ca" }`
+- `GET /api/public/clinics/{slug}`
+  - Returns the public clinic name, slug, and available services for the self-signup form:
+    `200 OK` -> `{ "clinicName": "Clinique Rosemont", "clinicSlug": "clinique-rosemont", "services": [ { "id": 1, "name": "Consultation générale", "durationMinutes": 30 } ] }`
+  - `404 NOT_FOUND` if `{slug}` does not exist.
+- `POST /api/public/clinics/{slug}/waitlist`
+  - Body: `{ "serviceId": 1, "patientName": "Marie Gagnon", "patientEmail": "marie@example.com", "patientPhone": "+15145550199", "notifyChannel": "BOTH", "consent": true }`
+  - Validation:
+    - `consent` must be `true` (`400 VALIDATION_ERROR` otherwise — CASL / Law 25 explicit consent).
+    - Contact validation matches section 5 (`EMAIL` -> `patientEmail`, `SMS` -> `patientPhone`, `BOTH` -> both; `400 VALIDATION_ERROR` otherwise).
+    - `{slug}` must exist and `serviceId` must belong to that clinic (`404 NOT_FOUND` otherwise).
+    - Duplicate guard: if an active (`WAITING` or `NOTIFIED`) entry already exists for the same clinic + service with the same normalized email or phone -> `409 WAITLIST_ALREADY_JOINED`.
+  - `201 Created` -> `{ "id": 12, "clinicName": "Clinique Rosemont", "serviceName": "Nettoyage dentaire", "notifyChannel": "BOTH", "status": "WAITING" }`
