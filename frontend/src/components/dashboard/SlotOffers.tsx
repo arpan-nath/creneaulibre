@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useEffectEvent, useId, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { ApiError, listSlotOffers } from "@/lib/api";
 import { formatDateTime } from "@/lib/datetime";
@@ -72,7 +78,13 @@ export function SlotOffers({
       },
       (error: unknown) => {
         if (signal.aborted) return;
-        setResult({ request, offers: [], error: toMessage(error) });
+        const message = toMessage(error);
+        // Une relecture ratée n'efface pas les offres déjà affichées.
+        setResult((current) => ({
+          request,
+          offers: current?.offers ?? [],
+          error: message,
+        }));
       },
     );
     return () => controller.abort();
@@ -87,7 +99,8 @@ export function SlotOffers({
         {!loading && !error && result.offers.length === 0 && d.offersEmpty}
       </p>
       <FormAlert message={error && d[error]} />
-      {/* Pendant une relecture, les offres déjà connues restent affichées. */}
+      {/* Les offres connues restent affichées pendant une relecture ou après
+          son échec. */}
       {result && result.offers.length > 0 && (
         <ul className="divide-y divide-stone-200">
           {result.offers.map((offer) => (
@@ -107,6 +120,45 @@ export function SlotOffers({
   );
 }
 
+function claimPath(token: string): string {
+  return `/claim/${encodeURIComponent(token)}`;
+}
+
+/**
+ * Lien absolu à partager : claimUrl s'il est exploitable, sinon un lien
+ * construit avec le token. Le type suit le contrat, mais la valeur vient du
+ * réseau : elle peut manquer ou être invalide.
+ */
+function resolveClaimUrl(
+  { claimUrl, token }: { claimUrl?: string | null; token: string },
+  origin: string,
+): string {
+  const value = typeof claimUrl === "string" ? claimUrl.trim() : "";
+  const relative = value.startsWith("/claim/");
+  // Exclut les autres schémas (javascript:) et les URL du type //hote.
+  if (relative || /^https?:\/\//i.test(value)) {
+    try {
+      const url = new URL(value, origin);
+      // Un chemin relatif peut sortir de /claim/ (..) ou n'avoir aucun token.
+      if (!relative || /^\/claim\/./.test(url.pathname)) return url.href;
+    } catch {
+      // URL malformée : repli ci-dessous.
+    }
+  }
+  return `${origin}${claimPath(token)}`;
+}
+
+const subscribeToNothing = () => () => {};
+
+/** Origine de la page, null au rendu serveur et pendant l'hydratation. */
+function useOrigin(): string | null {
+  return useSyncExternalStore(
+    subscribeToNothing,
+    () => window.location.origin,
+    () => null,
+  );
+}
+
 const COPIED_MS = 4_000;
 
 type CopyState = "idle" | "copied" | { failedLink: string };
@@ -114,29 +166,7 @@ type CopyState = "idle" | "copied" | { failedLink: string };
 function OfferItem({ offer }: { offer: SlotOfferDto }) {
   const { t, lang } = useLanguage();
   const d = t.dashboard;
-  const linkId = useId();
-  const [copy, setCopy] = useState<CopyState>("idle");
   const status = STATUSES[offer.status];
-  const path = `/claim/${encodeURIComponent(offer.token)}`;
-
-  useEffect(() => {
-    if (copy !== "copied") return;
-    const timer = setTimeout(() => setCopy("idle"), COPIED_MS);
-    return () => clearTimeout(timer);
-  }, [copy]);
-
-  async function copyLink() {
-    const link = `${window.location.origin}${path}`;
-    // Vide l'annonce pour qu'une seconde copie soit annoncée elle aussi.
-    setCopy("idle");
-    try {
-      // navigator.clipboard est absent hors HTTPS : l'accès lève une exception.
-      await navigator.clipboard.writeText(link);
-      setCopy("copied");
-    } catch {
-      setCopy({ failedLink: link });
-    }
-  }
 
   return (
     <li className="py-3">
@@ -155,6 +185,40 @@ function OfferItem({ offer }: { offer: SlotOfferDto }) {
           date: formatDateTime(offer.expiresAt, lang),
         })}
       </p>
+      {offer.status === "PENDING" && <ShareLink offer={offer} />}
+    </li>
+  );
+}
+
+/** Partage du lien, utile seulement tant que l'offre peut être acceptée. */
+function ShareLink({ offer }: { offer: SlotOfferDto }) {
+  const { t } = useLanguage();
+  const d = t.dashboard;
+  const linkId = useId();
+  const origin = useOrigin();
+  const [copy, setCopy] = useState<CopyState>("idle");
+
+  useEffect(() => {
+    if (copy !== "copied") return;
+    const timer = setTimeout(() => setCopy("idle"), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copy]);
+
+  async function copyLink() {
+    const link = resolveClaimUrl(offer, window.location.origin);
+    // Vide l'annonce pour qu'une seconde copie soit annoncée elle aussi.
+    setCopy("idle");
+    try {
+      // navigator.clipboard est absent hors HTTPS : l'accès lève une exception.
+      await navigator.clipboard.writeText(link);
+      setCopy("copied");
+    } catch {
+      setCopy({ failedLink: link });
+    }
+  }
+
+  return (
+    <>
       <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         <button
           type="button"
@@ -165,7 +229,9 @@ function OfferItem({ offer }: { offer: SlotOfferDto }) {
           {d.copyLink}
         </button>
         <a
-          href={path}
+          href={
+            origin ? resolveClaimUrl(offer, origin) : claimPath(offer.token)
+          }
           target="_blank"
           rel="noopener noreferrer"
           aria-label={`${d.openLink}, ${offer.patientName} (${d.newTab})`}
@@ -200,6 +266,6 @@ function OfferItem({ offer }: { offer: SlotOfferDto }) {
           />
         </>
       )}
-    </li>
+    </>
   );
 }
