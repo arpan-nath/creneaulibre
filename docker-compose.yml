@@ -27,8 +27,8 @@ services:
       mysql:
         condition: service_healthy
     environment:
-      # Par défaut « dev » pour la démo locale (Journalisation des notifications).
-      # En production, utiliser un profil hors dev/test et définir JWT_SECRET + NOTIFICATION_WEBHOOK_URL (https://).
+      # Default "dev" profile for local demo (logs notifications instead of calling a webhook).
+      # In production, use a non-dev/test profile and set JWT_SECRET + https:// NOTIFICATION_WEBHOOK_URL.
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
       DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-creneaulibre}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
       DB_USERNAME: ${MYSQL_USER:-creneaulibre}

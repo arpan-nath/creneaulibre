@@ -1,21 +1,21 @@
 # CréneauLibre — Frontend
 
-Next.js (App Router), React, TypeScript strict, Tailwind CSS. Node 22.13 ou plus récent.
+Next.js (App Router, `output: "standalone"`), React, strict TypeScript, Tailwind CSS. Requires Node 22.13 or newer.
 
 ```bash
-cp .env.example .env.local   # URL de l'API
+cp .env.example .env.local   # API base URL
 npm ci
 npm run dev                  # http://localhost:3000
 ```
 
-| Script | Rôle |
+| Script / Command | Purpose |
 | --- | --- |
 | `npm run lint` | ESLint |
-| `npm run build` | Build de production |
-| `npm start` | Sert le build |
+| `npx next typegen && npx tsc --noEmit` | TypeScript typecheck |
+| `npm run build` | Production standalone build |
+| `node .next/standalone/server.js` | Serve the standalone production build |
 
-`NEXT_PUBLIC_API_URL` est figée au moment du build. Le navigateur appelle l'API
-directement : le backend doit donc autoriser l'origine du frontend (CORS).
+`NEXT_PUBLIC_API_URL` is baked in at build time. The browser calls the API directly, so the backend must allow the frontend origin via CORS.
 
-Écrans : `/` (accueil), `/login` (connexion et inscription), `/dashboard` (tableau de bord de la clinique, session requise), `/claim/[token]` (réclamation par le patient).
-Textes FR/EN : `src/i18n/dictionaries.ts`. Contrat : `../docs/API_CONTRACT.md`.
+Pages: `/` (landing), `/login` (sign in & register), `/dashboard` (clinic dashboard, auth required), `/claim/[token]` (public patient claim page).
+EN/FR copy: `src/i18n/dictionaries.ts`. API contract: `../docs/API_CONTRACT.md`.
