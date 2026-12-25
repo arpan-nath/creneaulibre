@@ -1,4 +1,4 @@
-# REST API Contract — CréneauLibre (v1.2)
+# REST API Contract — CréneauLibre (v1.3)
 
 Local base URL: `http://localhost:8080/api`
 Public frontend URL (for `claimUrl`): `http://localhost:3000` by default (configurable via `APP_PUBLIC_BASE_URL`).
@@ -14,7 +14,7 @@ Standard codes:
 - `401`: `UNAUTHORIZED`, `INVALID_CREDENTIALS`
 - `403`: `FORBIDDEN`
 - `404`: `NOT_FOUND`, `OFFER_NOT_FOUND`
-- `409`: `CONFLICT`, `EMAIL_ALREADY_EXISTS`, `CLINIC_SLUG_EXISTS`, `SLOT_ALREADY_CLAIMED`, `WAITLIST_ENTRY_INELIGIBLE`, `SLOT_NOT_BOOKED`
+- `409`: `CONFLICT`, `EMAIL_ALREADY_EXISTS`, `CLINIC_SLUG_EXISTS`, `SLOT_ALREADY_CLAIMED`, `WAITLIST_ENTRY_INELIGIBLE`, `WAITLIST_ALREADY_JOINED`, `SLOT_NOT_BOOKED`
 - `410`: `OFFER_EXPIRED`
 
 ## 1. Health

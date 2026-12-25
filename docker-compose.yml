@@ -27,8 +27,9 @@ services:
       mysql:
         condition: service_healthy
     environment:
-      # Default "dev" profile for local demo (logs notifications instead of calling a webhook).
-      # In production, use a non-dev/test profile and set JWT_SECRET + https:// NOTIFICATION_WEBHOOK_URL.
+      # Default "dev" profile for local demo (logs notifications instead of sending them).
+      # In production, use a non-dev/test profile and set JWT_SECRET plus a notification provider:
+      # either NOTIFICATION_WEBHOOK_URL (https://) or both Twilio (SMS) and Resend (email).
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
       DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-creneaulibre}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
       DB_USERNAME: ${MYSQL_USER:-creneaulibre}
@@ -37,6 +38,12 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       APP_PUBLIC_BASE_URL: ${APP_PUBLIC_BASE_URL:-http://localhost:3000}
       NOTIFICATION_WEBHOOK_URL: ${NOTIFICATION_WEBHOOK_URL:-}
+      # Native providers (optional). Each provider is enabled only when all of its variables are set.
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_FROM_NUMBER: ${TWILIO_FROM_NUMBER:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-}
     ports:
       - "8080:8080"
     healthcheck:

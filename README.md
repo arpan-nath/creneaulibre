@@ -13,7 +13,7 @@ When a patient cancels an appointment at the last minute, CréneauLibre automati
 | **Backend** | Java 21, Spring Boot 3.5, Spring Security (stateless HS256 JWT + BCrypt), Spring Data JPA, Flyway |
 | **Database** | MySQL 8 (Flyway-versioned schema `V1__init_schema.sql`), H2 in MySQL mode for fast local tests |
 | **Frontend** | Next.js 16 (App Router, `output: "standalone"`), React 19, strict TypeScript, Tailwind CSS 4, bilingual **EN / FR**, mobile-first |
-| **Quality & CI** | 330 JUnit 5 / MockMvc tests (concurrency, expiration, `AFTER_COMMIT`, security), ESLint + TypeScript + Next.js build, GitHub Actions (H2 + MySQL 8), Docker Compose |
+| **Quality & CI** | 417 JUnit 5 / MockMvc tests (concurrency, expiration, `AFTER_COMMIT`, security, public waitlist, notification providers), ESLint + TypeScript + Next.js build, GitHub Actions (H2 + MySQL 8), Docker Compose |
 
 ---
 
@@ -48,8 +48,10 @@ sequenceDiagram
 ### Key Guarantees
 - **Global lock ordering** (`slots` → `slot_offers` → `waitlist_entries` sorted by ascending `id`) across all 4 concurrent flows (`claim`, `cancelSlot`, `cancelWaitlistEntry`, `OfferExpirationService`): prevents deadlock cycles.
 - **Strict claim refusal priority**: `404 OFFER_NOT_FOUND` → `409 SLOT_ALREADY_CLAIMED` (even if `expires_at` has passed) → `410 OFFER_EXPIRED` → `409 WAITLIST_ENTRY_INELIGIBLE`.
-- **`AFTER_COMMIT` notifications**: alerts are dispatched only after the SQL transaction commits, on a bounded async thread pool (webhook failures are isolated, no PII or tokens in webhook logs).
-- **Fail-fast production guards**: outside `dev`/`test` profiles, startup is rejected if `JWT_SECRET` (< 32 bytes) or `NOTIFICATION_WEBHOOK_URL` (`https://` required) is missing or invalid.
+- **`AFTER_COMMIT` notifications**: alerts are dispatched only after the SQL transaction commits, on a bounded async thread pool (provider failures are isolated, no PII, tokens or secrets in notification logs).
+- **Native notification providers**: SMS is sent through **Twilio** and email through **Resend** when configured; any channel without a native provider falls back to the optional `NOTIFICATION_WEBHOOK_URL` (JSON `POST` per message). In `dev`/`test`, an uncovered channel is simply logged with its claim link.
+- **Fail-fast production guards**: outside `dev`/`test` profiles, startup is rejected if `JWT_SECRET` is missing or shorter than 32 bytes, if a Twilio or Resend configuration is partial, or if the `SMS` and `EMAIL` channels are not both covered: each channel needs its native provider (Twilio for SMS, Resend for email) or the fallback `NOTIFICATION_WEBHOOK_URL` (`https://` required). In other words, production needs either `NOTIFICATION_WEBHOOK_URL` or both Twilio + Resend.
+- **Public waitlist self-signup**: patients join a clinic's waitlist themselves from the bilingual `/waitlist/[clinicSlug]` page (explicit CASL / Law 25 consent required, duplicate active entries rejected with `409 WAITLIST_ALREADY_JOINED`); clinics copy or share that public link from the `/dashboard` waitlist panel.
 - **Multi-clinic isolation**: every protected route enforces ownership against the JWT's `clinicId` (`403 FORBIDDEN` on foreign clinic, `404 NOT_FOUND` on foreign resource).
 
 ---
@@ -58,11 +60,11 @@ sequenceDiagram
 
 ```text
 creneaulibre/
-├── backend/                  # Spring Boot 3.5 API + Flyway + 330 tests + Dockerfile
+├── backend/                  # Spring Boot 3.5 API + Flyway + 417 tests + Dockerfile
 ├── frontend/                 # Next.js 16 App Router EN/FR app + Dockerfile
 ├── docs/
 │   ├── SCHEMA.sql            # Reference MySQL 8 schema (6 tables)
-│   └── API_CONTRACT.md       # REST API contract v1.2
+│   └── API_CONTRACT.md       # REST API contract v1.3
 ├── .github/workflows/ci.yml  # GitHub Actions CI (Backend H2 + MySQL 8, Frontend)
 ├── docker-compose.yml        # Full stack: MySQL 8 + Backend + Frontend
 └── .env.example              # Documented environment variables
@@ -82,8 +84,9 @@ docker compose up --build
 - Frontend: `http://localhost:3000`
 - Backend API: `http://localhost:8080/api/health`
 - With the `dev` profile (local default), `/claim/{token}` links are available directly from the clinic dashboard (`/dashboard` → **Offers** panel on any cancelled slot) and in backend logs.
+- The clinic dashboard (`/dashboard`) also shows the clinic's public waitlist link (`/waitlist/<clinic-slug>`), which can be copied or shared so patients can sign up themselves.
 
-> **Production**: set a profile outside `dev`/`test` (e.g. `SPRING_PROFILES_ACTIVE=prod`), generate `JWT_SECRET` with `openssl rand -hex 32`, and configure an `https://` `NOTIFICATION_WEBHOOK_URL`.
+> **Production**: set a profile outside `dev`/`test` (e.g. `SPRING_PROFILES_ACTIVE=prod`), generate `JWT_SECRET` with `openssl rand -hex 32`, and configure notifications: either an `https://` `NOTIFICATION_WEBHOOK_URL`, or the native providers Twilio for SMS (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`) and Resend for email (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`). Both channels must be covered, and a partially filled Twilio or Resend configuration is rejected at startup.
 
 ### 2. Local Development (without Docker)
 
@@ -115,5 +118,5 @@ npm run dev
 
 ## Documentation
 
-- [REST API Contract (v1.2)](docs/API_CONTRACT.md)
+- [REST API Contract (v1.3)](docs/API_CONTRACT.md)
 - [MySQL 8 Schema](docs/SCHEMA.sql)
