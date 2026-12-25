@@ -15,7 +15,9 @@ npm run dev                  # http://localhost:3000
 | `npm run build` | Production standalone build |
 | `node .next/standalone/server.js` | Serve the standalone production build |
 
-`NEXT_PUBLIC_API_URL` is baked in at build time. The browser calls the API directly, so the backend must allow the frontend origin via CORS.
+`NEXT_PUBLIC_API_URL` is baked in at build time. The browser calls the API directly, so the backend must allow the frontend origin via CORS, with credentials.
 
-Pages: `/` (landing), `/login` (sign in & register), `/dashboard` (clinic dashboard, auth required), `/claim/[token]` (public patient claim page), `/waitlist/[clinicSlug]` (public patient waitlist sign-up).
+Authentication relies on the `creneaulibre_session` HttpOnly cookie set by the API: every request is sent with `credentials: "include"`, and no token is ever stored in `localStorage` or sent in an `Authorization` header. The session is read once per page load from `GET /api/auth/me` and kept in memory (`src/lib/session.ts`).
+
+Pages: `/` (landing), `/login` (sign in & register), `/dashboard` (clinic dashboard, auth required), `/dashboard/billing` (subscription status, plans and Stripe checkout/portal, auth required), `/claim/[token]` (public patient claim page), `/waitlist/[clinicSlug]` (public patient waitlist sign-up).
 EN/FR copy: `src/i18n/dictionaries.ts`. API contract: `../docs/API_CONTRACT.md`.

@@ -1,125 +1,155 @@
 import { useSyncExternalStore } from "react";
-import type { AuthResponse } from "@/types/api";
+import type { MeResponse } from "@/types/api";
+import { ApiError, getMe, logout } from "./api";
 
-export type Session = AuthResponse;
+export type Session = MeResponse;
 
-const TOKEN_KEY = "creneaulibre.token";
-const CLINIC_KEY = "creneaulibre.clinicId";
-const EMAIL_KEY = "creneaulibre.email";
-const SLUG_KEY = "creneaulibre.clinicSlug";
-const NAME_KEY = "creneaulibre.clinicName";
+export interface AuthenticatedState {
+  status: "authenticated";
+  session: Session;
+  /** Identifies one sign-in, so a late 401 cannot end a newer session. */
+  epoch: number;
+}
+
+export type SessionState =
+  | { status: "loading" }
+  | AuthenticatedState
+  | { status: "anonymous" }
+  /** The API could not tell (network, 5xx): retry with refreshSession(). */
+  | { status: "error" };
+
+const LOADING: SessionState = { status: "loading" };
+
+/** Written by versions that kept the JWT in localStorage. Only ever removed. */
+const LEGACY_KEYS = ["token", "clinicId", "email", "clinicSlug", "clinicName"];
 
 const listeners = new Set<() => void>();
-/**
- * Session de la page courante, conservée même si localStorage est bloqué.
- * undefined : pas encore lue ; null : aucune session.
- */
-let current: Session | null | undefined;
+/** In memory only: the credential itself is an HttpOnly cookie. */
+let state: SessionState = LOADING;
+let epoch = 0;
+/** The only getMe() allowed to change the state; aborted once superseded. */
+let inFlight: { controller: AbortController; promise: Promise<void> } | null =
+  null;
+/** Tells the other tabs, which share the cookie, that it has changed. */
+let channel: BroadcastChannel | null = null;
 
-/** Champ facultatif : absent, vide ou d'un autre type, il est ignoré. */
-function optionalText(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value : undefined;
-}
-
-function readStoredSession(): Session | null {
-  try {
-    const token = localStorage.getItem(TOKEN_KEY);
-    const clinicId = Number(localStorage.getItem(CLINIC_KEY));
-    const email = localStorage.getItem(EMAIL_KEY);
-    if (!token || !email || !Number.isSafeInteger(clinicId) || clinicId <= 0) {
-      return null;
-    }
-    return {
-      token,
-      clinicId,
-      email,
-      clinicSlug: optionalText(localStorage.getItem(SLUG_KEY)),
-      clinicName: optionalText(localStorage.getItem(NAME_KEY)),
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** Retire la valeur précédente si la nouvelle session n'en a pas. */
-function storeOptional(key: string, value: string | undefined) {
-  if (value === undefined) localStorage.removeItem(key);
-  else localStorage.setItem(key, value);
-}
-
-function notify() {
+function setState(next: SessionState) {
+  state = next;
   listeners.forEach((listener) => listener());
 }
 
-export function getSession(): Session | null {
-  if (current === undefined) current = readStoredSession();
-  return current;
+function cancelInFlight() {
+  inFlight?.controller.abort();
+  inFlight = null;
 }
 
-export function saveSession(response: AuthResponse): void {
-  const { token, clinicId, email } = response;
-  const clinicSlug = optionalText(response.clinicSlug);
-  const clinicName = optionalText(response.clinicName);
-  current = { token, clinicId, email, clinicSlug, clinicName };
+async function fetchSession(controller: AbortController): Promise<void> {
+  const { signal } = controller;
   try {
-    // Le jeton est retiré d'abord et écrit en dernier : un autre onglet ne peut
-    // pas lire un jeton associé à la clinique d'une session précédente.
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.setItem(CLINIC_KEY, String(clinicId));
-    localStorage.setItem(EMAIL_KEY, email);
-    storeOptional(SLUG_KEY, clinicSlug);
-    storeOptional(NAME_KEY, clinicName);
-    localStorage.setItem(TOKEN_KEY, token);
-  } catch {
-    // Stockage bloqué : la session vaut pour la page courante seulement.
-  }
-  notify();
-}
-
-export function clearSession(): void {
-  current = null;
-  try {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(CLINIC_KEY);
-    localStorage.removeItem(EMAIL_KEY);
-    localStorage.removeItem(SLUG_KEY);
-    localStorage.removeItem(NAME_KEY);
-  } catch {
-    // Stockage bloqué : rien n'y avait été écrit.
-  }
-  notify();
-}
-
-function handleStorage(event: StorageEvent) {
-  // key === null : localStorage.clear() depuis un autre onglet.
-  if (event.key !== TOKEN_KEY && event.key !== null) return;
-  current = undefined;
-  notify();
-}
-
-function subscribe(listener: () => void) {
-  if (listeners.size === 0) window.addEventListener("storage", handleStorage);
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) {
-      window.removeEventListener("storage", handleStorage);
+    const session = await getMe(signal);
+    if (!signal.aborted) setState({ status: "authenticated", session, epoch });
+  } catch (error) {
+    // Superseded by a newer sign-in, sign-out or read: ignore the outcome.
+    if (signal.aborted) return;
+    if (error instanceof ApiError && error.status === 401) {
+      setState({ status: "anonymous" });
+    } else if (state.status !== "authenticated") {
+      // A failed background refresh keeps the known session.
+      setState({ status: "error" });
     }
-  };
+    throw error;
+  } finally {
+    if (inFlight?.controller === controller) inFlight = null;
+  }
 }
 
-function getServerSnapshot(): undefined {
-  return undefined;
+/** Reads the session again, ignoring any read already in progress. */
+function startFetch(): Promise<void> {
+  cancelInFlight();
+  const controller = new AbortController();
+  const promise = fetchSession(controller);
+  inFlight = { controller, promise };
+  return promise;
+}
+
+/** Never rejects: the outcome is in the state. Concurrent calls share a read. */
+export async function refreshSession(): Promise<void> {
+  if (state.status === "error") setState(LOADING);
+  try {
+    await (inFlight?.promise ?? startFetch());
+  } catch {
+    // Already reflected in the state.
+  }
 }
 
 /**
- * undefined côté serveur et pendant l'hydratation : attendre avant de
- * rediriger. Ensuite, la session ou null.
+ * Opens the session after a successful login or registration, whose response
+ * has set the cookie. Rejects if the session cannot be read.
  */
-export function useSession(): Session | null | undefined {
-  return useSyncExternalStore<Session | null | undefined>(
-    subscribe,
-    getSession,
-    getServerSnapshot,
-  );
+export async function signIn(): Promise<void> {
+  epoch += 1;
+  channel?.postMessage(null);
+  await startFetch();
+}
+
+/** Always ends the in-memory session, even if the API cannot be reached. */
+export async function signOut(): Promise<void> {
+  const startedAt = epoch;
+  try {
+    await logout();
+  } catch {
+    // The cookie may remain until it expires, but this page forgets it.
+  }
+  channel?.postMessage(null);
+  // Another account may have signed in while waiting.
+  if (epoch !== startedAt) return;
+  cancelInFlight();
+  setState({ status: "anonymous" });
+}
+
+/** To call on a 401, with the epoch the refused request was sent under. */
+export function expireSession(requestEpoch: number): void {
+  if (state.status !== "authenticated" || state.epoch !== requestEpoch) return;
+  cancelInFlight();
+  setState({ status: "anonymous" });
+}
+
+function removeLegacyStorage() {
+  try {
+    for (const key of LEGACY_KEYS) localStorage.removeItem(`creneaulibre.${key}`);
+  } catch {
+    // Storage is blocked: nothing was written there.
+  }
+}
+
+/** Starts the store for this page. Returns the matching cleanup. */
+export function startSession(): () => void {
+  removeLegacyStorage();
+  if (typeof BroadcastChannel === "function") {
+    channel = new BroadcastChannel("creneaulibre.session");
+    channel.onmessage = () => {
+      epoch += 1;
+      // On failure the state already reflects it.
+      startFetch().catch(() => {});
+    };
+  }
+  if (state.status === "loading") void refreshSession();
+  return () => {
+    channel?.close();
+    channel = null;
+  };
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+const getSnapshot = () => state;
+const getServerSnapshot = () => LOADING;
+
+export function useSession(): SessionState {
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }

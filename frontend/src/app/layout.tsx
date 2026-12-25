@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Header } from "@/components/Header";
+import { SessionProvider } from "@/components/SessionProvider";
 import { LanguageProvider } from "@/i18n/LanguageProvider";
 import "./globals.css";
 
@@ -17,8 +18,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="fr">
       <body className="flex min-h-dvh flex-col bg-stone-50 text-stone-900 antialiased">
         <LanguageProvider>
-          <Header />
-          <main className="flex-1">{children}</main>
+          <SessionProvider>
+            <Header />
+            <main className="flex-1">{children}</main>
+          </SessionProvider>
         </LanguageProvider>
       </body>
     </html>

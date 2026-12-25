@@ -153,11 +153,7 @@ export function WaitlistPanel({
       return next;
     });
     try {
-      const updated = await cancelWaitlistEntry(
-        session.token,
-        session.clinicId,
-        entry.id,
-      );
+      const updated = await cancelWaitlistEntry(session.clinicId, entry.id);
       onSaved(updated);
       settle(null);
     } catch (error) {
@@ -313,7 +309,7 @@ function WaitlistForm({
     initial: INITIAL,
     parse,
     submit: async (body) =>
-      onSaved(await createWaitlistEntry(session.token, session.clinicId, body)),
+      onSaved(await createWaitlistEntry(session.clinicId, body)),
     onError,
   });
   const channel = form.values.notifyChannel;

@@ -1,9 +1,10 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -11,37 +12,38 @@ import {
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { getServices, listSlots, listWaitlist } from "@/lib/api";
 import {
-  clearSession,
-  getSession,
-  useSession,
-  type Session,
+  expireSession,
+  refreshSession,
+  signOut,
+  type AuthenticatedState,
 } from "@/lib/session";
 import type { ServiceDto, SlotDto, WaitlistEntryDto } from "@/types/api";
 import { FormAlert } from "../fields";
+import { LoadingCard, RequireSession } from "../RequireSession";
 import { card, primaryButton, secondaryButton } from "../styles";
 import { ServicesPanel } from "./ServicesPanel";
 import {
   isAuthError,
-  isForbidden,
+  isSubscriptionRequired,
   isUncertain,
   toMessageKey,
+  useAction,
   type MessageKey,
 } from "./shared";
 import { SlotsPanel } from "./SlotsPanel";
+import { SubscriptionAlert } from "./SubscriptionAlert";
 import { WaitlistPanel } from "./WaitlistPanel";
 
 export function Dashboard() {
-  const router = useRouter();
-  const session = useSession();
-
-  // Couvre l'arrivée sans session, la déconnexion et l'expiration du jeton.
-  useEffect(() => {
-    if (session === null) router.replace("/login");
-  }, [session, router]);
-
-  if (!session) return <DashboardLoading />;
-  // La clé écarte les données de la clinique précédente au changement de compte.
-  return <ClinicDashboard key={session.token} session={session} />;
+  const { t } = useLanguage();
+  return (
+    <RequireSession loadingLabel={t.dashboard.loading}>
+      {(auth) => (
+        // The key drops the previous clinic's data when the account changes.
+        <ClinicDashboard key={auth.session.clinicId} auth={auth} />
+      )}
+    </RequireSession>
+  );
 }
 
 type Tab = "slots" | "waitlist" | "services";
@@ -65,27 +67,35 @@ function upsert<T extends { id: number }>(items: T[], item: T): T[] {
     : [...items, item];
 }
 
-function ClinicDashboard({ session }: { session: Session }) {
-  const { token, clinicId, email } = session;
+/** Read failures that deserve more than the generic message. */
+const LOAD_ERRORS: readonly MessageKey[] = [
+  "errorForbidden",
+  "errorRateLimited",
+];
+
+function ClinicDashboard({
+  auth: { session, epoch },
+}: {
+  auth: AuthenticatedState;
+}) {
+  const { clinicId, email } = session;
   const { t } = useLanguage();
   const d = t.dashboard;
   const [data, setData] = useState<ClinicData | null>(null);
   const [status, setStatus] = useState<"loading" | "idle" | "failed">(
     "loading",
   );
-  /** Le dernier échec de lecture était un 403. */
-  const [forbidden, setForbidden] = useState(false);
+  /** Specific cause of the last read failure, if known. */
+  const [loadError, setLoadError] = useState<MessageKey | null>(null);
+  /** The API answered 402, whatever the session says. */
+  const [paymentRequired, setPaymentRequired] = useState(false);
+  const logoutAction = useAction();
   /** Change quand les offres affichées doivent être relues. */
   const [offersVersion, setOffersVersion] = useState(0);
   const [tab, setTab] = useState<Tab>("slots");
   const controllerRef = useRef<AbortController | null>(null);
   /** Nombre d'écritures réussies, pour écarter une lecture devenue ancienne. */
   const writesRef = useRef(0);
-
-  const expireSession = useCallback(() => {
-    // Un refus tardif ne doit pas effacer une session ouverte entre-temps.
-    if (getSession()?.token === token) clearSession();
-  }, [token]);
 
   /** Lit les trois listes. Une nouvelle lecture annule la précédente. */
   const load = useCallback(() => {
@@ -97,9 +107,9 @@ function ClinicDashboard({ session }: { session: Session }) {
     async function fetchAll(): Promise<ClinicData> {
       const writes = writesRef.current;
       const [services, slots, waitlist] = await Promise.all([
-        getServices(token, clinicId, signal),
-        listSlots(token, clinicId, undefined, signal),
-        listWaitlist(token, clinicId, signal),
+        getServices(clinicId, signal),
+        listSlots(clinicId, undefined, signal),
+        listWaitlist(clinicId, signal),
       ]);
       // Une écriture a abouti pendant la lecture : celle-ci peut l'ignorer.
       if (writes !== writesRef.current) return fetchAll();
@@ -114,19 +124,24 @@ function ClinicDashboard({ session }: { session: Session }) {
       },
       (error: unknown) => {
         if (signal.aborted) return;
-        if (isAuthError(error)) expireSession();
+        if (isAuthError(error)) expireSession(epoch);
         else {
-          setForbidden(isForbidden(error));
+          const key = toMessageKey(error);
+          setLoadError(LOAD_ERRORS.includes(key) ? key : null);
           setStatus("failed");
         }
       },
     );
-  }, [token, clinicId, expireSession]);
+  }, [clinicId, epoch]);
 
   useEffect(() => {
     load();
     return () => controllerRef.current?.abort();
   }, [load]);
+
+  // Next keeps the page mounted when leaving it, possibly to pay: rely on the
+  // session again when coming back.
+  useLayoutEffect(() => () => setPaymentRequired(false), []);
 
   function reloadOffers() {
     setOffersVersion((current) => current + 1);
@@ -134,13 +149,18 @@ function ClinicDashboard({ session }: { session: Session }) {
 
   function refresh() {
     setStatus("loading");
+    setPaymentRequired(false);
     reloadOffers();
     load();
+    void refreshSession();
   }
 
   function handleError(error: unknown): MessageKey {
-    if (isAuthError(error)) expireSession();
-    else if (isUncertain(error)) refresh();
+    if (isAuthError(error)) expireSession(epoch);
+    else if (isSubscriptionRequired(error)) {
+      setPaymentRequired(true);
+      void refreshSession();
+    } else if (isUncertain(error)) refresh();
     return toMessageKey(error);
   }
 
@@ -179,6 +199,9 @@ function ClinicDashboard({ session }: { session: Session }) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link href="/dashboard/billing" className={secondaryButton}>
+            {d.billing}
+          </Link>
           {data && (
             <button
               type="button"
@@ -191,19 +214,22 @@ function ClinicDashboard({ session }: { session: Session }) {
           )}
           <button
             type="button"
-            onClick={clearSession}
+            disabled={logoutAction.pending}
+            onClick={() => void logoutAction.run(signOut)}
             className={secondaryButton}
           >
-            {d.logout}
+            {logoutAction.pending ? d.loggingOut : d.logout}
           </button>
         </div>
       </div>
 
-      {!data && loading && <LoadingCard />}
+      <SubscriptionAlert session={session} paymentRequired={paymentRequired} />
+
+      {!data && loading && <LoadingCard label={d.loading} />}
 
       {!data && status === "failed" && (
         <div className={card}>
-          <FormAlert message={forbidden ? d.errorForbidden : d.loadFailed} />
+          <FormAlert message={d[loadError ?? "loadFailed"]} />
           <button
             type="button"
             onClick={refresh}
@@ -218,9 +244,7 @@ function ClinicDashboard({ session }: { session: Session }) {
         <>
           {status === "failed" && (
             <div className="mb-6">
-              <FormAlert
-                message={forbidden ? d.errorForbidden : d.refreshFailed}
-              />
+              <FormAlert message={d[loadError ?? "refreshFailed"]} />
               <button
                 type="button"
                 onClick={refresh}
@@ -267,9 +291,11 @@ function ClinicDashboard({ session }: { session: Session }) {
                   services={data.services}
                   slots={data.slots}
                   offersVersion={offersVersion}
-                  onSaved={(slot) =>
-                    save("slots", (items) => upsert(items, slot))
-                  }
+                  onSaved={(slot) => {
+                    save("slots", (items) => upsert(items, slot));
+                    // A cancellation went through: the subscription is valid.
+                    if (slot.status === "OPEN") setPaymentRequired(false);
+                  }}
                   onRefresh={refresh}
                 />
               )}
@@ -299,33 +325,6 @@ function ClinicDashboard({ session }: { session: Session }) {
           ))}
         </>
       )}
-    </div>
-  );
-}
-
-function LoadingCard() {
-  const { t } = useLanguage();
-  return (
-    <div className={card}>
-      <p role="status" className="font-medium text-stone-700">
-        {t.dashboard.loading}
-      </p>
-      <div
-        aria-hidden="true"
-        className="mt-6 space-y-4 motion-safe:animate-pulse"
-      >
-        <div className="h-7 w-1/2 rounded bg-stone-200" />
-        <div className="h-16 w-full rounded-lg bg-stone-200" />
-        <div className="h-16 w-full rounded-lg bg-stone-200" />
-      </div>
-    </div>
-  );
-}
-
-function DashboardLoading() {
-  return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:py-12">
-      <LoadingCard />
     </div>
   );
 }

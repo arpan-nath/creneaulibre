@@ -1,13 +1,19 @@
 import type {
   ApiErrorCode,
   AuthResponse,
+  BillingPortalResponse,
+  BillingStatusDto,
   CancelSlotResponse,
+  CheckoutSessionRequest,
+  CheckoutSessionResponse,
   ClaimOfferResponse,
   CreateServiceRequest,
   CreateSlotRequest,
   CreateWaitlistEntryRequest,
   HealthResponse,
   LoginRequest,
+  MeResponse,
+  PaidPlan,
   PublicClinicDto,
   PublicOfferResponse,
   PublicWaitlistJoinRequest,
@@ -45,10 +51,16 @@ export class ApiError extends Error {
   }
 }
 
+/** The request was refused before being processed: it is safe to retry. */
+export function isRateLimited(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 429;
+}
+
 interface RequestOptions {
   method?: "GET" | "POST";
   body?: unknown;
-  jwt?: string;
+  /** The contract defines no body for this response (204). */
+  emptyResponse?: boolean;
   cache?: RequestCache;
   signal?: AbortSignal;
 }
@@ -95,11 +107,16 @@ async function toApiError(
 
 async function request<T>(
   path: string,
-  { method = "GET", body, jwt, cache, signal }: RequestOptions = {},
+  {
+    method = "GET",
+    body,
+    emptyResponse = false,
+    cache,
+    signal,
+  }: RequestOptions = {},
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (jwt) headers.Authorization = `Bearer ${jwt}`;
 
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
   const combined = signal ? anySignal([signal, timeout]) : timeout;
@@ -110,15 +127,20 @@ async function request<T>(
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       cache,
+      // The session lives in an HttpOnly cookie set by the API.
+      credentials: "include",
       signal: combined,
     });
 
     if (!response.ok) throw await toApiError(response, combined);
 
+    const text = await response.text();
+    if (emptyResponse && !text.trim()) return undefined as T;
+
     try {
-      return (await response.json()) as T;
+      // An empty body where data is expected is reported as an ApiError too.
+      return JSON.parse(text) as T;
     } catch (cause) {
-      if (combined.aborted) throw cause;
       throw new ApiError(response.status, null, "Invalid JSON response", {
         cause,
       });
@@ -149,6 +171,18 @@ export function registerClinic(body: RegisterRequest): Promise<AuthResponse> {
 
 export function loginClinic(body: LoginRequest): Promise<AuthResponse> {
   return request("/auth/login", { method: "POST", body });
+}
+
+export function getMe(signal?: AbortSignal): Promise<MeResponse> {
+  return request("/auth/me", { cache: "no-store", signal });
+}
+
+export function logout(signal?: AbortSignal): Promise<void> {
+  return request("/auth/logout", {
+    method: "POST",
+    emptyResponse: true,
+    signal,
+  });
 }
 
 // Offres publiques
@@ -192,17 +226,15 @@ export function joinPublicWaitlist(
   });
 }
 
-// Services (JWT)
+// Services (session cookie)
 export function getServices(
-  jwt: string,
   clinicId: number,
   signal?: AbortSignal,
 ): Promise<ServiceDto[]> {
-  return request(`/clinics/${clinicId}/services`, { jwt, signal });
+  return request(`/clinics/${clinicId}/services`, { signal });
 }
 
 export function createService(
-  jwt: string,
   clinicId: number,
   body: CreateServiceRequest,
   signal?: AbortSignal,
@@ -210,24 +242,21 @@ export function createService(
   return request(`/clinics/${clinicId}/services`, {
     method: "POST",
     body,
-    jwt,
     signal,
   });
 }
 
-// Créneaux (JWT)
+// Slots (session cookie)
 export function listSlots(
-  jwt: string,
   clinicId: number,
   status?: SlotStatus,
   signal?: AbortSignal,
 ): Promise<SlotDto[]> {
   const query = status ? `?status=${status}` : "";
-  return request(`/clinics/${clinicId}/slots${query}`, { jwt, signal });
+  return request(`/clinics/${clinicId}/slots${query}`, { signal });
 }
 
 export function createSlot(
-  jwt: string,
   clinicId: number,
   body: CreateSlotRequest,
   signal?: AbortSignal,
@@ -235,47 +264,40 @@ export function createSlot(
   return request(`/clinics/${clinicId}/slots`, {
     method: "POST",
     body,
-    jwt,
     signal,
   });
 }
 
 export function cancelSlot(
-  jwt: string,
   clinicId: number,
   slotId: number,
   signal?: AbortSignal,
 ): Promise<CancelSlotResponse> {
   return request(`/clinics/${clinicId}/slots/${slotId}/cancel`, {
     method: "POST",
-    jwt,
     signal,
   });
 }
 
 export function listSlotOffers(
-  jwt: string,
   clinicId: number,
   slotId: number,
   signal?: AbortSignal,
 ): Promise<SlotOfferDto[]> {
   return request(`/clinics/${clinicId}/slots/${slotId}/offers`, {
-    jwt,
     signal,
   });
 }
 
-// Liste d'attente (JWT)
+// Waitlist (session cookie)
 export function listWaitlist(
-  jwt: string,
   clinicId: number,
   signal?: AbortSignal,
 ): Promise<WaitlistEntryDto[]> {
-  return request(`/clinics/${clinicId}/waitlist`, { jwt, signal });
+  return request(`/clinics/${clinicId}/waitlist`, { signal });
 }
 
 export function createWaitlistEntry(
-  jwt: string,
   clinicId: number,
   body: CreateWaitlistEntryRequest,
   signal?: AbortSignal,
@@ -283,20 +305,48 @@ export function createWaitlistEntry(
   return request(`/clinics/${clinicId}/waitlist`, {
     method: "POST",
     body,
-    jwt,
     signal,
   });
 }
 
 export function cancelWaitlistEntry(
-  jwt: string,
   clinicId: number,
   entryId: number,
   signal?: AbortSignal,
 ): Promise<WaitlistEntryDto> {
   return request(`/clinics/${clinicId}/waitlist/${entryId}/cancel`, {
     method: "POST",
-    jwt,
+    signal,
+  });
+}
+
+// Billing (session cookie)
+export function getBilling(
+  clinicId: number,
+  signal?: AbortSignal,
+): Promise<BillingStatusDto> {
+  return request(`/clinics/${clinicId}/billing`, { cache: "no-store", signal });
+}
+
+export function createCheckoutSession(
+  clinicId: number,
+  plan: PaidPlan,
+  signal?: AbortSignal,
+): Promise<CheckoutSessionResponse> {
+  const body: CheckoutSessionRequest = { plan };
+  return request(`/clinics/${clinicId}/billing/checkout`, {
+    method: "POST",
+    body,
+    signal,
+  });
+}
+
+export function createBillingPortalSession(
+  clinicId: number,
+  signal?: AbortSignal,
+): Promise<BillingPortalResponse> {
+  return request(`/clinics/${clinicId}/billing/portal`, {
+    method: "POST",
     signal,
   });
 }

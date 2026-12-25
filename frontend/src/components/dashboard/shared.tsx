@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Dictionary } from "@/i18n/dictionaries";
 import { useLanguage } from "@/i18n/LanguageProvider";
-import { ApiError } from "@/lib/api";
+import { ApiError, isRateLimited } from "@/lib/api";
 import type { Session } from "@/lib/session";
 import type { NotifyChannel, ServiceDto } from "@/types/api";
 import { SelectField, type SelectFieldProps } from "../fields";
@@ -29,6 +29,11 @@ export function isForbidden(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403;
 }
 
+/** 402: the action needs an active subscription or a running trial. */
+export function isSubscriptionRequired(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 402;
+}
+
 /** Sans réponse exploitable, le serveur a pu enregistrer la demande. */
 export function isUncertain(error: unknown): boolean {
   return (
@@ -40,6 +45,8 @@ export function toMessageKey(error: unknown): MessageKey {
   if (!(error instanceof ApiError)) return "errorGeneric";
   if (isAuthError(error)) return "errorSession";
   if (isForbidden(error)) return "errorForbidden";
+  if (isSubscriptionRequired(error)) return "errorSubscription";
+  if (isRateLimited(error)) return "errorRateLimited";
   if (error.code === "WAITLIST_ENTRY_INELIGIBLE") return "errorIneligible";
   if (isUncertain(error)) return "errorUncertain";
   if (error.status === 400 || error.status === 422) return "errorInvalid";
