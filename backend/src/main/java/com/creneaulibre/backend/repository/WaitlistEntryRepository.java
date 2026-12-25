@@ -14,6 +14,19 @@ public interface WaitlistEntryRepository extends JpaRepository<WaitlistEntry, Lo
 
     boolean existsByIdAndClinicId(Long id, Long clinicId);
 
+    record Contact(String email, String phone) {
+    }
+
+    /** Coordonnées, telles que stockées, des inscriptions WAITING ou NOTIFIED. */
+    @Query("""
+            select new com.creneaulibre.backend.repository.WaitlistEntryRepository$Contact(
+                e.patientEmail, e.patientPhone)
+            from WaitlistEntry e
+            where e.clinic.id = :clinicId and e.service.id = :serviceId
+                and e.status in (WaitlistStatus.WAITING, WaitlistStatus.NOTIFIED)
+            """)
+    List<Contact> findActiveContacts(Long clinicId, Long serviceId);
+
     /** Sans verrou ni chargement : l'état des entrées ne doit être lu qu'une fois celles-ci verrouillées. */
     @Query("""
             select e.id from WaitlistEntry e

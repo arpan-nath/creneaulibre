@@ -36,12 +36,26 @@ app:
   public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:3000}
   notifications:
     # NOTIFICATION_WEBHOOK_URL : reçoit un POST JSON par SMS ou courriel à envoyer.
-    # Obligatoire et en https:// hors des profils dev et test : sinon l'application refuse de démarrer.
-    # En dev et en test, http:// est accepté ; vide, les notifications sont seulement journalisées,
-    # lien de réclamation compris.
+    # Sert de repli pour les canaux sans fournisseur natif (Twilio pour les SMS, Resend pour les courriels).
+    # Hors des profils dev et test, les deux canaux doivent être couverts et toutes les URL être en https:// :
+    # sinon l'application refuse de démarrer. En dev et en test, http:// est accepté ; un canal non couvert est
+    # seulement journalisé, lien de réclamation compris.
     webhook-url: ${NOTIFICATION_WEBHOOK_URL:}
     connect-timeout: ${NOTIFICATION_CONNECT_TIMEOUT:2s}
     read-timeout: ${NOTIFICATION_READ_TIMEOUT:5s}
+    # Un fournisseur est actif quand toutes ses variables sont définies. Configuration partielle : démarrage
+    # refusé, sauf en dev et en test, où le fournisseur est ignoré avec un avertissement.
+    twilio:
+      account-sid: ${TWILIO_ACCOUNT_SID:}
+      auth-token: ${TWILIO_AUTH_TOKEN:}
+      # Numéro expéditeur au format E.164, ex. +15145550100.
+      from-number: ${TWILIO_FROM_NUMBER:}
+      base-url: ${TWILIO_BASE_URL:https://api.twilio.com}
+    resend:
+      api-key: ${RESEND_API_KEY:}
+      # Adresse d'un domaine vérifié chez Resend, ex. « CréneauLibre <offres@example.com> ».
+      from-email: ${RESEND_FROM_EMAIL:}
+      base-url: ${RESEND_BASE_URL:https://api.resend.com}
   expiration:
     # EXPIRATION_ENABLED / EXPIRATION_INTERVAL : tâche qui expire offres et créneaux (délai entre deux passages).
     enabled: ${EXPIRATION_ENABLED:true}

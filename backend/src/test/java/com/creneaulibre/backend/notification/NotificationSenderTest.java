@@ -37,7 +37,7 @@ class NotificationSenderTest {
 
     private static final OfferNotification NOTIFICATION = new OfferNotification(
             Channel.SMS, "+15145550199", "http://localhost:3000/claim/abc", "Marie", "Clinique Rosemont",
-            Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"));
+            "Nettoyage dentaire", Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"));
 
     private final List<String> received = new CopyOnWriteArrayList<>();
     private volatile int responseStatus = 204;
@@ -99,7 +99,8 @@ class NotificationSenderTest {
                         .isEqualTo(new ObjectMapper().readTree("""
                                 {"channel": "SMS", "recipient": "+15145550199",
                                  "claimUrl": "http://localhost:3000/claim/abc", "patientName": "Marie",
-                                 "clinicName": "Clinique Rosemont", "startsAt": "2027-01-15T14:30:00Z",
+                                 "clinicName": "Clinique Rosemont", "serviceName": "Nettoyage dentaire",
+                                 "startsAt": "2027-01-15T14:30:00Z",
                                  "expiresAt": "2027-01-15T12:30:00Z"}
                                 """));
             });

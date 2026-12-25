@@ -79,6 +79,8 @@ class SecurityApiTest extends ApiTestSupport {
     void publicRoutesIgnoreAStaleToken() throws Exception {
         getAs("perime", "/api/health").andExpect(status().isOk());
         getAs("perime", "/api/public/offers/inconnu").andExpect(error(404, "OFFER_NOT_FOUND"));
+        getAs("perime", "/api/public/clinics/inconnue").andExpect(error(404, "NOT_FOUND"));
+        postAs("perime", "/api/public/clinics/inconnue/waitlist", "{}").andExpect(error(400, "VALIDATION_ERROR"));
         postAs("perime", "/api/auth/login", "{}").andExpect(error(400, "VALIDATION_ERROR"));
     }
 
@@ -97,7 +99,8 @@ class SecurityApiTest extends ApiTestSupport {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/clinics/1/slots", "/api/public/offers/abc/claim", "/api/auth/login"})
+    @ValueSource(strings = {"/api/clinics/1/slots", "/api/public/offers/abc/claim",
+            "/api/public/clinics/rosemont/waitlist", "/api/auth/login"})
     void answersPreflightsWithoutAToken(String path) throws Exception {
         mockMvc.perform(options(path)
                         .header(HttpHeaders.ORIGIN, FRONTEND)

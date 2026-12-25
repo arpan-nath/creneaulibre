@@ -18,6 +18,7 @@ public record OfferNotification(
         String claimUrl,
         String patientName,
         String clinicName,
+        String serviceName,
         Instant startsAt,
         Instant expiresAt) {
 
@@ -41,7 +42,8 @@ public record OfferNotification(
 
     private static OfferNotification of(Channel channel, String recipient, SlotOffer offer, String claimUrl) {
         return new OfferNotification(channel, recipient, claimUrl, offer.getWaitlistEntry().getPatientName(),
-                offer.getSlot().getClinic().getName(), offer.getSlot().getStartsAt(), offer.getExpiresAt());
+                offer.getSlot().getClinic().getName(), offer.getSlot().getService().getName(),
+                offer.getSlot().getStartsAt(), offer.getExpiresAt());
     }
 
     private static boolean hasText(String value) {

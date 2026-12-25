@@ -82,8 +82,9 @@ public class AuthService {
     }
 
     private AuthResponse toResponse(User user) {
-        Long clinicId = user.getClinic().getId();
-        return new AuthResponse(tokens.issue(user.getId(), clinicId), clinicId, user.getEmail());
+        Clinic clinic = user.getClinic();
+        return new AuthResponse(tokens.issue(user.getId(), clinic.getId()), clinic.getId(), clinic.getSlug(),
+                clinic.getName(), user.getEmail());
     }
 
     private static ApiException emailAlreadyExists() {
