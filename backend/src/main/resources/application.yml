@@ -36,7 +36,9 @@ app:
   public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:3000}
   notifications:
     # NOTIFICATION_WEBHOOK_URL : reçoit un POST JSON par SMS ou courriel à envoyer.
-    # Vide, les notifications sont seulement journalisées, lien de réclamation compris.
+    # Obligatoire et en https:// hors des profils dev et test : sinon l'application refuse de démarrer.
+    # En dev et en test, http:// est accepté ; vide, les notifications sont seulement journalisées,
+    # lien de réclamation compris.
     webhook-url: ${NOTIFICATION_WEBHOOK_URL:}
     connect-timeout: ${NOTIFICATION_CONNECT_TIMEOUT:2s}
     read-timeout: ${NOTIFICATION_READ_TIMEOUT:5s}
