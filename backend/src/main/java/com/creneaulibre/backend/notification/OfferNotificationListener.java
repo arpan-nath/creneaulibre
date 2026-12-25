@@ -1,0 +1,47 @@
+package com.creneaulibre.backend.notification;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
+
+@Component
+class OfferNotificationListener {
+
+    private static final Logger log = LoggerFactory.getLogger(OfferNotificationListener.class);
+
+    private final NotificationSender sender;
+    private final TaskExecutor executor;
+
+    OfferNotificationListener(NotificationSender sender,
+            @Qualifier("notificationExecutor") TaskExecutor executor) {
+        this.sender = sender;
+        this.executor = executor;
+    }
+
+    /**
+     * Jamais appelé en cas de rollback. À ce stade la connexion à la base n'est pas encore rendue et la réponse HTTP
+     * attend : l'envoi, potentiellement lent, est donc confié à un autre fil.
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    void onOffersCreated(OffersCreatedEvent event) {
+        for (OfferNotification notification : event.notifications()) {
+            try {
+                executor.execute(() -> send(notification));
+            } catch (RuntimeException e) {
+                log.error("Envoi {} abandonné", notification.channel(), e);
+            }
+        }
+    }
+
+    private void send(OfferNotification notification) {
+        try {
+            sender.send(notification);
+        } catch (RuntimeException e) {
+            log.error("Échec d'envoi {}", notification.channel(), e);
+        }
+    }
+}

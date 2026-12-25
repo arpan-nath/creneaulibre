@@ -87,6 +87,18 @@ public class Slot {
         this.status = SlotStatus.OPEN;
     }
 
+    /** Ferme un créneau commencé sans avoir été réclamé ; à appeler avec la ligne verrouillée. */
+    public void expire() {
+        if (status != SlotStatus.OPEN) {
+            throw new IllegalStateException("Seul un créneau ouvert expire, statut : " + status);
+        }
+        this.status = SlotStatus.EXPIRED;
+    }
+
+    public boolean hasStartedAt(Instant now) {
+        return !now.isBefore(startsAt);
+    }
+
     /** À appeler avec la ligne verrouillée (voir SlotRepository#findByIdForUpdate). */
     public void claimBy(WaitlistEntry entry) {
         if (status != SlotStatus.OPEN) {

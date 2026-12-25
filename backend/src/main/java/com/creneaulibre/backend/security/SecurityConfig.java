@@ -62,7 +62,7 @@ class SecurityConfig {
                     "Authentification requise : jeton absent, invalide ou expiré.");
         };
         AccessDeniedHandler forbidden = (request, response, e) ->
-                errors.write(new ServletServerHttpResponse(response), HttpStatus.FORBIDDEN, "CLINIC_ACCESS_DENIED",
+                errors.write(new ServletServerHttpResponse(response), HttpStatus.FORBIDDEN, "FORBIDDEN",
                         "Vous n'avez pas accès à cette clinique.");
         return stateless(http)
                 .authorizeHttpRequests(requests -> requests

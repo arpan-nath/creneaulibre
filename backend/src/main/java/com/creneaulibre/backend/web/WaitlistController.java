@@ -36,4 +36,9 @@ public class WaitlistController {
             @PathVariable Long clinicId, @Valid @RequestBody CreateWaitlistEntryRequest request) {
         return waitlist.create(clinicId, request);
     }
+
+    @PostMapping("/{entryId}/cancel")
+    public WaitlistEntryDto cancel(@PathVariable Long clinicId, @PathVariable Long entryId) {
+        return waitlist.cancel(clinicId, entryId);
+    }
 }

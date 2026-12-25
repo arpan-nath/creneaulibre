@@ -140,7 +140,7 @@ class PublicOfferApiTest extends ApiTestSupport {
         getAs(clinic.token(), clinic.path("/slots?status=CLAIMED")).andExpect(jsonPath("$[0].id").value(slot));
         getAs(clinic.token(), clinic.path("/waitlist")).andExpect(jsonPath("$[0].status").value("CLAIMED"));
         postAs(clinic.token(), clinic.path("/slots/" + slot + "/cancel"), null)
-                .andExpect(error(409, "SLOT_NOT_CANCELLABLE"));
+                .andExpect(error(409, "SLOT_NOT_BOOKED"));
     }
 
     private ResultActions show(String token) throws Exception {

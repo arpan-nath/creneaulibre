@@ -18,6 +18,11 @@ public class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.NOT_FOUND, "SERVICE_NOT_FOUND", "Service introuvable.");
     }
 
+    /** Code générique du contrat v1.2 ; {@code message} précise la ressource. */
+    public static ApiException notFound(String message) {
+        return new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", message);
+    }
+
     public HttpStatus getStatus() {
         return status;
     }

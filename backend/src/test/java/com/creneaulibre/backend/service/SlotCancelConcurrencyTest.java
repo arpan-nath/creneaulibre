@@ -2,6 +2,7 @@ package com.creneaulibre.backend.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.creneaulibre.backend.FixedClockConfig;
 import com.creneaulibre.backend.IntegrationTest;
 import com.creneaulibre.backend.TestData;
 import com.creneaulibre.backend.domain.NotifyChannel;
@@ -60,7 +61,7 @@ class SlotCancelConcurrencyTest {
         List<String> outcomes = cancelConcurrently(Collections.nCopies(THREADS, slot));
 
         assertThat(outcomes).filteredOn(("OK " + PATIENTS)::equals).hasSize(1);
-        assertThat(outcomes).filteredOn("SLOT_NOT_CANCELLABLE"::equals).hasSize(THREADS - 1);
+        assertThat(outcomes).filteredOn("SLOT_NOT_BOOKED"::equals).hasSize(THREADS - 1);
         assertThat(offers.count()).isEqualTo(PATIENTS);
     }
 
@@ -81,7 +82,7 @@ class SlotCancelConcurrencyTest {
     private void addPatients(Slot slot) {
         for (int i = 0; i < PATIENTS; i++) {
             entries.save(new WaitlistEntry(slot.getClinic(), slot.getService(), "Patient " + i,
-                    "patient@example.com", null, NotifyChannel.EMAIL));
+                    "patient@example.com", null, NotifyChannel.EMAIL, FixedClockConfig.NOW));
         }
     }
 

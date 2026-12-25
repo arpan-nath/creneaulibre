@@ -4,6 +4,7 @@ import com.creneaulibre.backend.domain.SlotStatus;
 import com.creneaulibre.backend.dto.CancelSlotResponse;
 import com.creneaulibre.backend.dto.CreateSlotRequest;
 import com.creneaulibre.backend.dto.SlotDto;
+import com.creneaulibre.backend.dto.SlotOfferDto;
 import com.creneaulibre.backend.service.SlotService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -37,6 +38,11 @@ public class SlotController {
     @ResponseStatus(HttpStatus.CREATED)
     public SlotDto create(@PathVariable Long clinicId, @Valid @RequestBody CreateSlotRequest request) {
         return slots.create(clinicId, request);
+    }
+
+    @GetMapping("/{slotId}/offers")
+    public List<SlotOfferDto> listOffers(@PathVariable Long clinicId, @PathVariable Long slotId) {
+        return slots.listOffers(clinicId, slotId);
     }
 
     @PostMapping("/{slotId}/cancel")

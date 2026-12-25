@@ -66,7 +66,7 @@ public class SlotOffer {
     }
 
     /**
-     * Issue d'une réclamation à l'instant donné, le statut enregistré n'étant pas mis à jour à l'échéance.
+     * Issue d'une réclamation à l'instant donné, le statut enregistré n'étant mis à jour qu'au passage du job d'expiration.
      * L'ordre est celui du contrat : « déjà pris » l'emporte toujours sur « expiré ».
      */
     public OfferStatus statusAt(Instant now) {
@@ -76,7 +76,7 @@ public class SlotOffer {
         if (slot.getStatus() == SlotStatus.CLAIMED) {
             return OfferStatus.SUPERSEDED;
         }
-        if (status == OfferStatus.EXPIRED || !now.isBefore(expiresAt) || !now.isBefore(slot.getStartsAt())) {
+        if (status == OfferStatus.EXPIRED || isDueAt(now)) {
             return OfferStatus.EXPIRED;
         }
         return OfferStatus.PENDING;
@@ -85,6 +85,32 @@ public class SlotOffer {
     public void markClaimed(Instant now) {
         this.status = OfferStatus.CLAIMED;
         this.claimedAt = now;
+    }
+
+    /** Statut à afficher : celui enregistré, sauf pour une offre PENDING que le job d'expiration n'a pas encore vue. */
+    public OfferStatus displayedStatusAt(Instant now) {
+        return status == OfferStatus.PENDING ? statusAt(now) : status;
+    }
+
+    /** Échéance de l'offre atteinte, ou créneau commencé. */
+    public boolean isDueAt(Instant now) {
+        return !now.isBefore(expiresAt) || slot.hasStartedAt(now);
+    }
+
+    public void expire() {
+        requirePending();
+        this.status = OfferStatus.EXPIRED;
+    }
+
+    public void supersede() {
+        requirePending();
+        this.status = OfferStatus.SUPERSEDED;
+    }
+
+    private void requirePending() {
+        if (status != OfferStatus.PENDING) {
+            throw new IllegalStateException("Offre déjà close, statut : " + status);
+        }
     }
 
     public Long getId() {

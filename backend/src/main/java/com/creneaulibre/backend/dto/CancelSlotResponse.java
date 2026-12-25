@@ -1,5 +1,5 @@
 package com.creneaulibre.backend.dto;
 
-/** @param offersSent nombre d'offres créées (l'envoi des SMS et courriels n'est pas encore implémenté) */
+/** @param offersSent nombre d'offres créées ; les SMS et courriels partent après le commit */
 public record CancelSlotResponse(SlotDto slot, int offersSent) {
 }

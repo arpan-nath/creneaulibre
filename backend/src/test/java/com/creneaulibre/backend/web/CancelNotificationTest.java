@@ -1,0 +1,211 @@
+package com.creneaulibre.backend.web;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.creneaulibre.backend.TestData;
+import com.creneaulibre.backend.notification.NotificationSender;
+import com.creneaulibre.backend.notification.OfferNotification;
+import com.creneaulibre.backend.notification.OfferNotification.Channel;
+import com.creneaulibre.backend.service.SlotService;
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.task.SyncTaskExecutor;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.convention.TestBean;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** Envois déclenchés par l'annulation d'un créneau, avec un expéditeur espion. */
+class CancelNotificationTest extends ApiTestSupport {
+
+    private static final List<OfferNotification> SENT = new CopyOnWriteArrayList<>();
+    private static volatile NotificationSender behaviour;
+    private static volatile TaskExecutor delegate;
+
+    @TestBean
+    private NotificationSender sender;
+
+    /** Synchrone par défaut, pour que « aucun envoi » soit vérifiable sans attente. */
+    @TestBean(name = "notificationExecutor")
+    private TaskExecutor executor;
+
+    static NotificationSender sender() {
+        return notification -> behaviour.send(notification);
+    }
+
+    static TaskExecutor executor() {
+        return task -> delegate.execute(task);
+    }
+
+    @Autowired
+    private SlotService slots;
+
+    @Autowired
+    private TransactionTemplate transaction;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    private Session clinic;
+    private long slot;
+
+    @BeforeEach
+    void bookedSlot() throws Exception {
+        SENT.clear();
+        behaviour = SENT::add;
+        delegate = new SyncTaskExecutor();
+        clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+        slot = createdId(postAs(clinic.token(), clinic.path("/slots"), slotBody(clinic.serviceId(),
+                "2027-01-15T14:30:00Z", "2027-01-15T15:00:00Z")));
+    }
+
+    @Test
+    void eachOfferIsSentOnTheChannelsChosenByThePatient() throws Exception {
+        addPatient("Marie", "\"marie@example.com\"", "\"+15145550001\"", "EMAIL");
+        addPatient("Paul", "\"paul@example.com\"", "\"+15145550002\"", "SMS");
+        addPatient("Luc", "\"luc@example.com\"", "\"+15145550003\"", "BOTH");
+
+        cancelIsOk(3);
+
+        assertThat(SENT).extracting(OfferNotification::patientName, OfferNotification::channel,
+                        OfferNotification::recipient)
+                .containsExactly(
+                        tuple("Marie", Channel.EMAIL, "marie@example.com"),
+                        tuple("Paul", Channel.SMS, "+15145550002"),
+                        tuple("Luc", Channel.EMAIL, "luc@example.com"),
+                        tuple("Luc", Channel.SMS, "+15145550003"));
+        assertThat(SENT.getFirst()).isEqualTo(new OfferNotification(Channel.EMAIL, "marie@example.com",
+                "http://localhost:3000/claim/" + tokenOf("Marie"), "Marie", "Clinique Rosemont",
+                TestData.STARTS_AT, Instant.parse("2027-01-15T12:30:00Z")));
+    }
+
+    /** Inscriptions antérieures à la validation des coordonnées (v1.2). */
+    @Test
+    void missingContactDetailsAreSkipped() throws Exception {
+        addPatient("Marie", "\"marie@example.com\"", "\"+15145550001\"", "BOTH");
+        addPatient("Paul", "\"paul@example.com\"", null, "EMAIL");
+        jdbc.update("UPDATE waitlist_entries SET patient_phone = NULL WHERE patient_name = 'Marie'");
+        jdbc.update("UPDATE waitlist_entries SET patient_email = NULL WHERE patient_name = 'Paul'");
+
+        cancelIsOk(2);
+
+        assertThat(SENT).extracting(OfferNotification::recipient).containsExactly("marie@example.com");
+    }
+
+    @Test
+    void nothingIsSentBeforeCommitNorAfterARollback() throws Exception {
+        addPatient("Marie", "\"marie@example.com\"", null, "EMAIL");
+
+        transaction.executeWithoutResult(status -> {
+            assertThat(slots.cancel(clinic.clinicId(), slot).offersSent()).isEqualTo(1);
+            status.setRollbackOnly();
+        });
+        assertThat(SENT).isEmpty();
+        assertThat(count("slot_offers")).isZero();
+
+        transaction.executeWithoutResult(status -> {
+            slots.cancel(clinic.clinicId(), slot);
+            assertThat(SENT).isEmpty();
+        });
+        assertThat(SENT).hasSize(1);
+    }
+
+    @Test
+    void aFailingSenderNeitherBreaksTheResponseNorTheOtherNotifications() throws Exception {
+        addPatient("Marie", "\"marie@example.com\"", null, "EMAIL");
+        addPatient("Paul", "\"paul@example.com\"", null, "EMAIL");
+        behaviour = notification -> {
+            SENT.add(notification);
+            throw new IllegalStateException("panne");
+        };
+
+        cancelIsOk(2);
+
+        assertThat(SENT).hasSize(2);
+        assertCommitted(2);
+    }
+
+    @Test
+    void aRejectingExecutorDoesNotBreakTheResponse() throws Exception {
+        addPatient("Marie", "\"marie@example.com\"", null, "EMAIL");
+        delegate = task -> {
+            throw new TaskRejectedException("arrêt en cours");
+        };
+
+        cancelIsOk(1);
+
+        assertCommitted(1);
+    }
+
+    /** L'envoi se fait hors du fil de la requête : un service lent ne retarde pas la réponse. */
+    @Test
+    void aSlowSenderDoesNotDelayTheResponse() throws Exception {
+        addPatient("Marie", "\"marie@example.com\"", null, "EMAIL");
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(1);
+        behaviour = notification -> {
+            try {
+                if (release.await(10, TimeUnit.SECONDS)) {
+                    SENT.add(notification);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            done.countDown();
+        };
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        delegate = pool::execute;
+        try {
+            cancelIsOk(1);
+            assertThat(SENT).isEmpty();
+
+            release.countDown();
+            assertThat(done.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(SENT).hasSize(1);
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    private void cancelIsOk(int offers) throws Exception {
+        postAs(clinic.token(), clinic.path("/slots/" + slot + "/cancel"), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.slot.status").value("OPEN"))
+                .andExpect(jsonPath("$.offersSent").value(offers));
+    }
+
+    private void assertCommitted(int offers) {
+        assertThat(jdbc.queryForObject("SELECT status FROM slots", String.class)).isEqualTo("OPEN");
+        assertThat(count("slot_offers")).isEqualTo(offers);
+        assertThat(jdbc.queryForList("SELECT status FROM waitlist_entries", String.class)).containsOnly("NOTIFIED");
+    }
+
+    private int count(String table) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
+    }
+
+    private String tokenOf(String patientName) {
+        return jdbc.queryForObject("""
+                SELECT o.token FROM slot_offers o JOIN waitlist_entries e ON e.id = o.waitlist_entry_id
+                WHERE e.patient_name = ?
+                """, String.class, patientName);
+    }
+
+    private void addPatient(String name, String email, String phone, String channel) throws Exception {
+        createdId(postAs(clinic.token(), clinic.path("/waitlist"), """
+                {"serviceId": %d, "patientName": "%s", "patientEmail": %s, "patientPhone": %s, "notifyChannel": "%s"}
+                """.formatted(clinic.serviceId(), name, email, phone, channel)));
+    }
+}
