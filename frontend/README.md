@@ -17,5 +17,5 @@ npm run dev                  # http://localhost:3000
 
 `NEXT_PUBLIC_API_URL` is baked in at build time. The browser calls the API directly, so the backend must allow the frontend origin via CORS.
 
-Pages: `/` (landing), `/login` (sign in & register), `/dashboard` (clinic dashboard, auth required), `/claim/[token]` (public patient claim page).
+Pages: `/` (landing), `/login` (sign in & register), `/dashboard` (clinic dashboard, auth required), `/claim/[token]` (public patient claim page), `/waitlist/[clinicSlug]` (public patient waitlist sign-up).
 EN/FR copy: `src/i18n/dictionaries.ts`. API contract: `../docs/API_CONTRACT.md`.

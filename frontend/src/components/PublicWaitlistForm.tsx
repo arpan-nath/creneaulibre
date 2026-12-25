@@ -1,0 +1,576 @@
+"use client";
+
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import type { Dictionary } from "@/i18n/dictionaries";
+import { useLanguage } from "@/i18n/LanguageProvider";
+import { ApiError, getPublicClinic, joinPublicWaitlist } from "@/lib/api";
+import { EMAIL_PATTERN, normalizePhone } from "@/lib/validation";
+import type {
+  NotifyChannel,
+  PublicClinicDto,
+  PublicWaitlistJoinRequest,
+  PublicWaitlistJoinResponse,
+} from "@/types/api";
+import { fill, isUncertain, useAction } from "./dashboard/shared";
+import { FormAlert, SelectField, TextField } from "./fields";
+import { StatusPanel } from "./StatusPanel";
+import { card, primaryButton, secondaryButton } from "./styles";
+
+/** On garde des clés, pas des textes, pour suivre un changement de langue. */
+type MessageKey = keyof Dictionary["publicWaitlist"];
+
+type WaitlistState =
+  | { kind: "loading" }
+  | { kind: "notFound" }
+  | { kind: "loadError" }
+  /** Clinique trouvée ; sans service, l'inscription n'est pas ouverte. */
+  | { kind: "ready"; clinic: PublicClinicDto }
+  | {
+      kind: "joined";
+      result: PublicWaitlistJoinResponse;
+      /** Coordonnées envoyées, que la réponse ne reprend pas. */
+      request: PublicWaitlistJoinRequest;
+    }
+  | { kind: "alreadyJoined"; clinicName: string; serviceName: string };
+
+interface Values {
+  serviceId: string;
+  patientName: string;
+  notifyChannel: NotifyChannel;
+  patientEmail: string;
+  patientPhone: string;
+  consent: boolean;
+}
+
+const INITIAL: Values = {
+  serviceId: "",
+  patientName: "",
+  notifyChannel: "EMAIL",
+  patientEmail: "",
+  patientPhone: "",
+  consent: false,
+};
+
+const CHANNELS: readonly { value: NotifyChannel; label: MessageKey }[] = [
+  { value: "EMAIL", label: "channelEmail" },
+  { value: "SMS", label: "channelSms" },
+  { value: "BOTH", label: "channelBoth" },
+];
+
+const JOINED_TEXTS: Record<NotifyChannel, MessageKey> = {
+  EMAIL: "joinedTextEmail",
+  SMS: "joinedTextSms",
+  BOTH: "joinedTextBoth",
+};
+
+const needsEmail = (channel: NotifyChannel) => channel !== "SMS";
+const needsPhone = (channel: NotifyChannel) => channel !== "EMAIL";
+
+type FieldErrors = Partial<Record<keyof Values, MessageKey>>;
+
+/** Champs dans l'ordre de l'écran, pour placer le focus. */
+const FIELDS: readonly (keyof Values)[] = [
+  "serviceId",
+  "patientName",
+  "notifyChannel",
+  "patientEmail",
+  "patientPhone",
+  "consent",
+];
+
+/** Un champ masqué par le choix du canal n'est ni validé ni envoyé. */
+function parse(
+  values: Values,
+): { errors: FieldErrors } | { body: PublicWaitlistJoinRequest } {
+  const errors: FieldErrors = {};
+  const { notifyChannel, consent } = values;
+  const patientName = values.patientName.trim();
+  const email = values.patientEmail.trim();
+  const phone = values.patientPhone.trim();
+  const normalizedPhone = normalizePhone(phone);
+
+  if (!values.serviceId) errors.serviceId = "serviceRequired";
+  if (!patientName) errors.patientName = "required";
+  if (needsEmail(notifyChannel)) {
+    if (!email) errors.patientEmail = "required";
+    else if (!EMAIL_PATTERN.test(email)) errors.patientEmail = "emailInvalid";
+  }
+  if (needsPhone(notifyChannel)) {
+    if (!phone) errors.patientPhone = "required";
+    else if (!normalizedPhone) errors.patientPhone = "phoneInvalid";
+  }
+  if (!consent) errors.consent = "consentRequired";
+
+  if (Object.keys(errors).length > 0) return { errors };
+  return {
+    body: {
+      serviceId: Number(values.serviceId),
+      patientName,
+      notifyChannel,
+      ...(needsEmail(notifyChannel) && { patientEmail: email }),
+      ...(needsPhone(notifyChannel) &&
+        normalizedPhone && { patientPhone: normalizedPhone }),
+      consent,
+    },
+  };
+}
+
+function toMessageKey(error: unknown): MessageKey {
+  if (!(error instanceof ApiError)) return "errorGeneric";
+  // Sans réponse exploitable, l'inscription a pu être enregistrée.
+  if (isUncertain(error)) return "errorUncertain";
+  if (error.status === 404) return "errorNotFound";
+  if (error.status === 400 || error.status === 422) return "errorInvalid";
+  return "errorGeneric";
+}
+
+export function PublicWaitlistForm({ clinicSlug }: { clinicSlug: string }) {
+  const { t } = useLanguage();
+  const p = t.publicWaitlist;
+  const [state, setState] = useState<WaitlistState>({ kind: "loading" });
+  /** Gardées ici pour survivre à un rechargement de la clinique. */
+  const [values, setValues] = useState(INITIAL);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    // Next peut masquer puis réafficher la page en relançant les effets : seule
+    // l'attente est remplacée, jamais un formulaire ou une inscription.
+    const settle = (next: WaitlistState) => {
+      if (controller.signal.aborted) return;
+      setState((current) => (current.kind === "loading" ? next : current));
+    };
+    getPublicClinic(clinicSlug, controller.signal).then(
+      (clinic) => settle({ kind: "ready", clinic }),
+      (error: unknown) =>
+        settle({
+          kind:
+            error instanceof ApiError && error.status === 404
+              ? "notFound"
+              : "loadError",
+        }),
+    );
+    return () => controller.abort();
+  }, [clinicSlug, attempt]);
+
+  function reload() {
+    setState({ kind: "loading" });
+    setAttempt((current) => current + 1);
+  }
+
+  switch (state.kind) {
+    case "loading":
+      return <WaitlistLoading />;
+
+    case "notFound":
+      return (
+        <WaitlistCard>
+          <StatusPanel
+            tone="notFound"
+            title={p.notFoundTitle}
+            text={p.notFoundText}
+          />
+        </WaitlistCard>
+      );
+
+    case "loadError":
+      return (
+        <WaitlistCard>
+          <h1 className="text-2xl font-bold tracking-tight text-balance">
+            {p.loadErrorTitle}
+          </h1>
+          <div className="mt-4">
+            <FormAlert message={p.loadErrorText} />
+          </div>
+          <button
+            type="button"
+            onClick={reload}
+            className={`${primaryButton} mt-6 w-full`}
+          >
+            {p.retry}
+          </button>
+        </WaitlistCard>
+      );
+
+    case "ready":
+      return (
+        <WaitlistCard>
+          {state.clinic.services.length === 0 ? (
+            <StatusPanel
+              tone="expired"
+              title={p.closedTitle}
+              text={fill(p.closedText, { clinic: state.clinic.clinicName })}
+            />
+          ) : (
+            <JoinForm
+              clinicSlug={clinicSlug}
+              clinic={state.clinic}
+              values={values}
+              onChange={(change) =>
+                setValues((current) => ({ ...current, ...change }))
+              }
+              // Le bouton de rechargement a disparu : le titre prend le focus.
+              focusTitle={attempt > 0}
+              onReload={reload}
+              onSettled={setState}
+            />
+          )}
+        </WaitlistCard>
+      );
+
+    case "joined": {
+      const { result, request } = state;
+      return (
+        <WaitlistCard>
+          <StatusPanel
+            tone="success"
+            title={p.joinedTitle}
+            text={p[JOINED_TEXTS[request.notifyChannel]]}
+          >
+            <Details
+              rows={[
+                { label: p.clinic, value: result.clinicName },
+                { label: p.service, value: result.serviceName },
+                { label: p.email, value: request.patientEmail },
+                { label: p.phone, value: request.patientPhone },
+              ]}
+            />
+            <p className="mt-4 rounded-lg bg-stone-100 p-3 text-sm text-stone-700">
+              {p.joinedNext}
+            </p>
+          </StatusPanel>
+        </WaitlistCard>
+      );
+    }
+
+    case "alreadyJoined":
+      return (
+        <WaitlistCard>
+          <StatusPanel
+            tone="success"
+            title={p.alreadyTitle}
+            text={p.alreadyText}
+          >
+            <Details
+              rows={[
+                { label: p.clinic, value: state.clinicName },
+                { label: p.service, value: state.serviceName },
+              ]}
+            />
+          </StatusPanel>
+        </WaitlistCard>
+      );
+  }
+}
+
+interface JoinFormProps {
+  clinicSlug: string;
+  clinic: PublicClinicDto;
+  values: Values;
+  onChange: (change: Partial<Values>) => void;
+  focusTitle: boolean;
+  onReload: () => void;
+  /** Issue définitive : l'inscription est enregistrée. */
+  onSettled: (state: WaitlistState) => void;
+}
+
+function JoinForm({
+  clinicSlug,
+  clinic: { clinicName, services },
+  values: entered,
+  onChange,
+  focusTitle,
+  onReload,
+  onSettled,
+}: JoinFormProps) {
+  const { t } = useLanguage();
+  const p = t.publicWaitlist;
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [formError, setFormError] = useState<MessageKey | null>(null);
+  const { pending, run } = useAction();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (focusTitle) titleRef.current?.focus();
+  }, [focusTitle]);
+
+  // Un service unique est choisi d'office. Un service disparu après un
+  // rechargement est à choisir de nouveau.
+  const service =
+    services.length === 1
+      ? services[0]
+      : services.find(({ id }) => String(id) === entered.serviceId);
+  const values: Values = {
+    ...entered,
+    serviceId: service ? String(service.id) : "",
+  };
+  const channel = values.notifyChannel;
+
+  function change(next: Partial<Values>, cleared: readonly (keyof Values)[]) {
+    onChange(next);
+    setErrors((current) => {
+      const remaining = { ...current };
+      for (const name of cleared) delete remaining[name];
+      return remaining;
+    });
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    void run(async () => {
+      setFormError(null);
+      const parsed = parse(values);
+      if ("errors" in parsed) {
+        setErrors(parsed.errors);
+        const first = FIELDS.find((name) => parsed.errors[name]);
+        form.querySelector<HTMLElement>(`[name="${first}"]`)?.focus();
+        return;
+      }
+      setErrors({});
+      try {
+        const result = await joinPublicWaitlist(clinicSlug, parsed.body);
+        onSettled({ kind: "joined", result, request: parsed.body });
+      } catch (error) {
+        // Peut aussi suivre un envoi réussi dont la réponse s'est perdue.
+        if (
+          error instanceof ApiError &&
+          error.code === "WAITLIST_ALREADY_JOINED"
+        ) {
+          onSettled({
+            kind: "alreadyJoined",
+            clinicName,
+            serviceName: service?.name ?? "",
+          });
+          return;
+        }
+        setFormError(toMessageKey(error));
+      }
+    });
+  }
+
+  function textField(name: "patientName" | "patientEmail" | "patientPhone") {
+    const errorKey = errors[name];
+    return {
+      id: `waitlist-${name}`,
+      name,
+      required: true,
+      readOnly: pending,
+      value: values[name],
+      error: errorKey && p[errorKey],
+      onChange: (value: string) => change({ [name]: value }, [name]),
+    };
+  }
+
+  return (
+    <>
+      <h1
+        ref={titleRef}
+        tabIndex={-1}
+        className="text-2xl font-bold tracking-tight text-balance break-words outline-none"
+      >
+        {fill(p.title, { clinic: clinicName })}
+      </h1>
+      <p className="mt-2 text-stone-700">{p.intro}</p>
+
+      <form noValidate onSubmit={handleSubmit} className="mt-6 space-y-5">
+        <SelectField
+          id="waitlist-serviceId"
+          name="serviceId"
+          label={p.service}
+          required
+          disabled={pending}
+          value={values.serviceId}
+          error={errors.serviceId && p[errors.serviceId]}
+          onChange={(serviceId) => change({ serviceId }, ["serviceId"])}
+        >
+          {services.length > 1 && (
+            <option value="">{p.servicePlaceholder}</option>
+          )}
+          {services.map(({ id, name, durationMinutes }) => (
+            <option key={id} value={id}>
+              {fill(p.serviceOption, { name, minutes: durationMinutes })}
+            </option>
+          ))}
+        </SelectField>
+        <TextField
+          {...textField("patientName")}
+          label={p.patientName}
+          autoComplete="name"
+          maxLength={150}
+        />
+        <fieldset disabled={pending} className="min-w-0">
+          <legend className="mb-1.5 font-medium">{p.channel}</legend>
+          <div className="space-y-2">
+            {CHANNELS.map(({ value, label }) => (
+              <label
+                key={value}
+                className="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-stone-500 bg-white px-3 py-2 has-checked:border-teal-800 has-checked:bg-teal-50 has-disabled:cursor-not-allowed"
+              >
+                <input
+                  type="radio"
+                  name="notifyChannel"
+                  value={value}
+                  checked={channel === value}
+                  onChange={() =>
+                    change({ notifyChannel: value }, [
+                      "patientEmail",
+                      "patientPhone",
+                    ])
+                  }
+                  className="size-5 shrink-0 accent-teal-800"
+                />
+                {p[label]}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        {needsEmail(channel) && (
+          <TextField
+            {...textField("patientEmail")}
+            label={p.email}
+            type="email"
+            autoComplete="email"
+            maxLength={255}
+          />
+        )}
+        {needsPhone(channel) && (
+          <TextField
+            {...textField("patientPhone")}
+            label={p.phone}
+            type="tel"
+            autoComplete="tel"
+            maxLength={32}
+          />
+        )}
+        <ConsentField
+          label={fill(p.consent, { clinic: clinicName })}
+          checked={values.consent}
+          disabled={pending}
+          error={errors.consent && p[errors.consent]}
+          onChange={(consent) => change({ consent }, ["consent"])}
+        />
+        <FormAlert message={formError && p[formError]} />
+        {formError === "errorNotFound" && (
+          <button
+            type="button"
+            onClick={onReload}
+            className={`${secondaryButton} w-full`}
+          >
+            {p.reloadClinic}
+          </button>
+        )}
+        <button
+          type="submit"
+          disabled={pending}
+          className={`${primaryButton} w-full text-lg`}
+        >
+          {pending ? p.submitting : p.submit}
+        </button>
+        <p role="status" className="sr-only">
+          {pending ? p.submitting : ""}
+        </p>
+      </form>
+    </>
+  );
+}
+
+/** Consentement explicite (LCAP / Loi 25) : jamais coché d'avance. */
+function ConsentField({
+  label,
+  checked,
+  disabled,
+  error,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  disabled: boolean;
+  error: string | undefined;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <div>
+      <label
+        className={`flex cursor-pointer items-start gap-3 rounded-lg border bg-white p-3 has-disabled:cursor-not-allowed ${error ? "border-red-700" : "border-stone-500"}`}
+      >
+        <input
+          type="checkbox"
+          name="consent"
+          required
+          checked={checked}
+          disabled={disabled}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "waitlist-consent-note" : undefined}
+          onChange={(event) => onChange(event.target.checked)}
+          className="mt-0.5 size-6 shrink-0 accent-teal-800"
+        />
+        <span className="min-w-0 break-words">{label}</span>
+      </label>
+      {error && (
+        <p
+          id="waitlist-consent-note"
+          className="mt-1.5 text-sm text-red-700"
+        >
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function WaitlistCard({ children }: { children: ReactNode }) {
+  return (
+    <div className="mx-auto max-w-lg px-4 py-8 sm:py-14">
+      <div className={card}>{children}</div>
+    </div>
+  );
+}
+
+export function WaitlistLoading() {
+  const { t } = useLanguage();
+  return (
+    <WaitlistCard>
+      <p role="status" className="font-medium text-stone-700">
+        {t.publicWaitlist.loading}
+      </p>
+      <div
+        aria-hidden="true"
+        className="mt-6 space-y-4 motion-safe:animate-pulse"
+      >
+        <div className="h-7 w-3/4 rounded bg-stone-200" />
+        <div className="h-5 w-full rounded bg-stone-200" />
+        <div className="h-12 w-full rounded-lg bg-stone-200" />
+        <div className="h-12 w-full rounded-lg bg-stone-200" />
+        <div className="h-12 w-full rounded-lg bg-stone-200" />
+      </div>
+    </WaitlistCard>
+  );
+}
+
+/** Les lignes sans valeur sont omises. */
+function Details({
+  rows,
+}: {
+  rows: { label: string; value: string | undefined }[];
+}) {
+  return (
+    <dl className="mt-6 divide-y divide-stone-200 border-y border-stone-200">
+      {rows.map(
+        ({ label, value }) =>
+          value && (
+            <div key={label} className="flex gap-4 py-3">
+              <dt className="w-24 shrink-0 text-stone-600">{label}</dt>
+              <dd className="min-w-0 font-semibold break-words">{value}</dd>
+            </div>
+          ),
+      )}
+    </dl>
+  );
+}

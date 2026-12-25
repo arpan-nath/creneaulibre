@@ -98,6 +98,64 @@ const fr = {
       "Votre tentative précédente n'a pas pu être confirmée. Le créneau est toujours offert : vous pouvez réessayer.",
     retry: "Réessayer",
   },
+  publicWaitlist: {
+    loading: "Chargement de la liste d'attente…",
+    title: "Liste d'attente de {clinic}",
+    intro:
+      "Si un rendez-vous est annulé, vous recevez une alerte rapide avec un lien pour prendre la place. Aucun compte à créer.",
+    clinic: "Clinique",
+    service: "Service",
+    servicePlaceholder: "Choisir un service",
+    serviceOption: "{name} ({minutes} min)",
+    patientName: "Nom complet",
+    channel: "Me prévenir par",
+    channelEmail: "Courriel",
+    channelSms: "SMS",
+    channelBoth: "Courriel et SMS",
+    email: "Courriel",
+    phone: "Téléphone",
+    consent:
+      "J'autorise {clinic} à m'envoyer des alertes par SMS ou courriel quand un créneau se libère. Répondez STOP pour vous désinscrire.",
+    submit: "M'inscrire à la liste d'attente",
+    submitting: "Inscription en cours…",
+    required: "Ce champ est requis.",
+    serviceRequired: "Choisissez un service.",
+    emailInvalid: "Entrez un courriel valide, par exemple nom@exemple.ca.",
+    phoneInvalid:
+      "Entrez un numéro valide, par exemple 514 555-0199, ou avec l'indicatif du pays, comme +33 1 23 45 67 89.",
+    consentRequired:
+      "Cochez cette case pour que la clinique puisse vous prévenir.",
+    errorInvalid:
+      "Certaines informations ont été refusées. Vérifiez les champs et réessayez.",
+    errorNotFound:
+      "Cette clinique ou ce service est introuvable. Rechargez la clinique pour voir les services offerts.",
+    errorUncertain:
+      "Nous n'avons pas pu confirmer votre inscription. Vérifiez votre connexion et réessayez : si elle est déjà enregistrée, nous vous le dirons.",
+    errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
+    reloadClinic: "Recharger la clinique",
+    joinedTitle: "Vous êtes sur la liste d'attente",
+    joinedTextEmail:
+      "Si un créneau se libère, vous recevrez un courriel avec un lien pour le réclamer.",
+    joinedTextSms:
+      "Si un créneau se libère, vous recevrez un SMS avec un lien pour le réclamer.",
+    joinedTextBoth:
+      "Si un créneau se libère, vous recevrez un SMS et un courriel avec un lien pour le réclamer.",
+    joinedNext:
+      "Premier arrivé, premier servi : ouvrez le lien dès que vous le recevez. D'ici là, vous n'avez rien à faire.",
+    alreadyTitle: "Vous êtes déjà sur la liste d'attente pour ce service",
+    alreadyText:
+      "Tout est en ordre : votre inscription est bien enregistrée. La clinique vous préviendra si un créneau se libère.",
+    closedTitle: "La liste d'attente n'est pas encore ouverte",
+    closedText:
+      "{clinic} n'offre aucun service en ligne pour l'instant. Revenez plus tard ou contactez la clinique.",
+    notFoundTitle: "Clinique introuvable",
+    notFoundText:
+      "Vérifiez que le lien est complet, ou demandez à votre clinique de vous l'envoyer de nouveau.",
+    loadErrorTitle: "Une erreur est survenue",
+    loadErrorText:
+      "Impossible d'afficher la liste d'attente. Vérifiez votre connexion et réessayez.",
+    retry: "Réessayer",
+  },
   dashboard: {
     title: "Tableau de bord",
     loading: "Chargement du tableau de bord…",
@@ -188,6 +246,9 @@ const fr = {
     offerLink: "Lien de réclamation",
     openLink: "Ouvrir le lien",
     newTab: "nouvel onglet",
+    publicLinkTitle: "Lien public liste d'attente",
+    publicLinkText:
+      "Partagez ce lien avec vos patients pour qu'ils s'inscrivent eux-mêmes.",
     waitlistEmpty: "Personne n'est en attente pour l'instant.",
     waitlistWaiting: "En attente",
     waitlistNotified: "Prévenu",
@@ -331,6 +392,63 @@ const en: Dictionary = {
       "Your previous attempt could not be confirmed. The slot is still being offered, so you can try again.",
     retry: "Try again",
   },
+  publicWaitlist: {
+    loading: "Loading the waitlist…",
+    title: "{clinic} waitlist",
+    intro:
+      "If an appointment is cancelled, you get a quick alert with a link to take the spot. No account to create.",
+    clinic: "Clinic",
+    service: "Service",
+    servicePlaceholder: "Choose a service",
+    serviceOption: "{name} ({minutes} min)",
+    patientName: "Full name",
+    channel: "Notify me by",
+    channelEmail: "Email",
+    channelSms: "Text message",
+    channelBoth: "Email and text message",
+    email: "Email",
+    phone: "Phone",
+    consent:
+      "I authorize {clinic} to send me alerts by text message or email when a slot opens up. Reply STOP to unsubscribe.",
+    submit: "Join the waitlist",
+    submitting: "Joining…",
+    required: "This field is required.",
+    serviceRequired: "Choose a service.",
+    emailInvalid: "Enter a valid email, for example name@example.com.",
+    phoneInvalid:
+      "Enter a valid number, for example 514-555-0199, or include the country code, such as +33 1 23 45 67 89.",
+    consentRequired: "Check this box so the clinic can notify you.",
+    errorInvalid:
+      "Some of the information was rejected. Check the fields and try again.",
+    errorNotFound:
+      "This clinic or service could not be found. Reload the clinic to see the services it offers.",
+    errorUncertain:
+      "We could not confirm that you joined. Check your connection and try again: if you are already on the list, we will let you know.",
+    errorGeneric: "Something went wrong. Try again in a moment.",
+    reloadClinic: "Reload the clinic",
+    joinedTitle: "You are on the waitlist",
+    joinedTextEmail:
+      "If a slot opens up, you will receive an email with a link to claim it.",
+    joinedTextSms:
+      "If a slot opens up, you will receive a text message with a link to claim it.",
+    joinedTextBoth:
+      "If a slot opens up, you will receive a text message and an email with a link to claim it.",
+    joinedNext:
+      "First come, first served: open the link as soon as you get it. Until then, there is nothing you need to do.",
+    alreadyTitle: "You are already on the waitlist for this service",
+    alreadyText:
+      "Everything is in order: your registration is on file. You will be notified if a slot opens up.",
+    closedTitle: "The waitlist is not open yet",
+    closedText:
+      "{clinic} has no services available online right now. Check back later or contact the clinic.",
+    notFoundTitle: "Clinic not found",
+    notFoundText:
+      "Check that the link is complete, or ask your clinic to send it to you again.",
+    loadErrorTitle: "Something went wrong",
+    loadErrorText:
+      "We could not display the waitlist. Check your connection and try again.",
+    retry: "Try again",
+  },
   dashboard: {
     title: "Dashboard",
     loading: "Loading the dashboard…",
@@ -419,6 +537,9 @@ const en: Dictionary = {
     offerLink: "Claim link",
     openLink: "Open link",
     newTab: "new tab",
+    publicLinkTitle: "Public waitlist link",
+    publicLinkText:
+      "Share this link with your patients so they can sign up themselves.",
     waitlistEmpty: "Nobody is waiting right now.",
     waitlistWaiting: "Waiting",
     waitlistNotified: "Notified",

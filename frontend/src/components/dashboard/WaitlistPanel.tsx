@@ -13,6 +13,7 @@ import type {
 import { FormAlert, FormStatus, SelectField, TextField } from "../fields";
 import { primaryButton } from "../styles";
 import { ConfirmAction } from "./ConfirmAction";
+import { PublicWaitlistLink } from "./PublicWaitlistLink";
 import {
   Badge,
   CHANNELS,
@@ -190,6 +191,9 @@ export function WaitlistPanel({
       formTitle={d.addEntry}
       form={<WaitlistForm {...props} />}
     >
+      {session.clinicSlug && (
+        <PublicWaitlistLink clinicSlug={session.clinicSlug} />
+      )}
       <div
         ref={orphansRef}
         tabIndex={-1}

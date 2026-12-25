@@ -1,18 +1,13 @@
 "use client";
 
-import {
-  useEffect,
-  useEffectEvent,
-  useId,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { ApiError, listSlotOffers } from "@/lib/api";
 import { formatDateTime } from "@/lib/datetime";
 import type { OfferStatus, SlotOfferDto } from "@/types/api";
 import { FormAlert } from "../fields";
 import { secondaryButton } from "../styles";
+import { ShareLink } from "./ShareLink";
 import {
   Badge,
   CHANNELS,
@@ -148,21 +143,6 @@ function resolveClaimUrl(
   return `${origin}${claimPath(token)}`;
 }
 
-const subscribeToNothing = () => () => {};
-
-/** Origine de la page, null au rendu serveur et pendant l'hydratation. */
-function useOrigin(): string | null {
-  return useSyncExternalStore(
-    subscribeToNothing,
-    () => window.location.origin,
-    () => null,
-  );
-}
-
-const COPIED_MS = 4_000;
-
-type CopyState = "idle" | "copied" | { failedLink: string };
-
 function OfferItem({ offer }: { offer: SlotOfferDto }) {
   const { t, lang } = useLanguage();
   const d = t.dashboard;
@@ -185,87 +165,15 @@ function OfferItem({ offer }: { offer: SlotOfferDto }) {
           date: formatDateTime(offer.expiresAt, lang),
         })}
       </p>
-      {offer.status === "PENDING" && <ShareLink offer={offer} />}
-    </li>
-  );
-}
-
-/** Partage du lien, utile seulement tant que l'offre peut être acceptée. */
-function ShareLink({ offer }: { offer: SlotOfferDto }) {
-  const { t } = useLanguage();
-  const d = t.dashboard;
-  const linkId = useId();
-  const origin = useOrigin();
-  const [copy, setCopy] = useState<CopyState>("idle");
-
-  useEffect(() => {
-    if (copy !== "copied") return;
-    const timer = setTimeout(() => setCopy("idle"), COPIED_MS);
-    return () => clearTimeout(timer);
-  }, [copy]);
-
-  async function copyLink() {
-    const link = resolveClaimUrl(offer, window.location.origin);
-    // Vide l'annonce pour qu'une seconde copie soit annoncée elle aussi.
-    setCopy("idle");
-    try {
-      // navigator.clipboard est absent hors HTTPS : l'accès lève une exception.
-      await navigator.clipboard.writeText(link);
-      setCopy("copied");
-    } catch {
-      setCopy({ failedLink: link });
-    }
-  }
-
-  return (
-    <>
-      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-        <button
-          type="button"
-          aria-label={`${d.copyLink}, ${offer.patientName}`}
-          onClick={copyLink}
-          className={secondaryButton}
-        >
-          {d.copyLink}
-        </button>
-        <a
-          href={
-            origin ? resolveClaimUrl(offer, origin) : claimPath(offer.token)
-          }
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={`${d.openLink}, ${offer.patientName} (${d.newTab})`}
-          className={secondaryButton}
-        >
-          {d.openLink}
-          <span aria-hidden="true" className="ml-1.5">
-            ↗
-          </span>
-        </a>
-        <p role="status" className="text-sm font-semibold text-emerald-800">
-          {copy === "copied" && d.copied}
-        </p>
-      </div>
-      <div role="alert">
-        {typeof copy === "object" && (
-          <p className="mt-3 text-sm text-red-800">{d.copyFailed}</p>
-        )}
-      </div>
-      {typeof copy === "object" && (
-        <>
-          <label htmlFor={linkId} className="mt-2 block text-sm font-medium">
-            {d.offerLink}
-          </label>
-          <textarea
-            id={linkId}
-            readOnly
-            rows={5}
-            value={copy.failedLink}
-            onFocus={(event) => event.currentTarget.select()}
-            className="mt-1 block w-full min-w-0 resize-none rounded-lg border border-stone-500 bg-white p-2 text-base break-all"
-          />
-        </>
+      {/* Le lien ne sert que tant que l'offre peut être acceptée. */}
+      {offer.status === "PENDING" && (
+        <ShareLink
+          path={claimPath(offer.token)}
+          resolve={(origin) => resolveClaimUrl(offer, origin)}
+          target={offer.patientName}
+          label={d.offerLink}
+        />
       )}
-    </>
+    </li>
   );
 }
