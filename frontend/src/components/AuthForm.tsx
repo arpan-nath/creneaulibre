@@ -1,18 +1,19 @@
 "use client";
 
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
+  useEffect,
   useRef,
   useState,
   type FormEvent,
-  type InputHTMLAttributes,
   type KeyboardEvent,
 } from "react";
 import type { Dictionary } from "@/i18n/dictionaries";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { ApiError, loginClinic, registerClinic } from "@/lib/api";
-import { saveSession } from "@/lib/session";
-import { StatusPanel } from "./StatusPanel";
+import { saveSession, useSession } from "@/lib/session";
+import { EMAIL_PATTERN } from "@/lib/validation";
+import { FormAlert, TextField } from "./fields";
 import { card, primaryButton } from "./styles";
 
 type Mode = "login" | "register";
@@ -23,7 +24,6 @@ type FieldErrors = Partial<Record<Field, MessageKey>>;
 
 const MODES: readonly Mode[] = ["login", "register"];
 const FIELDS: readonly Field[] = ["clinicName", "email", "password"];
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD_LENGTH = 8;
 
 function validate(mode: Mode, values: Record<Field, string>): FieldErrors {
@@ -36,26 +36,34 @@ function validate(mode: Mode, values: Record<Field, string>): FieldErrors {
   else if (!EMAIL_PATTERN.test(email)) errors.email = "emailInvalid";
 
   if (!values.password) errors.password = "required";
-  else if (values.password.length < MIN_PASSWORD_LENGTH) {
+  else if (
+    mode === "register" &&
+    values.password.length < MIN_PASSWORD_LENGTH
+  ) {
     errors.password = "passwordShort";
   }
   return errors;
 }
 
-/** Le contrat ne précise pas les erreurs d'auth : on se fie au statut HTTP. */
 function toMessageKey(error: unknown, mode: Mode): MessageKey {
   if (!(error instanceof ApiError)) return "errorGeneric";
   if (error.status === 0) return "errorNetwork";
   if (mode === "login" && (error.status === 401 || error.status === 403)) {
     return "errorCredentials";
   }
-  if (mode === "register" && error.status === 409) return "errorEmailTaken";
+  if (mode === "register") {
+    if (error.code === "EMAIL_ALREADY_EXISTS") return "errorEmailTaken";
+    if (error.code === "CLINIC_SLUG_EXISTS") return "errorClinicTaken";
+    if (error.status === 409) return "errorConflict";
+  }
   if (error.status === 400 || error.status === 422) return "errorInvalid";
   return "errorGeneric";
 }
 
 export function AuthForm() {
   const { t } = useLanguage();
+  const router = useRouter();
+  const session = useSession();
   const [mode, setMode] = useState<Mode>("login");
   const [values, setValues] = useState<Record<Field, string>>({
     clinicName: "",
@@ -65,9 +73,13 @@ export function AuthForm() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<MessageKey | null>(null);
   const [loading, setLoading] = useState(false);
-  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const submittingRef = useRef(false);
+
+  // Couvre l'arrivée déjà connecté, la connexion réussie et un autre onglet.
+  useEffect(() => {
+    if (session) router.replace("/dashboard");
+  }, [session, router]);
 
   function changeMode(next: Mode) {
     if (next === mode || loading) return;
@@ -111,16 +123,15 @@ export function AuthForm() {
       password: values.password,
     };
     try {
-      const session =
+      const response =
         mode === "login"
           ? await loginClinic(credentials)
           : await registerClinic({
               clinicName: values.clinicName.trim(),
               ...credentials,
             });
-      saveSession(session);
       setValues({ clinicName: "", email: "", password: "" });
-      setSignedInEmail(session.email);
+      saveSession(response);
     } catch (error) {
       setFormError(toMessageKey(error, mode));
     } finally {
@@ -132,7 +143,9 @@ export function AuthForm() {
   function fieldProps(name: Field) {
     const errorKey = fieldErrors[name];
     return {
+      id: `auth-${name}`,
       name,
+      required: true,
       value: values[name],
       error: errorKey && t.auth[errorKey],
       readOnly: loading,
@@ -143,26 +156,12 @@ export function AuthForm() {
     };
   }
 
-  if (signedInEmail !== null) {
+  if (session) {
     return (
       <div className="mx-auto max-w-md px-4 py-8 sm:py-14">
-        <div className={card}>
-          <StatusPanel
-            tone="success"
-            title={
-              mode === "login" ? t.auth.loginSuccess : t.auth.registerSuccess
-            }
-            text={t.auth.successText}
-          >
-            <p className="mt-4 text-stone-700">
-              {t.auth.signedInAs}{" "}
-              <strong className="break-all">{signedInEmail}</strong>
-            </p>
-            <Link href="/" className={`${primaryButton} mt-6 w-full`}>
-              {t.auth.backHome}
-            </Link>
-          </StatusPanel>
-        </div>
+        <p role="status" className="font-medium text-stone-700">
+          {t.auth.redirecting}
+        </p>
       </div>
     );
   }
@@ -228,13 +227,7 @@ export function AuthForm() {
               type="password"
               autoComplete={isLogin ? "current-password" : "new-password"}
             />
-            <div role="alert">
-              {formError && (
-                <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">
-                  {t.auth[formError]}
-                </p>
-              )}
-            </div>
+            <FormAlert message={formError && t.auth[formError]} />
             <button
               type="submit"
               disabled={loading}
@@ -245,53 +238,6 @@ export function AuthForm() {
           </form>
         </div>
       </div>
-    </div>
-  );
-}
-
-interface TextFieldProps
-  extends Omit<InputHTMLAttributes<HTMLInputElement>, "onChange"> {
-  name: Field;
-  label: string;
-  hint?: string;
-  error?: string;
-  onChange: (value: string) => void;
-}
-
-function TextField({
-  name,
-  label,
-  hint,
-  error,
-  onChange,
-  ...input
-}: TextFieldProps) {
-  const id = `auth-${name}`;
-  const note = error ?? hint;
-
-  return (
-    <div>
-      <label htmlFor={id} className="mb-1.5 block font-medium">
-        {label}
-      </label>
-      <input
-        {...input}
-        id={id}
-        name={name}
-        required
-        aria-invalid={error ? true : undefined}
-        aria-describedby={note ? `${id}-note` : undefined}
-        onChange={(event) => onChange(event.target.value)}
-        className="min-h-12 w-full rounded-lg border border-stone-500 bg-white px-3 text-base aria-invalid:border-red-700"
-      />
-      {note && (
-        <p
-          id={`${id}-note`}
-          className={`mt-1.5 text-sm ${error ? "text-red-700" : "text-stone-600"}`}
-        >
-          {note}
-        </p>
-      )}
     </div>
   );
 }

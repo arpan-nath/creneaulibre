@@ -14,7 +14,12 @@ import { card, primaryButton } from "./styles";
 
 type ClaimState =
   | { kind: "loading" }
-  | { kind: "ready"; offer: PublicOfferResponse }
+  | {
+      kind: "ready";
+      offer: PublicOfferResponse;
+      /** Une tentative a échoué sans que son issue soit certaine. */
+      unconfirmed?: boolean;
+    }
   | { kind: "claiming"; offer: PublicOfferResponse }
   | {
       kind: "confirmed";
@@ -123,7 +128,8 @@ export function ClaimOffer({ token }: { token: string }) {
     let next: ClaimState = { kind: "claimError", offer };
     try {
       const current = fromOffer(await getPublicOffer(token));
-      if (current.kind !== "loadError") next = current;
+      if (current.kind === "ready") next = { ...current, unconfirmed: true };
+      else if (current.kind !== "loadError") next = current;
     } catch {
       // Issue toujours inconnue : ne rien affirmer, proposer de réessayer.
     }
@@ -156,6 +162,13 @@ export function ClaimOffer({ token }: { token: string }) {
           </h1>
           <p className="mt-2 text-stone-700">{t.claim.intro}</p>
           <OfferDetails offer={offer} showExpiry />
+          <div role="alert">
+            {state.kind === "ready" && state.unconfirmed && (
+              <p className="mt-6 rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">
+                {t.claim.unconfirmed}
+              </p>
+            )}
+          </div>
           <button
             type="button"
             disabled={claiming}
