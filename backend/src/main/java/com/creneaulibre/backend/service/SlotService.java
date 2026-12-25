@@ -104,7 +104,7 @@ public class SlotService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CancelSlotResponse cancel(Long clinicId, Long slotId) {
         Slot slot = slots.findByIdAndClinicIdForUpdate(slotId, clinicId).orElseThrow(() ->
-                new ApiException(HttpStatus.NOT_FOUND, "SLOT_NOT_FOUND", "Créneau introuvable."));
+                ApiException.notFound("Créneau introuvable."));
         if (slot.getStatus() != SlotStatus.BOOKED) {
             throw new ApiException(HttpStatus.CONFLICT, "SLOT_NOT_BOOKED",
                     "Seul un créneau réservé peut être annulé.");
