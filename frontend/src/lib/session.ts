@@ -6,6 +6,8 @@ export type Session = AuthResponse;
 const TOKEN_KEY = "creneaulibre.token";
 const CLINIC_KEY = "creneaulibre.clinicId";
 const EMAIL_KEY = "creneaulibre.email";
+const SLUG_KEY = "creneaulibre.clinicSlug";
+const NAME_KEY = "creneaulibre.clinicName";
 
 const listeners = new Set<() => void>();
 /**
@@ -13,6 +15,11 @@ const listeners = new Set<() => void>();
  * undefined : pas encore lue ; null : aucune session.
  */
 let current: Session | null | undefined;
+
+/** Champ facultatif : absent, vide ou d'un autre type, il est ignoré. */
+function optionalText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
 
 function readStoredSession(): Session | null {
   try {
@@ -22,10 +29,22 @@ function readStoredSession(): Session | null {
     if (!token || !email || !Number.isSafeInteger(clinicId) || clinicId <= 0) {
       return null;
     }
-    return { token, clinicId, email };
+    return {
+      token,
+      clinicId,
+      email,
+      clinicSlug: optionalText(localStorage.getItem(SLUG_KEY)),
+      clinicName: optionalText(localStorage.getItem(NAME_KEY)),
+    };
   } catch {
     return null;
   }
+}
+
+/** Retire la valeur précédente si la nouvelle session n'en a pas. */
+function storeOptional(key: string, value: string | undefined) {
+  if (value === undefined) localStorage.removeItem(key);
+  else localStorage.setItem(key, value);
 }
 
 function notify() {
@@ -37,14 +56,19 @@ export function getSession(): Session | null {
   return current;
 }
 
-export function saveSession({ token, clinicId, email }: AuthResponse): void {
-  current = { token, clinicId, email };
+export function saveSession(response: AuthResponse): void {
+  const { token, clinicId, email } = response;
+  const clinicSlug = optionalText(response.clinicSlug);
+  const clinicName = optionalText(response.clinicName);
+  current = { token, clinicId, email, clinicSlug, clinicName };
   try {
     // Le jeton est retiré d'abord et écrit en dernier : un autre onglet ne peut
     // pas lire un jeton associé à la clinique d'une session précédente.
     localStorage.removeItem(TOKEN_KEY);
     localStorage.setItem(CLINIC_KEY, String(clinicId));
     localStorage.setItem(EMAIL_KEY, email);
+    storeOptional(SLUG_KEY, clinicSlug);
+    storeOptional(NAME_KEY, clinicName);
     localStorage.setItem(TOKEN_KEY, token);
   } catch {
     // Stockage bloqué : la session vaut pour la page courante seulement.
@@ -58,6 +82,8 @@ export function clearSession(): void {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(CLINIC_KEY);
     localStorage.removeItem(EMAIL_KEY);
+    localStorage.removeItem(SLUG_KEY);
+    localStorage.removeItem(NAME_KEY);
   } catch {
     // Stockage bloqué : rien n'y avait été écrit.
   }

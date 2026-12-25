@@ -1,4 +1,4 @@
-/** Types alignés sur docs/API_CONTRACT.md (v1.2). */
+/** Types alignés sur docs/API_CONTRACT.md (v1.3). */
 
 /** Date ISO-8601 UTC, ex. "2027-01-15T14:30:00Z". */
 export type IsoDateString = string;
@@ -23,6 +23,9 @@ export interface LoginRequest {
 export interface AuthResponse {
   token: string;
   clinicId: number;
+  /** Absents d'un backend antérieur à la v1.3 et des anciennes sessions. */
+  clinicSlug?: string;
+  clinicName?: string;
   email: string;
 }
 
@@ -126,6 +129,37 @@ export interface ClaimOfferResponse {
   clinicName: string;
 }
 
+// 8. Inscription publique à la liste d'attente
+export interface PublicClinicServiceDto {
+  id: number;
+  name: string;
+  durationMinutes: number;
+}
+
+export interface PublicClinicDto {
+  clinicName: string;
+  clinicSlug: string;
+  services: PublicClinicServiceDto[];
+}
+
+export interface PublicWaitlistJoinRequest {
+  serviceId: number;
+  patientName: string;
+  patientEmail?: string;
+  patientPhone?: string;
+  notifyChannel: NotifyChannel;
+  /** Consentement explicite (LCAP / Loi 25) : l'API refuse toute autre valeur que true. */
+  consent: boolean;
+}
+
+export interface PublicWaitlistJoinResponse {
+  id: number;
+  clinicName: string;
+  serviceName: string;
+  notifyChannel: NotifyChannel;
+  status: "WAITING";
+}
+
 // Erreurs
 export type KnownApiErrorCode =
   // 400
@@ -145,6 +179,7 @@ export type KnownApiErrorCode =
   | "CLINIC_SLUG_EXISTS"
   | "SLOT_ALREADY_CLAIMED"
   | "WAITLIST_ENTRY_INELIGIBLE"
+  | "WAITLIST_ALREADY_JOINED"
   | "SLOT_NOT_BOOKED"
   // 410
   | "OFFER_EXPIRED";

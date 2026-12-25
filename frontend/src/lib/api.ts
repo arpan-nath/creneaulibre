@@ -8,7 +8,10 @@ import type {
   CreateWaitlistEntryRequest,
   HealthResponse,
   LoginRequest,
+  PublicClinicDto,
   PublicOfferResponse,
+  PublicWaitlistJoinRequest,
+  PublicWaitlistJoinResponse,
   RegisterRequest,
   ServiceDto,
   SlotDto,
@@ -163,6 +166,29 @@ export function claimOffer(token: string): Promise<ClaimOfferResponse> {
   return request(`/public/offers/${encodeURIComponent(token)}/claim`, {
     method: "POST",
     cache: "no-store",
+  });
+}
+
+// Inscription publique à la liste d'attente
+export function getPublicClinic(
+  slug: string,
+  signal?: AbortSignal,
+): Promise<PublicClinicDto> {
+  return request(`/public/clinics/${encodeURIComponent(slug)}`, {
+    cache: "no-store",
+    signal,
+  });
+}
+
+export function joinPublicWaitlist(
+  slug: string,
+  body: PublicWaitlistJoinRequest,
+  signal?: AbortSignal,
+): Promise<PublicWaitlistJoinResponse> {
+  return request(`/public/clinics/${encodeURIComponent(slug)}/waitlist`, {
+    method: "POST",
+    body,
+    signal,
   });
 }
 
