@@ -90,7 +90,7 @@ public class AuthService {
         return openSession(user);
     }
 
-    /** @throws ApiException 401 if the account was deleted since its token was issued */
+    /** @throws ApiException 401 if the account was deleted just after the token was checked */
     public MeResponse me(Long userId) {
         return users.findWithClinicById(userId).map(MeResponse::from).orElseThrow(() -> new ApiException(
                 HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Ce compte n'existe plus."));

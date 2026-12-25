@@ -123,20 +123,74 @@ class RbacApiTest extends ApiTestSupport {
         assertThat(SignedJWT.parse(owner.token()).getJWTClaimsSet().getStringClaim("role")).isEqualTo("OWNER");
     }
 
-    /** Tokens issued before v1.5 stay valid for a few hours: they keep the daily routes only. */
+    /** Tokens issued before v1.5 stay valid for a few hours, with the role stored in the database. */
     @Test
-    void aTokenWithoutRoleIsNotAnOwner() throws Exception {
+    void aTokenWithoutRoleGetsTheRoleOfTheDatabase() throws Exception {
+        String ownerToken = tokenWithoutRole("admin@rosemont.ca");
+        String staffToken = tokenWithoutRole("reception@rosemont.ca");
+        invite(owner, "autre@rosemont.ca");
+
+        getAs(ownerToken, owner.path("/slots")).andExpect(status().isOk());
+        getAs(ownerToken, owner.path("/staff")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.invitations.length()").value(2));
+        postAs(ownerToken, owner.path("/calendar/rotate-token"), null).andExpect(status().isOk());
+
+        getAs(staffToken, owner.path("/slots")).andExpect(status().isOk());
+        getAs(staffToken, owner.path("/staff")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.invitations").isEmpty());
+        postAs(staffToken, owner.path("/calendar/rotate-token"), null).andExpect(error(403, "FORBIDDEN"));
+    }
+
+    @Test
+    void aRoleChangeAppliesToTheTokensAlreadyIssued() throws Exception {
+        jdbc.update("UPDATE users SET role = 'STAFF' WHERE email = 'admin@rosemont.ca'");
+        jdbc.update("UPDATE users SET role = 'OWNER' WHERE email = 'reception@rosemont.ca'");
+
+        getAs(owner.token(), owner.path("/staff")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.invitations").isEmpty());
+        postAs(owner.token(), owner.path("/calendar/rotate-token"), null).andExpect(error(403, "FORBIDDEN"));
+
+        getAs(staff.token(), staff.path("/staff")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.invitations.length()").value(1));
+        postAs(staff.token(), staff.path("/calendar/rotate-token"), null).andExpect(status().isOk());
+    }
+
+    @Test
+    void removingAStaffMemberRevokesTheirTokenImmediately() throws Exception {
+        String[] paths = {staff.path("/waitlist"), staff.path("/calendar"), "/api/auth/me"};
+        Cookie cookie = new Cookie("creneaulibre_session", staff.token());
+        long slot = createdId(postAs(owner.token(), owner.path("/slots"),
+                slotBody(owner.serviceId(), "2027-01-17T14:30:00Z", "2027-01-17T15:00:00Z")));
+        for (String path : paths) {
+            getAs(staff.token(), path).andExpect(status().isOk());
+            mockMvc.perform(get(path).cookie(cookie)).andExpect(status().isOk());
+        }
+
+        send(delete(owner.path("/staff/" + userId("reception@rosemont.ca"))), owner.token(), null)
+                .andExpect(status().isNoContent());
+
+        for (String path : paths) {
+            getAs(staff.token(), path).andExpect(error(401, "UNAUTHORIZED"));
+            mockMvc.perform(get(path).cookie(cookie)).andExpect(error(401, "UNAUTHORIZED"));
+        }
+        postAs(staff.token(), staff.path("/slots/" + slot + "/cancel"), null).andExpect(error(401, "UNAUTHORIZED"));
+        assertThat(jdbc.queryForObject("SELECT status FROM slots WHERE id = ?", String.class, slot))
+                .isEqualTo("BOOKED");
+
+        // Public routes still ignore the token, and the rest of the team is unaffected.
+        getAs(staff.token(), "/api/health").andExpect(status().isOk());
+        postAs(staff.token(), "/api/auth/logout", null).andExpect(status().isNoContent());
+        getAs(owner.token(), owner.path("/waitlist")).andExpect(status().isOk());
+    }
+
+    private String tokenWithoutRole(String email) throws Exception {
         SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), new JWTClaimsSet.Builder()
-                .subject(Long.toString(userId("admin@rosemont.ca")))
+                .subject(Long.toString(userId(email)))
                 .claim("clinicId", owner.clinicId())
                 .expirationTime(Date.from(NOW.plusSeconds(60)))
                 .build());
         jwt.sign(new MACSigner(secret));
-        invite(owner, "autre@rosemont.ca");
-
-        getAs(jwt.serialize(), owner.path("/slots")).andExpect(status().isOk());
-        getAs(jwt.serialize(), owner.path("/staff")).andExpect(jsonPath("$.invitations").isEmpty());
-        postAs(jwt.serialize(), owner.path("/calendar/rotate-token"), null).andExpect(error(403, "FORBIDDEN"));
+        return jwt.serialize();
     }
 
     private void assertRefusedOnOwnerRoutes(Session caller, Session target, long invitationId, long userId)

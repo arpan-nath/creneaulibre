@@ -1,6 +1,7 @@
 package com.creneaulibre.backend.repository;
 
 import com.creneaulibre.backend.domain.User;
+import com.creneaulibre.backend.domain.UserRole;
 import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
@@ -14,6 +15,10 @@ public interface UserRepository extends JpaRepository<User, Long> {
     boolean existsByEmail(String email);
 
     List<User> findByClinicIdOrderById(Long clinicId);
+
+    /** Current role of the user, or empty if they are not, or no longer, in the clinic. Runs at each API request. */
+    @Query("select u.role from User u where u.id = :id and u.clinic.id = :clinicId")
+    Optional<UserRole> findRoleByIdAndClinicId(Long id, Long clinicId);
 
     /** SELECT ... FOR UPDATE, limited to the users of the clinic. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)

@@ -7,6 +7,7 @@ import com.creneaulibre.backend.security.TokenService;
 import com.creneaulibre.backend.service.StaffService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -30,8 +31,8 @@ public class StaffController {
     }
 
     @GetMapping
-    public StaffResponse list(@PathVariable Long clinicId, @AuthenticationPrincipal Jwt jwt) {
-        return staff.list(clinicId, TokenService.isOwner(jwt));
+    public StaffResponse list(@PathVariable Long clinicId, Authentication authentication) {
+        return staff.list(clinicId, TokenService.isOwner(authentication));
     }
 
     @PostMapping("/invitations")

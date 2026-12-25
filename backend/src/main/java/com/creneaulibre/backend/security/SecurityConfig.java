@@ -36,9 +36,11 @@ import org.springframework.web.filter.CorsFilter;
 class SecurityConfig {
 
     private final ApiErrorWriter errors;
+    private final CurrentUserJwtConverter currentUser;
 
-    SecurityConfig(ApiErrorWriter errors) {
+    SecurityConfig(ApiErrorWriter errors, CurrentUserJwtConverter currentUser) {
         this.errors = errors;
+        this.currentUser = currentUser;
     }
 
     /** Public routes: the Authorization header and the session cookie are ignored there, even if they are stale. */
@@ -56,9 +58,10 @@ class SecurityConfig {
     }
 
     /**
-     * Everything else requires a valid JWT, from the Authorization header or the session cookie, and {clinicId} must be
-     * the clinic of that JWT. Billing changes, team management and the rotation of the calendar link also require the
-     * OWNER role; all other routes of the clinic are open to STAFF.
+     * Everything else requires a valid JWT, from the Authorization header or the session cookie, whose user still
+     * exists, and {clinicId} must be the clinic of that JWT. Billing changes, team management and the rotation of the
+     * calendar link also require the current role of the user to be OWNER; all other routes of the clinic are open to
+     * STAFF.
      */
     @Bean
     @Order(2)
@@ -84,7 +87,7 @@ class SecurityConfig {
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .bearerTokenResolver(new HeaderOrCookieTokenResolver())
-                        .jwt(Customizer.withDefaults())
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(currentUser))
                         .authenticationEntryPoint(unauthorized)
                         .accessDeniedHandler(forbidden))
                 .exceptionHandling(handling -> handling
@@ -114,9 +117,7 @@ class SecurityConfig {
 
     private static AuthorizationManager<RequestAuthorizationContext> ownerOfClinic() {
         return (authentication, context) -> new AuthorizationDecision(
-                isOfClinic(authentication.get(), context)
-                        && authentication.get() instanceof JwtAuthenticationToken jwt
-                        && TokenService.isOwner(jwt.getToken()));
+                isOfClinic(authentication.get(), context) && TokenService.isOwner(authentication.get()));
     }
 
     private static boolean isOfClinic(Authentication authentication, RequestAuthorizationContext context) {
