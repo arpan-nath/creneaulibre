@@ -1,0 +1,32 @@
+package com.creneaulibre.backend.ratelimit;
+
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
+/** Requests allowed per minute and per client address. Each path has its own counter. */
+@Configuration
+@ConditionalOnProperty(name = "app.rate-limit.enabled", matchIfMissing = true)
+class RateLimitConfig implements WebMvcConfigurer {
+
+    private final RateLimiter limiter;
+
+    RateLimitConfig(RateLimiter limiter) {
+        this.limiter = limiter;
+    }
+
+    /** Same path patterns as the controllers: there is no spelling of a URL that reaches one but not the other. */
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        limit(registry, "/api/public/clinics/{slug}/waitlist", 10);
+        limit(registry, "/api/auth/login", 15);
+        limit(registry, "/api/auth/register", 15);
+        limit(registry, "/api/public/offers/{token}/claim", 20);
+    }
+
+    private void limit(InterceptorRegistry registry, String pattern, int requestsPerMinute) {
+        registry.addInterceptor(new RateLimitInterceptor(limiter, pattern, requestsPerMinute))
+                .addPathPatterns(pattern);
+    }
+}
