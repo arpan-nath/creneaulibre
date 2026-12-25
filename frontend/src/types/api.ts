@@ -1,4 +1,4 @@
-/** Types aligned with docs/API_CONTRACT.md (v1.4). */
+/** Types aligned with docs/API_CONTRACT.md (v1.5). */
 
 /** Date ISO-8601 UTC, ex. "2027-01-15T14:30:00Z". */
 export type IsoDateString = string;
@@ -20,6 +20,9 @@ export interface LoginRequest {
   password: string;
 }
 
+/** OWNER has full access. STAFF cannot manage billing, the team or the feed. */
+export type UserRole = "OWNER" | "STAFF";
+
 export interface AuthResponse {
   /** For non-browser clients. The frontend uses the cookie, never this value. */
   token: string;
@@ -27,6 +30,7 @@ export interface AuthResponse {
   clinicSlug: string;
   clinicName: string;
   email: string;
+  role: UserRole;
 }
 
 export type SubscriptionPlan = "TRIAL" | "SOLO" | "CLINIC";
@@ -42,6 +46,8 @@ export interface MeResponse {
   clinicSlug: string;
   clinicName: string;
   email: string;
+  /** Always set: getMe() normalizes a missing or unknown role. */
+  role: UserRole;
   subscriptionPlan: SubscriptionPlan;
   subscriptionStatus: SubscriptionStatus;
   trialEndsAt: IsoDateString | null;
@@ -205,6 +211,70 @@ export interface BillingPortalResponse {
   portalUrl: string;
 }
 
+// 10. Staff accounts and team invitations
+export type InvitationStatus = "PENDING" | "ACCEPTED" | "REVOKED" | "EXPIRED";
+
+export interface StaffMemberDto {
+  id: number;
+  email: string;
+  role: UserRole;
+  createdAt: IsoDateString;
+}
+
+/** Invitation as seen by the owner; the invitee gets PublicInvitationDto. */
+export interface StaffInvitationDto {
+  id: number;
+  email: string;
+  role: UserRole;
+  status: InvitationStatus;
+  inviteUrl: string;
+  expiresAt: IsoDateString;
+  createdAt: IsoDateString;
+}
+
+export interface StaffOverviewDto {
+  members: StaffMemberDto[];
+  /** Always empty for STAFF callers. */
+  invitations: StaffInvitationDto[];
+}
+
+export interface CreateStaffInvitationRequest {
+  email: string;
+}
+
+export interface PublicInvitationDto {
+  clinicName: string;
+  email: string;
+  role: UserRole;
+  status: InvitationStatus;
+  expiresAt: IsoDateString;
+}
+
+export interface AcceptInvitationRequest {
+  password: string;
+}
+
+// 11. Calendar synchronization
+export interface CalendarFeedDto {
+  feedUrl: string;
+  token: string;
+  timezone: string;
+}
+
+export interface CalendarImportIcsRequest {
+  serviceId: number;
+  practitionerName?: string;
+  /** Raw .ics content, 256 KB at most. */
+  icsContent: string;
+}
+
+export interface CalendarImportIcsResponse {
+  importedCount: number;
+  skippedDuplicates: number;
+  skippedPast: number;
+  slots: SlotDto[];
+}
+
 // Erreurs
 export type KnownApiErrorCode =
   // 400
@@ -230,8 +300,11 @@ export type KnownApiErrorCode =
   | "WAITLIST_ALREADY_JOINED"
   | "SLOT_NOT_BOOKED"
   | "SUBSCRIPTION_ALREADY_ACTIVE"
+  | "INVITATION_ALREADY_PENDING"
+  | "INVITATION_ALREADY_USED"
   // 410
   | "OFFER_EXPIRED"
+  | "INVITATION_EXPIRED"
   // 429
   | "TOO_MANY_REQUESTS"
   // 502

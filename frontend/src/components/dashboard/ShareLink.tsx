@@ -28,12 +28,24 @@ interface ShareLinkProps {
   target: string;
   /** Étiquette du champ affiché si la copie échoue. */
   label: string;
+  /** Text of the copy button, when "Copy link" is not specific enough. */
+  copyLabel?: string;
+  /** False for a link that is only meant to be pasted elsewhere. */
+  canOpen?: boolean;
 }
 
-/** Boutons pour copier et ouvrir un lien public. */
-export function ShareLink({ path, resolve, target, label }: ShareLinkProps) {
+/** Buttons to copy a link and, unless canOpen is false, to open it. */
+export function ShareLink({
+  path,
+  resolve,
+  target,
+  label,
+  copyLabel,
+  canOpen = true,
+}: ShareLinkProps) {
   const { t } = useLanguage();
   const d = t.dashboard;
+  const copyText = copyLabel ?? d.copyLink;
   const linkId = useId();
   const origin = useOrigin();
   const [copy, setCopy] = useState<CopyState>("idle");
@@ -62,24 +74,26 @@ export function ShareLink({ path, resolve, target, label }: ShareLinkProps) {
       <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         <button
           type="button"
-          aria-label={`${d.copyLink}, ${target}`}
+          aria-label={`${copyText}, ${target}`}
           onClick={copyLink}
           className={secondaryButton}
         >
-          {d.copyLink}
+          {copyText}
         </button>
-        <a
-          href={origin ? resolve(origin) : path}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={`${d.openLink}, ${target} (${d.newTab})`}
-          className={secondaryButton}
-        >
-          {d.openLink}
-          <span aria-hidden="true" className="ml-1.5">
-            ↗
-          </span>
-        </a>
+        {canOpen && (
+          <a
+            href={origin ? resolve(origin) : path}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`${d.openLink}, ${target} (${d.newTab})`}
+            className={secondaryButton}
+          >
+            {d.openLink}
+            <span aria-hidden="true" className="ml-1.5">
+              ↗
+            </span>
+          </a>
+        )}
         <p role="status" className="text-sm font-semibold text-emerald-800">
           {copy === "copied" && d.copied}
         </p>

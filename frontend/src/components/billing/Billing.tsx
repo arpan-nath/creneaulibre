@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dictionary } from "@/i18n/dictionaries";
@@ -25,6 +24,7 @@ import type {
   PaidPlan,
   SubscriptionPlan,
 } from "@/types/api";
+import { SubPageHeader } from "../dashboard/DashboardNav";
 import {
   Badge,
   fill,
@@ -96,6 +96,8 @@ function ClinicBilling({
   checkout: string | null;
 }) {
   const { clinicId } = session;
+  /** STAFF only reads this page: the API refuses its Stripe requests (403). */
+  const canManage = session.role === "OWNER";
   const { t } = useLanguage();
   const b = t.billing;
   const [billing, setBilling] = useState<BillingStatusDto | null>(null);
@@ -109,6 +111,7 @@ function ClinicBilling({
   const stripe = useStripeRedirect({
     clinicId,
     epoch,
+    enabled: canManage,
     onNotConfigured: () => setNotConfigured(true),
   });
   /**
@@ -168,19 +171,7 @@ function ClinicBilling({
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:py-12">
-      <Link
-        href="/dashboard"
-        className="inline-flex min-h-11 items-center font-semibold text-teal-800 underline underline-offset-4"
-      >
-        {b.back}
-      </Link>
-      <div className="mt-2 mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-3xl font-bold tracking-tight">{b.title}</h1>
-          <p className="mt-1 break-words text-stone-700">
-            {session.clinicName}
-          </p>
-        </div>
+      <SubPageHeader page="billing" title={b.title} session={session}>
         {billing && (
           <button
             type="button"
@@ -191,11 +182,12 @@ function ClinicBilling({
             {loading ? b.refreshing : b.refresh}
           </button>
         )}
-      </div>
+      </SubPageHeader>
 
       <div className="space-y-6">
-        {checkout === "success" && <FormStatus message={b.checkoutSuccess} />}
-        {checkout === "cancel" && (
+        {!canManage && <p className={noticeStyle}>{b.ownerOnly}</p>}
+        {canManage && checkout === "success" && <FormStatus message={b.checkoutSuccess} />}
+        {canManage && checkout === "cancel" && (
           <p role="status" className={noticeStyle}>
             {b.checkoutCancel}
           </p>
@@ -218,7 +210,7 @@ function ClinicBilling({
 
         {billing && (
           <>
-            {notConfigured && (
+            {canManage && notConfigured && (
               <p role="status" className={noticeStyle}>
                 {b.notConfigured}
               </p>
@@ -229,17 +221,19 @@ function ClinicBilling({
                 billing={billing}
                 opening={stripe.pending === "PORTAL"}
                 disabled={notConfigured || stripe.pending !== null}
-                onManage={() => stripe.open("PORTAL")}
+                onManage={canManage ? () => stripe.open("PORTAL") : null}
               />
               <ResultsCard billing={billing} />
             </div>
-            <Plans
-              billing={billing}
-              pending={stripe.pending}
-              disabled={notConfigured || stripe.pending !== null}
-              onChoose={choosePlan}
-              viaPortal={plansUsePortal}
-            />
+            {canManage && (
+              <Plans
+                billing={billing}
+                pending={stripe.pending}
+                disabled={notConfigured || stripe.pending !== null}
+                onChoose={choosePlan}
+                viaPortal={plansUsePortal}
+              />
+            )}
           </>
         )}
       </div>
@@ -251,10 +245,13 @@ function ClinicBilling({
 function useStripeRedirect({
   clinicId,
   epoch,
+  enabled,
   onNotConfigured,
 }: {
   clinicId: number;
   epoch: number;
+  /** False when the user may not change the subscription. */
+  enabled: boolean;
   onNotConfigured: () => void;
 }) {
   const [pending, setPending] = useState<Destination | null>(null);
@@ -285,7 +282,7 @@ function useStripeRedirect({
    * for it, so that a plan button opening the Portal still shows its progress.
    */
   async function open(destination: Destination, origin: Destination = destination) {
-    if (requestRef.current) return;
+    if (!enabled || requestRef.current) return;
     const controller = new AbortController();
     requestRef.current = controller;
     const { signal } = controller;
@@ -378,7 +375,8 @@ function StatusCard({
   billing: BillingStatusDto;
   opening: boolean;
   disabled: boolean;
-  onManage: () => void;
+  /** null when the user may not manage the subscription. */
+  onManage: (() => void) | null;
 }) {
   const { t, lang } = useLanguage();
   const b = t.billing;
@@ -419,7 +417,7 @@ function StatusCard({
             ),
         )}
       </dl>
-      {billing.hasCustomer && (
+      {billing.hasCustomer && onManage && (
         <button
           type="button"
           disabled={disabled}

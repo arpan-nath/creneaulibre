@@ -170,7 +170,6 @@ const fr = {
     signedInAs: "Compte :",
     logout: "Déconnexion",
     loggingOut: "Déconnexion en cours…",
-    billing: "Facturation",
     refresh: "Actualiser",
     refreshing: "Actualisation…",
     refreshFailed:
@@ -311,9 +310,205 @@ const fr = {
     durationInvalid: "Entrez un nombre entier de minutes supérieur à 0.",
     minutes: "{count} min",
   },
+  nav: {
+    label: "Pages de la clinique",
+    back: "Retour au tableau de bord",
+    team: "Équipe",
+    calendar: "Calendrier",
+    billing: "Facturation",
+    role: "Rôle :",
+    roleOwner: "Propriétaire",
+    roleStaff: "Équipe",
+    refreshFailed:
+      "L'actualisation a échoué. Les informations affichées ne sont peut-être plus à jour.",
+  },
+  team: {
+    title: "Équipe",
+    loading: "Chargement de l'équipe…",
+    loadFailed:
+      "Impossible de charger l'équipe. Vérifiez votre connexion et réessayez.",
+    ownerOnly:
+      "Seul le propriétaire de la clinique peut inviter ou retirer des membres de l'équipe.",
+    membersTitle: "Membres actifs",
+    you: "Vous",
+    memberSince: "Membre depuis : {date}",
+    remove: "Retirer",
+    removeQuestion:
+      "Retirer {email} de l'équipe ? Cette personne n'aura plus accès à la clinique.",
+    removeConfirm: "Confirmer le retrait",
+    removing: "Retrait en cours…",
+    removed: "Retrait de l'équipe effectué : {email}.",
+    removeRefused: "Ce compte ne peut pas être retiré de l'équipe.",
+    removeNotFound:
+      "Ce compte ne fait plus partie de l'équipe. La liste est en cours d'actualisation.",
+    removeUncertain:
+      "Nous n'avons pas pu confirmer le retrait. Vérifiez votre connexion, puis la liste avant de réessayer.",
+    inviteTitle: "Inviter un membre",
+    inviteIntro:
+      "Cette personne pourra gérer les créneaux, la liste d'attente, les services et le calendrier, mais pas la facturation ni l'équipe.",
+    email: "Courriel",
+    invite: "Créer l'invitation",
+    inviting: "Création de l'invitation…",
+    invited:
+      "Invitation créée pour {email}. Copiez son lien dans les invitations en attente et envoyez-le à cette personne.",
+    required: "Ce champ est requis.",
+    emailInvalid: "Entrez un courriel valide, par exemple nom@clinique.ca.",
+    errorPending:
+      "Une invitation est déjà en attente pour ce courriel. Copiez son lien dans la liste, ou révoquez-la pour en créer une autre.",
+    errorEmailTaken:
+      "Un compte existe déjà avec ce courriel. Utilisez une autre adresse.",
+    errorInvalid: "Ce courriel a été refusé. Vérifiez-le et réessayez.",
+    inviteUncertain:
+      "Nous n'avons pas pu confirmer l'invitation. Vérifiez votre connexion, puis la liste avant de réessayer.",
+    invitationsTitle: "Invitations en attente",
+    invitationsEmpty: "Aucune invitation en attente.",
+    invitationPending: "En attente",
+    invitationExpired: "Expirée",
+    expiresAt: "Expiration : {date}",
+    copyInvite: "Copier le lien d'invitation",
+    inviteLink: "Lien d'invitation",
+    revoke: "Révoquer",
+    revokeQuestion:
+      "Révoquer l'invitation de {email} ? Son lien ne fonctionnera plus.",
+    revokeConfirm: "Confirmer la révocation",
+    revoking: "Révocation en cours…",
+    revoked: "Invitation révoquée : {email}.",
+    revokeNotFound:
+      "Cette invitation n'est plus en attente. La liste est en cours d'actualisation.",
+    revokeUncertain:
+      "Nous n'avons pas pu confirmer la révocation. Vérifiez votre connexion, puis la liste avant de réessayer.",
+    errorForbidden: "Seul le propriétaire de la clinique peut faire cette action.",
+    errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
+    errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
+  },
+  invite: {
+    loading: "Chargement de votre invitation…",
+    title: "Rejoignez l'équipe de {clinic}",
+    intro: "Choisissez un mot de passe pour créer votre compte.",
+    clinic: "Clinique",
+    email: "Courriel",
+    expires: "Invitation valable jusqu'au",
+    password: "Mot de passe",
+    passwordHint: "Au moins 8 caractères.",
+    confirmPassword: "Confirmer le mot de passe",
+    submit: "Créer mon compte",
+    submitting: "Création du compte…",
+    opening: "Votre compte est créé. Ouverture du tableau de bord…",
+    required: "Ce champ est requis.",
+    passwordShort: "Le mot de passe doit contenir au moins 8 caractères.",
+    passwordMismatch: "Les deux mots de passe ne sont pas identiques.",
+    login: "Se connecter",
+    retry: "Réessayer",
+    notFoundTitle: "Invitation introuvable",
+    notFoundText:
+      "Vérifiez que le lien est complet, ou demandez à la clinique de vous l'envoyer de nouveau.",
+    expiredTitle: "Cette invitation a expiré",
+    expiredText:
+      "Demandez au propriétaire de la clinique de vous envoyer une nouvelle invitation.",
+    revokedTitle: "Cette invitation a été révoquée",
+    revokedText:
+      "Ce lien ne permet plus de rejoindre l'équipe. Contactez le propriétaire de la clinique si vous avez des questions.",
+    usedTitle: "Cette invitation n'est plus disponible",
+    usedText:
+      "Elle a déjà été utilisée. Si vous avez créé votre compte, connectez-vous avec votre courriel et votre mot de passe.",
+    errorTitle: "Une erreur est survenue",
+    errorLoad:
+      "Impossible d'afficher votre invitation. Vérifiez votre connexion et réessayez.",
+    sessionTitle: "Votre compte est créé",
+    sessionText:
+      "Votre session n'a toutefois pas pu s'ouvrir. Vérifiez votre connexion et que votre navigateur accepte les témoins (cookies), puis réessayez ou connectez-vous.",
+    errorEmailTaken:
+      "Un compte existe déjà avec ce courriel. Connectez-vous, ou demandez à la clinique d'inviter une autre adresse.",
+    errorInvalid:
+      "Ce mot de passe a été refusé. Choisissez-en un autre d'au moins 8 caractères.",
+    errorUncertain:
+      "Nous n'avons pas pu confirmer la création de votre compte. Vérifiez votre connexion et réessayez : si le compte existe déjà, nous vous le dirons.",
+    errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
+    errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
+  },
+  calendar: {
+    title: "Calendrier",
+    loading: "Chargement du calendrier…",
+    loadFailed:
+      "Impossible de charger le calendrier. Vérifiez votre connexion et réessayez.",
+    feedTitle: "S'abonner au calendrier",
+    feedText:
+      "Ajoutez ce lien à votre application de calendrier pour y voir les créneaux de la clinique. Ils s'y mettent à jour automatiquement.",
+    feedPrivate:
+      "Ce lien est privé : toute personne qui l'a peut voir les créneaux de la clinique.",
+    feedUrl: "Lien privé du calendrier",
+    timezone: "Fuseau horaire de la clinique",
+    setupTitle: "Comment l'ajouter",
+    google: "Google Agenda",
+    googleSteps:
+      "Sur un ordinateur, ouvrez Google Agenda.\nÀ côté de « Autres agendas », cliquez sur +, puis sur « À partir de l'URL ».\nCollez le lien, puis cliquez sur « Ajouter un agenda ».",
+    googleNote:
+      "Google peut mettre plusieurs heures à afficher les changements.",
+    apple: "Calendrier Apple",
+    appleSteps:
+      "Sur Mac, ouvrez Calendrier, puis Fichier > Nouvel abonnement à un calendrier.\nSur iPhone ou iPad, ouvrez Calendrier, touchez Calendriers, puis ajoutez un calendrier avec abonnement.\nCollez le lien et confirmez l'abonnement.",
+    outlook: "Outlook",
+    outlookSteps:
+      "Ouvrez le calendrier d'Outlook sur le Web.\nChoisissez « Ajouter un calendrier », puis « S'abonner à partir du web ».\nCollez le lien, donnez un nom au calendrier, puis importez-le.",
+    outlookNote:
+      "Outlook peut mettre plusieurs heures à afficher les changements.",
+    rotate: "Régénérer le lien",
+    rotateQuestion:
+      "Régénérer le lien ? Le lien actuel cessera aussitôt de fonctionner, et chaque calendrier abonné devra être ajouté de nouveau.",
+    rotateConfirm: "Confirmer la régénération",
+    rotating: "Régénération en cours…",
+    rotated:
+      "Le lien est régénéré. L'ancien ne fonctionne plus : utilisez celui affiché ci-dessus.",
+    rotateOwnerOnly:
+      "Seul le propriétaire de la clinique peut régénérer ce lien privé.",
+    rotateUncertain:
+      "Nous n'avons pas pu confirmer la régénération. Vérifiez votre connexion, actualisez la page, puis copiez de nouveau le lien.",
+    importTitle: "Importer un fichier .ics",
+    importText:
+      "Ajoutez comme créneaux réservés les rendez-vous à venir exportés d'un autre calendrier. Les doublons et les rendez-vous passés sont ignorés.",
+    noServices:
+      "Il faut au moins un service pour importer des rendez-vous. Créez-en un dans la section Services du tableau de bord.",
+    noServicesLink: "Aller au tableau de bord",
+    practitioner: "Praticien par défaut (facultatif)",
+    practitionerHint:
+      "Vous pouvez laisser ce champ vide si chaque événement a un titre.",
+    source: "Rendez-vous à importer",
+    chooseFile: "Choisir un fichier .ics",
+    changeFile: "Choisir un autre fichier",
+    fileHint: "256 Ko au maximum.",
+    readingFile: "Lecture du fichier…",
+    fileSelected: "Fichier choisi : {name}",
+    clearFile: "Retirer le fichier",
+    paste: "Ou collez le contenu du fichier .ics",
+    required: "Ce champ est requis.",
+    contentRequired:
+      "Choisissez un fichier .ics ou collez son contenu ci-dessous.",
+    contentTooLarge:
+      "Ce contenu dépasse 256 Ko. Exportez une période plus courte et réessayez.",
+    contentInvalid:
+      "Ce contenu n'est pas un calendrier .ics. Il doit contenir BEGIN:VCALENDAR.",
+    fileUnreadable: "Impossible de lire ce fichier. Choisissez-le de nouveau.",
+    submit: "Importer les rendez-vous",
+    submitting: "Importation en cours…",
+    resultTitle: "Importation terminée",
+    resultNone: "Aucun nouveau créneau n'a été ajouté.",
+    resultSome: "Les nouveaux créneaux sont dans le tableau de bord.",
+    imported: "Importés",
+    skippedDuplicates: "Doublons ignorés",
+    skippedPast: "Passés ignorés",
+    viewSlots: "Voir les créneaux",
+    errorInvalid:
+      "L'importation a été refusée. Vérifiez que le contenu est un calendrier .ics valide de 256 Ko au maximum. Si des événements n'ont pas de titre, indiquez un praticien.",
+    errorNotFound:
+      "Ce service est introuvable. Choisissez-en un autre dans la liste actualisée.",
+    errorUncertain:
+      "Nous n'avons pas pu confirmer l'importation. Vérifiez votre connexion et réessayez : les créneaux déjà importés seront ignorés.",
+    errorForbidden: "Vous n'avez pas accès au calendrier de cette clinique.",
+    errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
+    errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
+  },
   billing: {
     title: "Facturation",
-    back: "Retour au tableau de bord",
     loading: "Chargement de la facturation…",
     refresh: "Actualiser",
     refreshing: "Actualisation…",
@@ -328,6 +523,8 @@ const fr = {
       "Le paiement n'a pas été complété. Vous pouvez choisir un forfait quand vous le voulez.",
     notConfigured:
       "Stripe n'est pas encore configuré dans cet environnement : le paiement en ligne est indisponible pour le moment. Vos données et votre tableau de bord restent accessibles.",
+    ownerOnly:
+      "Seul le propriétaire de la clinique peut gérer l'abonnement et la facturation. Vous consultez cette page en lecture seule.",
     statusTitle: "Votre abonnement",
     statusTrialing: "Essai gratuit",
     statusTrialOver: "Essai terminé",
@@ -546,7 +743,6 @@ const en: Dictionary = {
     signedInAs: "Account:",
     logout: "Sign out",
     loggingOut: "Signing out…",
-    billing: "Billing",
     refresh: "Refresh",
     refreshing: "Refreshing…",
     refreshFailed: "Refresh failed. The lists shown may be out of date.",
@@ -685,9 +881,196 @@ const en: Dictionary = {
     durationInvalid: "Enter a whole number of minutes greater than 0.",
     minutes: "{count} min",
   },
+  nav: {
+    label: "Clinic pages",
+    back: "Back to dashboard",
+    team: "Team",
+    calendar: "Calendar",
+    billing: "Billing",
+    role: "Role:",
+    roleOwner: "Owner",
+    roleStaff: "Staff",
+    refreshFailed: "Refresh failed. The information shown may be out of date.",
+  },
+  team: {
+    title: "Team",
+    loading: "Loading the team…",
+    loadFailed: "Could not load the team. Check your connection and try again.",
+    ownerOnly: "Only the clinic owner can invite or remove team members.",
+    membersTitle: "Active members",
+    you: "You",
+    memberSince: "Member since: {date}",
+    remove: "Remove",
+    removeQuestion:
+      "Remove {email} from the team? They will no longer have access to the clinic.",
+    removeConfirm: "Confirm removal",
+    removing: "Removing…",
+    removed: "Removed from the team: {email}.",
+    removeRefused: "This account cannot be removed from the team.",
+    removeNotFound:
+      "This account is no longer on the team. The list is being refreshed.",
+    removeUncertain:
+      "We could not confirm the removal. Check your connection, then check the list before trying again.",
+    inviteTitle: "Invite a member",
+    inviteIntro:
+      "They will be able to manage slots, the waitlist, services and the calendar, but not billing or the team.",
+    email: "Email",
+    invite: "Create invitation",
+    inviting: "Creating invitation…",
+    invited:
+      "Invitation created for {email}. Copy its link from the pending invitations and send it to them.",
+    required: "This field is required.",
+    emailInvalid: "Enter a valid email, for example name@clinic.ca.",
+    errorPending:
+      "An invitation is already pending for this email. Copy its link from the list, or revoke it to create another one.",
+    errorEmailTaken:
+      "An account already exists with this email. Use another address.",
+    errorInvalid: "This email was rejected. Check it and try again.",
+    inviteUncertain:
+      "We could not confirm the invitation. Check your connection, then check the list before trying again.",
+    invitationsTitle: "Pending invitations",
+    invitationsEmpty: "No pending invitations.",
+    invitationPending: "Pending",
+    invitationExpired: "Expired",
+    expiresAt: "Expires: {date}",
+    copyInvite: "Copy invite link",
+    inviteLink: "Invite link",
+    revoke: "Revoke",
+    revokeQuestion:
+      "Revoke the invitation for {email}? Its link will stop working.",
+    revokeConfirm: "Confirm revocation",
+    revoking: "Revoking…",
+    revoked: "Invitation revoked: {email}.",
+    revokeNotFound:
+      "This invitation is no longer pending. The list is being refreshed.",
+    revokeUncertain:
+      "We could not confirm the revocation. Check your connection, then check the list before trying again.",
+    errorForbidden: "Only the clinic owner can do this.",
+    errorRateLimited: "Too many attempts. Please try again in a moment.",
+    errorGeneric: "Something went wrong. Try again in a moment.",
+  },
+  invite: {
+    loading: "Loading your invitation…",
+    title: "Join the {clinic} team",
+    intro: "Choose a password to create your account.",
+    clinic: "Clinic",
+    email: "Email",
+    expires: "Invitation valid until",
+    password: "Password",
+    passwordHint: "At least 8 characters.",
+    confirmPassword: "Confirm password",
+    submit: "Create my account",
+    submitting: "Creating account…",
+    opening: "Your account has been created. Opening the dashboard…",
+    required: "This field is required.",
+    passwordShort: "The password must be at least 8 characters long.",
+    passwordMismatch: "The two passwords do not match.",
+    login: "Sign in",
+    retry: "Try again",
+    notFoundTitle: "Invitation not found",
+    notFoundText:
+      "Check that the link is complete, or ask the clinic to send it to you again.",
+    expiredTitle: "This invitation has expired",
+    expiredText: "Ask the clinic owner to send you a new invitation.",
+    revokedTitle: "This invitation has been revoked",
+    revokedText:
+      "This link can no longer be used to join the team. Contact the clinic owner if you have any questions.",
+    usedTitle: "This invitation is no longer available",
+    usedText:
+      "It has already been used. If you created your account, sign in with your email and password.",
+    errorTitle: "Something went wrong",
+    errorLoad:
+      "We could not display your invitation. Check your connection and try again.",
+    sessionTitle: "Your account has been created",
+    sessionText:
+      "However, your session could not be opened. Check your connection and that your browser accepts cookies, then try again or sign in.",
+    errorEmailTaken:
+      "An account already exists with this email. Sign in, or ask the clinic to invite another address.",
+    errorInvalid:
+      "This password was rejected. Choose another one with at least 8 characters.",
+    errorUncertain:
+      "We could not confirm that your account was created. Check your connection and try again: if the account already exists, we will let you know.",
+    errorRateLimited: "Too many attempts. Please try again in a moment.",
+    errorGeneric: "Something went wrong. Try again in a moment.",
+  },
+  calendar: {
+    title: "Calendar",
+    loading: "Loading the calendar…",
+    loadFailed:
+      "Could not load the calendar. Check your connection and try again.",
+    feedTitle: "Subscribe to the calendar",
+    feedText:
+      "Add this link to your calendar app to see the clinic's slots there. They update automatically.",
+    feedPrivate:
+      "This link is private: anyone who has it can see the clinic's slots.",
+    feedUrl: "Private calendar link",
+    timezone: "Clinic time zone",
+    setupTitle: "How to add it",
+    google: "Google Calendar",
+    googleSteps:
+      "On a computer, open Google Calendar.\nNext to “Other calendars”, click +, then “From URL”.\nPaste the link, then click “Add calendar”.",
+    googleNote: "Google can take several hours to show changes.",
+    apple: "Apple Calendar",
+    appleSteps:
+      "On a Mac, open Calendar, then File > New Calendar Subscription.\nOn an iPhone or iPad, open Calendar, tap Calendars, then add a subscription calendar.\nPaste the link and confirm the subscription.",
+    outlook: "Outlook",
+    outlookSteps:
+      "Open the calendar in Outlook on the web.\nChoose “Add calendar”, then “Subscribe from web”.\nPaste the link, name the calendar, then import it.",
+    outlookNote: "Outlook can take several hours to show changes.",
+    rotate: "Regenerate link",
+    rotateQuestion:
+      "Regenerate the link? The current link will stop working immediately, and every subscribed calendar will have to be added again.",
+    rotateConfirm: "Confirm regeneration",
+    rotating: "Regenerating…",
+    rotated:
+      "The link has been regenerated. The old one no longer works: use the one shown above.",
+    rotateOwnerOnly: "Only the clinic owner can regenerate this private link.",
+    rotateUncertain:
+      "We could not confirm the regeneration. Check your connection, refresh the page, then copy the link again.",
+    importTitle: "Import an .ics file",
+    importText:
+      "Add upcoming appointments exported from another calendar as booked slots. Duplicates and past appointments are skipped.",
+    noServices:
+      "You need at least one service to import appointments. Create one in the Services section of the dashboard.",
+    noServicesLink: "Go to the dashboard",
+    practitioner: "Default practitioner (optional)",
+    practitionerHint: "You can leave this blank if every event has a title.",
+    source: "Appointments to import",
+    chooseFile: "Choose an .ics file",
+    changeFile: "Choose another file",
+    fileHint: "256 KB maximum.",
+    readingFile: "Reading the file…",
+    fileSelected: "Selected file: {name}",
+    clearFile: "Remove file",
+    paste: "Or paste the contents of the .ics file",
+    required: "This field is required.",
+    contentRequired: "Choose an .ics file or paste its contents below.",
+    contentTooLarge:
+      "This content is larger than 256 KB. Export a shorter period and try again.",
+    contentInvalid:
+      "This content is not an .ics calendar. It must contain BEGIN:VCALENDAR.",
+    fileUnreadable: "Could not read this file. Choose it again.",
+    submit: "Import appointments",
+    submitting: "Importing…",
+    resultTitle: "Import complete",
+    resultNone: "No new slots were added.",
+    resultSome: "The new slots are in the dashboard.",
+    imported: "Imported",
+    skippedDuplicates: "Duplicates skipped",
+    skippedPast: "Past skipped",
+    viewSlots: "View slots",
+    errorInvalid:
+      "The import was rejected. Check that the content is a valid .ics calendar of 256 KB or less. If some events have no title, enter a practitioner.",
+    errorNotFound:
+      "This service could not be found. Choose another one from the refreshed list.",
+    errorUncertain:
+      "We could not confirm the import. Check your connection and try again: slots already imported will be skipped.",
+    errorForbidden: "You don't have access to this clinic's calendar.",
+    errorRateLimited: "Too many attempts. Please try again in a moment.",
+    errorGeneric: "Something went wrong. Try again in a moment.",
+  },
   billing: {
     title: "Billing",
-    back: "Back to dashboard",
     loading: "Loading billing…",
     refresh: "Refresh",
     refreshing: "Refreshing…",
@@ -701,6 +1084,8 @@ const en: Dictionary = {
       "The payment was not completed. You can choose a plan whenever you like.",
     notConfigured:
       "Stripe is not configured in this environment yet, so online payment is unavailable for now. Your data and dashboard remain accessible.",
+    ownerOnly:
+      "Only the clinic owner can manage billing and the subscription. You are viewing this page in read-only mode.",
     statusTitle: "Your subscription",
     statusTrialing: "Free trial",
     statusTrialOver: "Trial ended",

@@ -1,5 +1,8 @@
 export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Minimum length accepted by the API for a new password. */
+export const MIN_PASSWORD_LENGTH = 8;
+
 /**
  * Normalise un téléphone au format international du contrat (+15145550199).
  * Sans indicatif, le numéro est lu comme nord-américain. null si invalide.

@@ -17,7 +17,7 @@ import {
   registerClinic,
 } from "@/lib/api";
 import { signIn, useSession } from "@/lib/session";
-import { EMAIL_PATTERN } from "@/lib/validation";
+import { EMAIL_PATTERN, MIN_PASSWORD_LENGTH } from "@/lib/validation";
 import { FormAlert, TextField } from "./fields";
 import { card, primaryButton } from "./styles";
 
@@ -29,7 +29,6 @@ type FieldErrors = Partial<Record<Field, MessageKey>>;
 
 const MODES: readonly Mode[] = ["login", "register"];
 const FIELDS: readonly Field[] = ["clinicName", "email", "password"];
-const MIN_PASSWORD_LENGTH = 8;
 
 function validate(mode: Mode, values: Record<Field, string>): FieldErrors {
   const errors: FieldErrors = {};
