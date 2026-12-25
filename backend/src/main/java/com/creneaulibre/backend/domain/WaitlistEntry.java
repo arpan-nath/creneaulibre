@@ -10,9 +10,10 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import java.time.Instant;
-import org.hibernate.annotations.CreationTimestamp;
+import java.time.temporal.ChronoUnit;
 
 @Entity
 @Table(name = "waitlist_entries")
@@ -46,7 +47,6 @@ public class WaitlistEntry {
     @Column(nullable = false)
     private WaitlistStatus status = WaitlistStatus.WAITING;
 
-    @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -66,6 +66,16 @@ public class WaitlistEntry {
         this.patientEmail = patientEmail;
         this.patientPhone = patientPhone;
         this.notifyChannel = notifyChannel;
+    }
+
+    /** Tronquée à la seconde, comme la colonne : la valeur renvoyée à la création est celle relue ensuite. */
+    @PrePersist
+    void setCreationDate() {
+        this.createdAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+    }
+
+    public void markNotified() {
+        this.status = WaitlistStatus.NOTIFIED;
     }
 
     public void markClaimed() {

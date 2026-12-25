@@ -79,6 +79,14 @@ public class Slot {
         this.status = status;
     }
 
+    /** Libère un créneau réservé ; à appeler avec la ligne verrouillée. */
+    public void open() {
+        if (status != SlotStatus.BOOKED) {
+            throw new IllegalStateException("Créneau non annulable, statut : " + status);
+        }
+        this.status = SlotStatus.OPEN;
+    }
+
     /** À appeler avec la ligne verrouillée (voir SlotRepository#findByIdForUpdate). */
     public void claimBy(WaitlistEntry entry) {
         if (status != SlotStatus.OPEN) {

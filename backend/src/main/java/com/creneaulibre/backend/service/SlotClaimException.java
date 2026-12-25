@@ -6,7 +6,8 @@ public class SlotClaimException extends RuntimeException {
     public enum Reason {
         OFFER_NOT_FOUND("Offre introuvable."),
         OFFER_EXPIRED("Cette offre a expiré."),
-        SLOT_ALREADY_CLAIMED("Ce créneau vient tout juste d'être pris.");
+        SLOT_ALREADY_CLAIMED("Ce créneau vient tout juste d'être pris."),
+        WAITLIST_ENTRY_INELIGIBLE("Votre inscription à la liste d'attente ne permet plus de réclamer ce créneau.");
 
         private final String message;
 
