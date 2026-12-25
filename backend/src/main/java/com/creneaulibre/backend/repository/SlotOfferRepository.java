@@ -14,6 +14,14 @@ public interface SlotOfferRepository extends JpaRepository<SlotOffer, Long> {
     @Query("select o.slot.id from SlotOffer o where o.token = :token")
     Optional<Long> findSlotIdByToken(String token);
 
+    /** Sans verrou, avec tout ce qu'affiche la page publique de l'offre. */
+    @Query("""
+            select o from SlotOffer o
+            join fetch o.slot s join fetch s.clinic join fetch s.service
+            where o.token = :token
+            """)
+    Optional<SlotOffer> findDetailsByToken(String token);
+
     /** SELECT ... FOR UPDATE. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from SlotOffer o where o.token = :token")

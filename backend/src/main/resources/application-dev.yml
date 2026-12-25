@@ -1,0 +1,6 @@
+# Profil de développement local :
+#   mvn spring-boot:run -Dspring-boot.run.profiles=dev
+app:
+  jwt:
+    # Clé publique dans le dépôt : ne JAMAIS activer ce profil en production.
+    secret: ${JWT_SECRET:dev-only-secret-ne-pas-utiliser-en-production}

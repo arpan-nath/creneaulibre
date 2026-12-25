@@ -10,6 +10,7 @@ import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.SlotStatus;
 import com.creneaulibre.backend.domain.WaitlistEntry;
+import com.creneaulibre.backend.domain.WaitlistStatus;
 import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.ServiceRepository;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
@@ -50,10 +51,14 @@ public class TestData {
     }
 
     public Slot slot(SlotStatus status) {
+        return slot(status, STARTS_AT);
+    }
+
+    public Slot slot(SlotStatus status, Instant startsAt) {
         Clinic clinic = clinics.save(new Clinic("Clinique Rosemont", "rosemont", "admin@rosemont.ca"));
         Service service = services.save(new Service(clinic, "Nettoyage dentaire", 30));
         return slots.save(new Slot(
-                clinic, service, "Dr. Tremblay", STARTS_AT, STARTS_AT.plus(Duration.ofMinutes(30)), status));
+                clinic, service, "Dr. Tremblay", startsAt, startsAt.plus(Duration.ofMinutes(30)), status));
     }
 
     public SlotOffer pendingOffer(Slot slot, String patientName) {
@@ -64,6 +69,11 @@ public class TestData {
         WaitlistEntry entry = entries.save(new WaitlistEntry(slot.getClinic(), slot.getService(), patientName,
                 "patient@example.com", null, NotifyChannel.EMAIL));
         return offers.save(new SlotOffer(slot, entry, newToken(), status, expiresAt, NOW.minusSeconds(60)));
+    }
+
+    public void setEntryStatus(SlotOffer offer, WaitlistStatus status) {
+        jdbc.update("UPDATE waitlist_entries SET status = ? WHERE id = ?",
+                status.name(), offer.getWaitlistEntry().getId());
     }
 
     public static String newToken() {

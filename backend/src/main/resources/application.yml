@@ -15,3 +15,20 @@ spring:
       hibernate.jdbc.time_zone: UTC
   flyway:
     enabled: true
+  jackson:
+    deserialization:
+      # Refuse 30.7 pour un entier et 0 pour une énumération, au lieu de les convertir en silence.
+      accept-float-as-int: false
+      fail-on-numbers-for-enums: true
+
+app:
+  jwt:
+    # JWT_SECRET : clé HMAC-SHA256 d'au moins 32 octets (256 bits), ex. « openssl rand -hex 32 ».
+    # Sans valeur par défaut ici : l'application refuse de démarrer si la clé est absente ou trop courte.
+    # En développement, le profil « dev » en fournit une (application-dev.yml).
+    secret: ${JWT_SECRET:}
+    # JWT_EXPIRATION : durée de validité des jetons (ex. 30m, 12h, 1d).
+    expiration: ${JWT_EXPIRATION:12h}
+  cors:
+    # CORS_ALLOWED_ORIGINS : origines autorisées, séparées par des virgules.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
