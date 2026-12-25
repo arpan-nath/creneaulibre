@@ -250,6 +250,98 @@ class StripeWebhookApiTest extends StripeApiTestSupport {
         assertClinic("CLINIC", "ACTIVE", "cus_1", "sub_2", null);
     }
 
+    // Order of events
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ACTIVE", "PAST_DUE"})
+    void anOldCheckoutDoesNotReplaceTheCurrentSubscription(String status) throws Exception {
+        received(at(100, checkoutCompleted("sub_1", "SOLO")));
+        received(at(200, subscriptionDeleted("sub_1", "cus_1")));
+        received(at(300, checkoutCompleted("sub_2", "CLINIC")));
+        setSubscription("CLINIC", status);
+
+        received(at(100, checkoutCompleted("sub_1", "SOLO")));
+
+        assertClinic("CLINIC", status, "cus_1", "sub_2", null);
+        assertLastEvent(300L);
+    }
+
+    @Test
+    void anOldCheckoutDoesNotReviveAClinicCanceledSince() throws Exception {
+        received(at(300, checkoutCompleted("sub_2", "CLINIC")));
+        received(at(400, subscriptionDeleted("sub_2", "cus_1")));
+
+        // Neither for the canceled subscription, nor for a former one.
+        received(at(300, checkoutCompleted("sub_2", "CLINIC")));
+        received(at(100, checkoutCompleted("sub_1", "SOLO")));
+
+        assertClinic("CLINIC", "CANCELED", "cus_1", "sub_2", null);
+        assertLastEvent(400L);
+    }
+
+    /** Whatever its date, and even without one. */
+    @ParameterizedTest
+    @ValueSource(strings = {"ACTIVE", "PAST_DUE"})
+    void aCheckoutDoesNotReplaceASubscriptionStillRunning(String status) throws Exception {
+        setStripeIds("cus_1", "sub_1");
+        setSubscription("SOLO", status);
+
+        received(checkoutCompleted("sub_2", "CLINIC"));
+        received(at(500, checkoutCompleted("sub_2", "CLINIC")));
+
+        assertClinic("SOLO", status, "cus_1", "sub_1", null);
+        assertLastEvent(null);
+    }
+
+    /** Dates are in seconds: events of the same second are not ordered, and must not be lost. */
+    @ParameterizedTest
+    @ValueSource(longs = {200, 201})
+    void aNewCheckoutActivatesACanceledClinic(long created) throws Exception {
+        received(at(100, checkoutCompleted("sub_1", "SOLO")));
+        received(at(200, subscriptionDeleted("sub_1", "cus_1")));
+
+        received(at(created, checkoutCompleted("sub_2", "CLINIC")));
+
+        assertClinic("CLINIC", "ACTIVE", "cus_1", "sub_2", null);
+        assertLastEvent(created);
+    }
+
+    @Test
+    void olderSubscriptionEventsAreIgnored() throws Exception {
+        received(at(200, subscriptionUpdated("sub_1", "cus_1", "active", "CLINIC", PRICE_CLINIC)));
+
+        received(at(199, subscriptionUpdated("sub_1", "cus_1", "past_due", "SOLO", PRICE_SOLO)));
+        received(at(199, paymentFailed("sub_1", "cus_1")));
+        received(at(199, subscriptionDeleted("sub_1", "cus_1")));
+
+        assertClinic("CLINIC", "ACTIVE", "cus_1", "sub_1", "2027-02-15 12:00:00");
+        assertLastEvent(200L);
+    }
+
+    /** The checkout arrives last and has nothing to add: it must not hide an update sent before it. */
+    @Test
+    void anEventWithoutEffectDoesNotMoveTheDate() throws Exception {
+        received(at(100, subscriptionUpdated("sub_1", "cus_1", "active", "SOLO", PRICE_SOLO)));
+        received(at(102, checkoutCompleted("sub_1", "SOLO")));
+        received(at(103, subscriptionDeleted("sub_9", "cus_1")));
+        assertLastEvent(100L);
+
+        received(at(101, subscriptionUpdated("sub_1", "cus_1", "active", "CLINIC", PRICE_CLINIC)));
+
+        assertClinic("CLINIC", "ACTIVE", "cus_1", "sub_1", "2027-02-15 12:00:00");
+        assertLastEvent(101L);
+    }
+
+    @Test
+    void anEventWithoutADateIsAppliedAndKeepsTheLastOne() throws Exception {
+        received(at(100, checkoutCompleted("sub_1", "SOLO")));
+
+        received(paymentFailed("sub_1", "cus_1"));
+
+        assertClinic("SOLO", "PAST_DUE", "cus_1", "sub_1", null);
+        assertLastEvent(100L);
+    }
+
     // Ignored events
 
     @Test
@@ -311,6 +403,16 @@ class StripeWebhookApiTest extends StripeApiTestSupport {
                 {"id": "evt_4", "type": "invoice.payment_failed", "data": {"object": {
                   "id": "in_1", "subscription": "%s", "customer": "%s"}}}
                 """.formatted(subscription, customer);
+    }
+
+    /** Adds the date of the event, in epoch seconds. */
+    private static String at(long created, String event) {
+        return event.replaceFirst("\\{", "{\"created\": " + created + ", ");
+    }
+
+    private void assertLastEvent(Long created) {
+        assertThat(jdbc.queryForObject("SELECT last_stripe_event_created_at FROM clinics WHERE id = ?", Long.class,
+                clinic.clinicId())).isEqualTo(created);
     }
 
     private void deliverTwice(String event) throws Exception {

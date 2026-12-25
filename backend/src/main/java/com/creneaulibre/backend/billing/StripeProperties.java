@@ -19,9 +19,12 @@ public record StripeProperties(
         }
     }
 
-    /** Whether every plan can be sold. */
+    /**
+     * Whether every plan can be sold, and the subscriptions recorded: without the webhook secret, a clinic would pay
+     * and never be activated.
+     */
     boolean isComplete() {
-        return hasSecretKey() && !priceIdSolo.isEmpty() && !priceIdClinic.isEmpty();
+        return hasSecretKey() && !webhookSecret.isEmpty() && !priceIdSolo.isEmpty() && !priceIdClinic.isEmpty();
     }
 
     boolean hasSecretKey() {

@@ -126,6 +126,32 @@ class BillingApiTest extends StripeApiTestSupport {
                 assertThat(call.form()).isEqualTo(expectedForm("SOLO", PRICE_SOLO, "customer", "cus_1")));
     }
 
+    /** A second checkout would create a second subscription, billed in addition to the first. */
+    @ParameterizedTest
+    @ValueSource(strings = {"ACTIVE", "PAST_DUE"})
+    void refusesACheckoutToAClinicAlreadySubscribed(String status) throws Exception {
+        setStripeIds("cus_1", "sub_1");
+        setSubscription("SOLO", status);
+
+        checkout("{\"plan\": \"CLINIC\"}").andExpect(error(409, "SUBSCRIPTION_ALREADY_ACTIVE"));
+        checkout("{\"plan\": \"TRIAL\"}").andExpect(error(400, "VALIDATION_ERROR"));
+
+        assertThat(CALLS).isEmpty();
+    }
+
+    /** The trial is covered by {@link #createsACheckoutSession}. */
+    @Test
+    void aCanceledClinicCanSubscribeAgain() throws Exception {
+        setStripeIds("cus_1", "sub_1");
+        setSubscription("SOLO", "CANCELED");
+
+        checkout("{\"plan\": \"CLINIC\"}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.checkoutUrl").value("https://checkout.stripe.com/c/pay/cs_1"));
+
+        assertThat(CALLS).singleElement().satisfies(call ->
+                assertThat(call.form()).isEqualTo(expectedForm("CLINIC", PRICE_CLINIC, "customer", "cus_1")));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"{}", "{\"plan\": null}", "{\"plan\": \"\"}", "{\"plan\": \"TRIAL\"}",
             "{\"plan\": \"solo\"}", "{\"plan\": \"GOLD\"}", "{\"plan\": 1}"})

@@ -22,9 +22,14 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Applies Stripe events to the subscription of the clinic concerned.
  *
  * <p>Stripe may deliver an event several times, and in any order. Events set a state rather than change it, so
- * repeating one is harmless. Besides, two rules protect the current subscription from late events: those about another
- * subscription of the same customer are ignored, and a canceled subscription stays canceled, as it does in Stripe
- * (subscribing again creates a new one).
+ * repeating one is harmless. Besides, three rules protect the current subscription from late events:
+ * <ul>
+ * <li>an event created before the last one applied to the clinic is ignored. Dates are in seconds, so events of the
+ * same second are both applied. Only the events applied move this date: an ignored event says nothing about the current
+ * subscription, and must not hide an earlier one still to come;
+ * <li>an event about another subscription is ignored, unless the current one is over;
+ * <li>a canceled subscription stays canceled, as it does in Stripe (subscribing again creates a new one).
+ * </ul>
  */
 @Service
 public class StripeWebhookService {
@@ -68,22 +73,23 @@ public class StripeWebhookService {
         }
         JsonNode object = event.path("data").path("object");
         String type = event.path("type").asText();
+        Long created = event.path("created").isIntegralNumber() ? event.path("created").longValue() : null;
         transaction.executeWithoutResult(status -> {
             switch (type) {
-                case "checkout.session.completed" -> checkoutCompleted(object);
-                case "customer.subscription.updated" -> subscriptionUpdated(object);
-                case "customer.subscription.deleted" -> subscriptionEnded(object);
-                case "invoice.payment_failed" -> paymentFailed(object);
+                case "checkout.session.completed" -> checkoutCompleted(object, created);
+                case "customer.subscription.updated" -> subscriptionUpdated(object, created);
+                case "customer.subscription.deleted" -> subscriptionEnded(object, created);
+                case "invoice.payment_failed" -> paymentFailed(object, created);
                 default -> log.debug("Stripe event ignored: {}", type);
             }
         });
     }
 
-    private void checkoutCompleted(JsonNode session) {
+    private void checkoutCompleted(JsonNode session, Long created) {
         String subscriptionId = id(session.path("subscription"));
         Clinic clinic = lock(clinicId(session.path("client_reference_id"))
                 .filter(clinics::existsById)
-                .or(() -> clinicId(session.path("metadata").path("clinicId"))));
+                .or(() -> clinicId(session.path("metadata").path("clinicId"))), created);
         if (clinic == null || subscriptionId == null) {
             return;
         }
@@ -91,13 +97,20 @@ public class StripeWebhookService {
         if (subscriptionId.equals(clinic.getStripeSubscriptionId())) {
             return;
         }
+        if (isAnotherSubscription(clinic, subscriptionId) && clinic.hasRunningSubscription()) {
+            // Either an old event, or a second subscription really paid, to be canceled and refunded in Stripe.
+            log.warn("Stripe checkout ignored: clinic {} has subscription {}, not replaced by {}",
+                    clinic.getId(), clinic.getStripeSubscriptionId(), subscriptionId);
+            return;
+        }
+        clinic.recordStripeEvent(created);
         clinic.linkStripe(id(session.path("customer")), subscriptionId);
         clinic.setCurrentPeriodEnd(null);
         plan(session.path("metadata").path("plan")).ifPresent(clinic::setSubscriptionPlan);
         clinic.setSubscriptionStatus(SubscriptionStatus.ACTIVE);
     }
 
-    private void subscriptionUpdated(JsonNode subscription) {
+    private void subscriptionUpdated(JsonNode subscription, Long created) {
         String subscriptionId = id(subscription.path("id"));
         String customerId = id(subscription.path("customer"));
         SubscriptionStatus status = status(subscription.path("status").asText());
@@ -105,7 +118,7 @@ public class StripeWebhookService {
             return;
         }
         Clinic clinic = lock(bySubscriptionOrCustomer(subscriptionId, customerId)
-                .or(() -> clinicId(subscription.path("metadata").path("clinicId"))));
+                .or(() -> clinicId(subscription.path("metadata").path("clinicId"))), created);
         if (clinic == null) {
             return;
         }
@@ -118,6 +131,7 @@ public class StripeWebhookService {
         } else if (canceled) {
             return;
         }
+        clinic.recordStripeEvent(created);
         clinic.linkStripe(clinic.hasStripeCustomer() ? null : customerId, subscriptionId);
         clinic.setSubscriptionStatus(status);
 
@@ -134,22 +148,24 @@ public class StripeWebhookService {
         }
     }
 
-    private void subscriptionEnded(JsonNode subscription) {
+    private void subscriptionEnded(JsonNode subscription, Long created) {
         String subscriptionId = id(subscription.path("id"));
-        Clinic clinic = lock(bySubscriptionOrCustomer(subscriptionId, id(subscription.path("customer"))));
+        Clinic clinic = lock(bySubscriptionOrCustomer(subscriptionId, id(subscription.path("customer"))), created);
         if (clinic != null && !isAnotherSubscription(clinic, subscriptionId)) {
+            clinic.recordStripeEvent(created);
             clinic.setSubscriptionStatus(SubscriptionStatus.CANCELED);
         }
     }
 
-    private void paymentFailed(JsonNode invoice) {
+    private void paymentFailed(JsonNode invoice, Long created) {
         // On the invoice itself, or under its parent since API version 2025-03-31.
         String direct = id(invoice.path("subscription"));
         String subscriptionId = direct != null ? direct
                 : id(invoice.path("parent").path("subscription_details").path("subscription"));
-        Clinic clinic = lock(bySubscriptionOrCustomer(subscriptionId, id(invoice.path("customer"))));
+        Clinic clinic = lock(bySubscriptionOrCustomer(subscriptionId, id(invoice.path("customer"))), created);
         if (clinic != null && !isAnotherSubscription(clinic, subscriptionId)
                 && clinic.getSubscriptionStatus() != SubscriptionStatus.CANCELED) {
+            clinic.recordStripeEvent(created);
             clinic.setSubscriptionStatus(SubscriptionStatus.PAST_DUE);
         }
     }
@@ -159,11 +175,18 @@ public class StripeWebhookService {
                 .or(() -> Optional.ofNullable(customerId).flatMap(clinics::findIdByStripeCustomerId));
     }
 
-    /** The lock serializes the events of a clinic, which Stripe may deliver simultaneously. */
-    private Clinic lock(Optional<Long> clinicId) {
+    /**
+     * The lock serializes the events of a clinic, which Stripe may deliver simultaneously.
+     *
+     * @return null if the event must be ignored: no matching clinic, or a more recent event already applied
+     */
+    private Clinic lock(Optional<Long> clinicId, Long created) {
         Clinic clinic = clinicId.flatMap(clinics::findByIdForUpdate).orElse(null);
         if (clinic == null) {
             log.warn("Stripe event ignored: no matching clinic");
+        } else if (clinic.isOlderThanLastStripeEvent(created)) {
+            log.info("Stripe event ignored: older than the last one applied to clinic {}", clinic.getId());
+            return null;
         }
         return clinic;
     }

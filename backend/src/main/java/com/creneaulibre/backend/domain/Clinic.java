@@ -49,6 +49,9 @@ public class Clinic {
 
     private Instant currentPeriodEnd;
 
+    /** Date of the last Stripe event applied, in epoch seconds; null before the first one. */
+    private Long lastStripeEventCreatedAt;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -83,6 +86,23 @@ public class Clinic {
             this.stripeCustomerId = customerId;
         }
         this.stripeSubscriptionId = subscriptionId;
+    }
+
+    /** @param created date of the event in epoch seconds, or null if unknown */
+    public boolean isOlderThanLastStripeEvent(Long created) {
+        return created != null && lastStripeEventCreatedAt != null && created < lastStripeEventCreatedAt;
+    }
+
+    /** Never moves the date backwards. A null date is not recorded. */
+    public void recordStripeEvent(Long created) {
+        if (created != null && !isOlderThanLastStripeEvent(created)) {
+            this.lastStripeEventCreatedAt = created;
+        }
+    }
+
+    /** Whether Stripe still bills a subscription, even if the last payment failed. */
+    public boolean hasRunningSubscription() {
+        return subscriptionStatus == SubscriptionStatus.ACTIVE || subscriptionStatus == SubscriptionStatus.PAST_DUE;
     }
 
     public boolean hasStripeCustomer() {

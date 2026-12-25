@@ -67,13 +67,22 @@ public class BillingService {
     /**
      * Not transactional: no database connection is held during the call to Stripe. Nothing is stored either, the
      * subscription is recorded by {@link StripeWebhookService} once paid.
+     *
+     * <p>Errors, in order: 400 for an invalid plan (checked by the controller), 503 if Stripe is not completely
+     * configured, then 409 if the clinic is already subscribed. The 409 refers to the Portal, so it only makes sense
+     * once Stripe is known to be configured; and it comes before any call to Stripe.
      */
     public CheckoutResponse checkout(Long clinicId, SubscriptionPlan plan) {
         String priceId = stripe.priceIdOf(plan);
-        if (!stripe.hasSecretKey() || priceId.isEmpty()) {
+        if (!stripe.isComplete() || priceId.isEmpty()) {
             throw notConfigured();
         }
         Clinic clinic = find(clinicId);
+        // A second subscription would be billed in addition to the first. A canceled one can be replaced.
+        if (clinic.hasRunningSubscription()) {
+            throw new ApiException(HttpStatus.CONFLICT, "SUBSCRIPTION_ALREADY_ACTIVE",
+                    "Un abonnement est déjà en cours : changez de forfait depuis le portail de facturation.");
+        }
         String id = clinic.getId().toString();
 
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();

@@ -45,7 +45,8 @@ class SchemaMigrationTest {
                 "subscription_plan", "NO",
                 "subscription_status", "NO",
                 "trial_ends_at", "YES",
-                "current_period_end", "YES"));
+                "current_period_end", "YES",
+                "last_stripe_event_created_at", "YES"));
         assertThat(columnsOf("waitlist_entries")).containsEntry("consent_given_at", "YES");
     }
 
