@@ -17,6 +17,27 @@ public interface SlotRepository extends JpaRepository<Slot, Long> {
 
     List<Slot> findByClinicIdAndStatusOrderByStartsAtAscIdAsc(Long clinicId, SlotStatus status);
 
+    /** With the service, in the order of the calendar feed. */
+    @Query("""
+            select s from Slot s join fetch s.service
+            where s.clinic.id = :clinicId and s.status in :statuses
+            order by s.startsAt, s.id
+            """)
+    List<Slot> findWithServiceByStatus(Long clinicId, Collection<SlotStatus> statuses);
+
+    /** What makes two slots of the same service identical. */
+    record Appointment(String practitionerName, Instant startsAt, Instant endsAt) {
+    }
+
+    /** Slots of any status starting after the given date. */
+    @Query("""
+            select new com.creneaulibre.backend.repository.SlotRepository$Appointment(
+                s.practitionerName, s.startsAt, s.endsAt)
+            from Slot s
+            where s.clinic.id = :clinicId and s.service.id = :serviceId and s.startsAt > :start
+            """)
+    List<Appointment> findAppointmentsAfter(Long clinicId, Long serviceId, Instant start);
+
     boolean existsByIdAndClinicId(Long id, Long clinicId);
 
     @Query("select s.id from Slot s where s.status = SlotStatus.OPEN and s.startsAt <= :now")
