@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -31,6 +32,9 @@ class OfferNotificationListener {
         for (OfferNotification notification : event.notifications()) {
             try {
                 executor.execute(() -> send(notification));
+            } catch (TaskRejectedException e) {
+                // Sans la pile : une file pleine peut provoquer des centaines de rejets d'affilée.
+                log.error("Envoi {} rejeté : file des notifications pleine ou arrêt en cours", notification.channel());
             } catch (RuntimeException e) {
                 log.error("Envoi {} abandonné", notification.channel(), e);
             }

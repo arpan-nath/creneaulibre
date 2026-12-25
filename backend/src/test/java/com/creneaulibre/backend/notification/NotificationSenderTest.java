@@ -31,7 +31,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
-/** Choix de l'expéditeur selon la configuration, et appels réels à un serveur HTTP local. */
+/** Journalisation, et appels réels à un serveur HTTP local ; choix de l'expéditeur : {@link NotificationConfigTest}. */
 @ExtendWith(OutputCaptureExtension.class)
 class NotificationSenderTest {
 
@@ -52,7 +52,7 @@ class NotificationSenderTest {
             .withConfiguration(AutoConfigurations.of(JacksonAutoConfiguration.class,
                     HttpMessageConvertersAutoConfiguration.class, RestClientAutoConfiguration.class))
             .withUserConfiguration(NotificationConfig.class)
-            .withPropertyValues("app.notifications.webhook-url=", "app.notifications.connect-timeout=500ms",
+            .withPropertyValues("spring.profiles.active=test", "app.notifications.connect-timeout=500ms",
                     "app.notifications.read-timeout=300ms");
 
     @BeforeEach
@@ -79,16 +79,11 @@ class NotificationSenderTest {
         server.stop(0);
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"", "  "})
-    void logsByDefault(String blank, CapturedOutput output) {
-        runner.withPropertyValues("app.notifications.webhook-url=" + blank).run(context -> {
-            assertThat(context).getBean(NotificationSender.class).isInstanceOf(LogNotificationSender.class);
+    @Test
+    void theLogSenderLogsTheClaimLink(CapturedOutput output) {
+        new LogNotificationSender().send(NOTIFICATION);
 
-            context.getBean(NotificationSender.class).send(NOTIFICATION);
-
-            assertThat(output).contains("SMS", "+15145550199", "http://localhost:3000/claim/abc");
-        });
+        assertThat(output).contains("SMS", "+15145550199", "http://localhost:3000/claim/abc");
     }
 
     @Test

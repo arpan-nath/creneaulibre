@@ -261,8 +261,8 @@ class ClinicApiTest extends ApiTestSupport {
         Session other = register("Clinique Laurier", "admin@laurier.ca");
         long otherSlot = createSlot(other, other.serviceId(), START, END);
 
-        cancel(clinic, otherSlot).andExpect(error(404, "SLOT_NOT_FOUND"));
-        cancel(clinic, 999_999).andExpect(error(404, "SLOT_NOT_FOUND"));
+        cancel(clinic, otherSlot).andExpect(error(404, "NOT_FOUND"));
+        cancel(clinic, 999_999).andExpect(error(404, "NOT_FOUND"));
         postAs(clinic.token(), clinic.path("/slots/abc/cancel"), null).andExpect(error(400, "INVALID_PARAMETER"));
 
         getAs(other.token(), other.path("/slots")).andExpect(jsonPath("$[0].status").value("BOOKED"));
