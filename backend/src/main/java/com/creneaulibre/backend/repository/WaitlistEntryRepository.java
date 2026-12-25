@@ -2,8 +2,8 @@ package com.creneaulibre.backend.repository;
 
 import com.creneaulibre.backend.domain.WaitlistEntry;
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -12,17 +12,27 @@ public interface WaitlistEntryRepository extends JpaRepository<WaitlistEntry, Lo
 
     List<WaitlistEntry> findByClinicIdOrderByCreatedAtAscIdAsc(Long clinicId);
 
-    /** SELECT ... FOR UPDATE, dans un ordre stable pour éviter les interblocages entre annulations. */
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("""
-            select e from WaitlistEntry e
-            where e.clinic.id = :clinicId and e.service.id = :serviceId and e.status = WaitlistStatus.WAITING
-            order by e.createdAt, e.id
-            """)
-    List<WaitlistEntry> findWaitingForUpdate(Long clinicId, Long serviceId);
+    boolean existsByIdAndClinicId(Long id, Long clinicId);
 
-    /** SELECT ... FOR UPDATE. */
+    /** Sans verrou ni chargement : l'état des entrées ne doit être lu qu'une fois celles-ci verrouillées. */
+    @Query("""
+            select e.id from WaitlistEntry e
+            where e.clinic.id = :clinicId and e.service.id = :serviceId and e.status = WaitlistStatus.WAITING
+            """)
+    List<Long> findWaitingIds(Long clinicId, Long serviceId);
+
+    @Query("""
+            select e.id from WaitlistEntry e
+            where e.status = WaitlistStatus.NOTIFIED and not exists (
+                select 1 from SlotOffer o where o.waitlistEntry = e and o.status = OfferStatus.PENDING)
+            """)
+    List<Long> findNotifiedIdsWithoutPendingOffer();
+
+    /**
+     * SELECT ... FOR UPDATE, par id croissant : l'ordre commun à toutes les transactions, contre les interblocages.
+     * Le seul critère est la clé primaire, car MySQL verrouille dans l'ordre de l'index parcouru, pas de ORDER BY.
+     */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select e from WaitlistEntry e where e.id = :id")
-    Optional<WaitlistEntry> findByIdForUpdate(Long id);
+    @Query("select e from WaitlistEntry e where e.id in :ids order by e.id")
+    List<WaitlistEntry> findAllByIdForUpdate(Collection<Long> ids);
 }

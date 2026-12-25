@@ -1,6 +1,5 @@
 package com.creneaulibre.backend.service;
 
-import com.creneaulibre.backend.domain.OfferStatus;
 import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.dto.PublicOfferResponse;
@@ -25,14 +24,10 @@ public class PublicOfferService {
     public PublicOfferResponse get(String token) {
         SlotOffer offer = offers.findDetailsByToken(token)
                 .orElseThrow(() -> new SlotClaimException(Reason.OFFER_NOT_FOUND));
-        // Aucune tâche ne marque les offres échues en base : une offre PENDING est réévaluée à la lecture.
-        OfferStatus status = offer.getStatus() == OfferStatus.PENDING
-                ? offer.statusAt(clock.instant())
-                : offer.getStatus();
         Slot slot = offer.getSlot();
         return new PublicOfferResponse(
                 offer.getToken(),
-                status,
+                offer.displayedStatusAt(clock.instant()),
                 offer.getExpiresAt(),
                 slot.getClinic().getName(),
                 slot.getService().getName(),

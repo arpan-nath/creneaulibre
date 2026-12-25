@@ -64,13 +64,13 @@ class SecurityApiTest extends ApiTestSupport {
                 slotBody(other.serviceId(), "2027-01-16T14:30:00Z", "2027-01-16T15:00:00Z")));
 
         for (String resource : new String[] {"/services", "/slots", "/waitlist"}) {
-            getAs(mine.token(), other.path(resource)).andExpect(error(403, "CLINIC_ACCESS_DENIED"));
-            postAs(mine.token(), other.path(resource), "{}").andExpect(error(403, "CLINIC_ACCESS_DENIED"));
+            getAs(mine.token(), other.path(resource)).andExpect(error(403, "FORBIDDEN"));
+            postAs(mine.token(), other.path(resource), "{}").andExpect(error(403, "FORBIDDEN"));
         }
         postAs(mine.token(), other.path("/slots/" + otherSlot + "/cancel"), null)
-                .andExpect(error(403, "CLINIC_ACCESS_DENIED"));
-        getAs(mine.token(), "/api/clinics/999999/slots").andExpect(error(403, "CLINIC_ACCESS_DENIED"));
-        getAs(mine.token(), "/api/clinics/abc/slots").andExpect(error(403, "CLINIC_ACCESS_DENIED"));
+                .andExpect(error(403, "FORBIDDEN"));
+        getAs(mine.token(), "/api/clinics/999999/slots").andExpect(error(403, "FORBIDDEN"));
+        getAs(mine.token(), "/api/clinics/abc/slots").andExpect(error(403, "FORBIDDEN"));
 
         getAs(other.token(), other.path("/slots")).andExpect(jsonPath("$[0].status").value("BOOKED"));
     }

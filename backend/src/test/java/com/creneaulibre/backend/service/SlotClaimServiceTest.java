@@ -257,6 +257,94 @@ class SlotClaimServiceTest {
         assertThat(entryOf(offer).getStatus()).isEqualTo(WaitlistStatus.CLAIMED);
     }
 
+    // Ré-éligibilité (contrat v1.2, section 6)
+
+    @Test
+    void aNotifiedPatientWhoLosesTheirOnlyOfferIsWaitingAgain() {
+        Slot slot = data.slot(SlotStatus.OPEN);
+        SlotOffer winner = notifiedOffer(slot, "Marie");
+        SlotOffer loser = notifiedOffer(slot, "Paul");
+
+        service.claim(winner.getToken());
+
+        assertThat(reload(loser).getStatus()).isEqualTo(OfferStatus.SUPERSEDED);
+        assertThat(entryOf(loser).getStatus()).isEqualTo(WaitlistStatus.WAITING);
+        assertThat(entryOf(winner).getStatus()).isEqualTo(WaitlistStatus.CLAIMED);
+    }
+
+    @Test
+    void aPatientWithAPendingOfferElsewhereStaysNotified() {
+        Slot slot = data.slot(SlotStatus.OPEN);
+        SlotOffer winner = notifiedOffer(slot, "Marie");
+        SlotOffer loser = notifiedOffer(slot, "Paul");
+        SlotOffer elsewhere = data.offer(data.anotherSlot(slot, SlotStatus.OPEN), loser.getWaitlistEntry(),
+                OfferStatus.PENDING, NOW.plusSeconds(60));
+
+        service.claim(winner.getToken());
+
+        assertThat(reload(loser).getStatus()).isEqualTo(OfferStatus.SUPERSEDED);
+        assertThat(reload(elsewhere).getStatus()).isEqualTo(OfferStatus.PENDING);
+        assertThat(entryOf(loser).getStatus()).isEqualTo(WaitlistStatus.NOTIFIED);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OfferStatus.class, names = "PENDING", mode = EnumSource.Mode.EXCLUDE)
+    void aClosedOfferElsewhereDoesNotKeepThePatientNotified(OfferStatus closed) {
+        Slot slot = data.slot(SlotStatus.OPEN);
+        SlotOffer winner = notifiedOffer(slot, "Marie");
+        SlotOffer loser = notifiedOffer(slot, "Paul");
+        data.offer(data.anotherSlot(slot, SlotStatus.OPEN), loser.getWaitlistEntry(), closed, NOW.plusSeconds(60));
+
+        service.claim(winner.getToken());
+
+        assertThat(entryOf(loser).getStatus()).isEqualTo(WaitlistStatus.WAITING);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = WaitlistStatus.class, names = {"CANCELLED", "CLAIMED"})
+    void losingAnOfferNeverReopensAClosedEntry(WaitlistStatus closed) {
+        Slot slot = data.slot(SlotStatus.OPEN);
+        SlotOffer winner = notifiedOffer(slot, "Marie");
+        SlotOffer loser = data.pendingOffer(slot, "Paul");
+        data.setEntryStatus(loser, closed);
+
+        service.claim(winner.getToken());
+
+        assertThat(reload(loser).getStatus()).isEqualTo(OfferStatus.SUPERSEDED);
+        assertThat(entryOf(loser).getStatus()).isEqualTo(closed);
+    }
+
+    /**
+     * Deux créneaux réclamés en même temps par deux patients qui ont chacun une offre sur les deux : sans ordre
+     * global sur les entrées, chaque transaction attendrait l'autre. Le troisième patient perd ses deux offres.
+     */
+    @RepeatedTest(20)
+    void claimsOnTwoSlotsSharingTheirPatientsDoNotDeadlock() throws Exception {
+        Slot first = data.slot(SlotStatus.OPEN);
+        Slot second = data.anotherSlot(first, SlotStatus.OPEN);
+        SlotOffer marie = notifiedOffer(first, "Marie");
+        SlotOffer paul = notifiedOffer(first, "Paul");
+        SlotOffer luc = notifiedOffer(first, "Luc");
+        data.offer(second, marie.getWaitlistEntry(), OfferStatus.PENDING, NOW.plusSeconds(60));
+        SlotOffer paulOnSecond = data.offer(second, paul.getWaitlistEntry(), OfferStatus.PENDING, NOW.plusSeconds(60));
+        data.offer(second, luc.getWaitlistEntry(), OfferStatus.PENDING, NOW.plusSeconds(60));
+
+        List<String> outcomes = claimConcurrently(List.of(marie.getToken(), paulOnSecond.getToken()));
+
+        assertThat(outcomes).containsOnly(SUCCESS);
+        assertSlotClaimedBy(first, marie);
+        assertSlotClaimedBy(second, paulOnSecond);
+        assertThat(entryOf(marie).getStatus()).isEqualTo(WaitlistStatus.CLAIMED);
+        assertThat(entryOf(paul).getStatus()).isEqualTo(WaitlistStatus.CLAIMED);
+        assertThat(entryOf(luc).getStatus()).isEqualTo(WaitlistStatus.WAITING);
+    }
+
+    private SlotOffer notifiedOffer(Slot slot, String patientName) {
+        SlotOffer offer = data.pendingOffer(slot, patientName);
+        data.setEntryStatus(offer, WaitlistStatus.NOTIFIED);
+        return offer;
+    }
+
     @RepeatedTest(10)
     void onlyOneOfManyConcurrentPatientsWins() throws Exception {
         Slot slot = data.slot(SlotStatus.OPEN);

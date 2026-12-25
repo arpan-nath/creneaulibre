@@ -1,6 +1,7 @@
 package com.creneaulibre.backend.dto;
 
 import com.creneaulibre.backend.domain.NotifyChannel;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -28,5 +29,15 @@ public record CreateWaitlistEntryRequest(
         patientName = InputText.strip(patientName);
         patientEmail = InputText.blankToNull(patientEmail);
         patientPhone = InputText.blankToNull(patientPhone);
+    }
+
+    @AssertTrue(message = "le courriel du patient est obligatoire pour ce canal de notification")
+    public boolean isEmailPresentIfRequired() {
+        return notifyChannel == null || notifyChannel == NotifyChannel.SMS || patientEmail != null;
+    }
+
+    @AssertTrue(message = "le téléphone du patient est obligatoire pour ce canal de notification")
+    public boolean isPhonePresentIfRequired() {
+        return notifyChannel == null || notifyChannel == NotifyChannel.EMAIL || patientPhone != null;
     }
 }

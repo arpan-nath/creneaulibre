@@ -19,3 +19,10 @@ spring:
 app:
   jwt:
     secret: test-only-secret-0123456789-0123456789
+  expiration:
+    # Les tests appellent OfferExpirationService directement.
+    enabled: false
+  # Valeurs figées : les variables d'environnement du poste ne doivent provoquer aucun envoi réel.
+  public-base-url: http://localhost:3000
+  notifications:
+    webhook-url: ""

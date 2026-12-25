@@ -4,17 +4,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
-import static org.hamcrest.Matchers.matchesPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -142,14 +143,14 @@ class ClinicApiTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.patientPhone").value("+15145550199"))
                 .andExpect(jsonPath("$.notifyChannel").value("BOTH"))
                 .andExpect(jsonPath("$.status").value("WAITING"))
-                .andExpect(jsonPath("$.createdAt", matchesPattern("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ"))));
+                .andExpect(jsonPath("$.createdAt").value("2027-01-15T12:00:00Z")));
         // Les champs optionnels absents ou vides sont présents dans la réponse, à null.
         JsonNode minimal = read(postAs(clinic.token(), clinic.path("/waitlist"), """
-                {"serviceId": %d, "patientName": "Paul Roy", "patientEmail": "", "notifyChannel": "SMS"}
+                {"serviceId": %d, "patientName": "Paul Roy", "patientEmail": "", "patientPhone": "+15145550100",
+                 "notifyChannel": "SMS"}
                 """.formatted(clinic.serviceId())).andExpect(status().isCreated()));
         assertThat(minimal.size()).isEqualTo(9);
         assertThat(minimal.get("patientEmail").isNull()).isTrue();
-        assertThat(minimal.get("patientPhone").isNull()).isTrue();
 
         JsonNode list = read(getAs(clinic.token(), clinic.path("/waitlist")).andExpect(status().isOk()));
         assertThat(list).containsExactly(full, minimal);
@@ -169,6 +170,32 @@ class ClinicApiTest extends ApiTestSupport {
                 .andExpect(error(400, "MALFORMED_REQUEST"));
         postAs(clinic.token(), path, template.formatted(clinic.serviceId(), "a@b.ca", "0"))
                 .andExpect(error(400, "MALFORMED_REQUEST"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "EMAIL, p@example.com, ,             201",
+            "EMAIL, ,              +15145550199, 400",
+            "EMAIL, '  ',          +15145550199, 400",
+            "SMS,   ,              +15145550199, 201",
+            "SMS,   p@example.com, ,             400",
+            "SMS,   p@example.com, '  ',         400",
+            "BOTH,  p@example.com, +15145550199, 201",
+            "BOTH,  p@example.com, ,             400",
+            "BOTH,  ,              +15145550199, 400",
+            "BOTH,  ,              ,             400"})
+    void theChosenChannelRequiresItsContactDetails(String channel, String email, String phone, int expected)
+            throws Exception {
+        Map<String, Object> body = new HashMap<>();
+        body.put("serviceId", clinic.serviceId());
+        body.put("patientName", "Marie");
+        body.put("patientEmail", email);
+        body.put("patientPhone", phone);
+        body.put("notifyChannel", channel);
+
+        ResultActions result = postAs(clinic.token(), clinic.path("/waitlist"), json.writeValueAsString(body));
+
+        result.andExpect(expected == 201 ? status().isCreated() : error(400, "VALIDATION_ERROR"));
     }
 
     // Annulation
@@ -224,7 +251,7 @@ class ClinicApiTest extends ApiTestSupport {
         long slot = createSlot(clinic, clinic.serviceId(), START, END);
         cancel(clinic, slot).andExpect(status().isOk());
 
-        cancel(clinic, slot).andExpect(error(409, "SLOT_NOT_CANCELLABLE"));
+        cancel(clinic, slot).andExpect(error(409, "SLOT_NOT_BOOKED"));
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM slot_offers", Integer.class)).isEqualTo(1);
     }

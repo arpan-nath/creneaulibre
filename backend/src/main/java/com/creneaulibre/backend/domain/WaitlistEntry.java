@@ -10,7 +10,6 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
-import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -53,29 +52,46 @@ public class WaitlistEntry {
     protected WaitlistEntry() {
     }
 
+    /** @param createdAt tronquée à la seconde, comme la colonne : la valeur renvoyée est celle relue ensuite */
     public WaitlistEntry(
             Clinic clinic,
             Service service,
             String patientName,
             String patientEmail,
             String patientPhone,
-            NotifyChannel notifyChannel) {
+            NotifyChannel notifyChannel,
+            Instant createdAt) {
         this.clinic = clinic;
         this.service = service;
         this.patientName = patientName;
         this.patientEmail = patientEmail;
         this.patientPhone = patientPhone;
         this.notifyChannel = notifyChannel;
-    }
-
-    /** Tronquée à la seconde, comme la colonne : la valeur renvoyée à la création est celle relue ensuite. */
-    @PrePersist
-    void setCreationDate() {
-        this.createdAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        this.createdAt = createdAt.truncatedTo(ChronoUnit.SECONDS);
     }
 
     public void markNotified() {
         this.status = WaitlistStatus.NOTIFIED;
+    }
+
+    /** De nouveau éligible aux prochains créneaux ; sans effet sur une inscription close ou déjà en attente. */
+    public void requeue() {
+        if (status == WaitlistStatus.NOTIFIED) {
+            this.status = WaitlistStatus.WAITING;
+        }
+    }
+
+    /** À appeler avec la ligne verrouillée. */
+    public void cancel() {
+        if (isClosed()) {
+            throw new IllegalStateException("Inscription déjà close, statut : " + status);
+        }
+        this.status = WaitlistStatus.CANCELLED;
+    }
+
+    /** Ni réclamation ni annulation possibles. */
+    public boolean isClosed() {
+        return status == WaitlistStatus.CLAIMED || status == WaitlistStatus.CANCELLED;
     }
 
     public void markClaimed() {

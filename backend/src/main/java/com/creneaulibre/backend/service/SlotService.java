@@ -5,9 +5,13 @@ import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.SlotStatus;
 import com.creneaulibre.backend.domain.WaitlistEntry;
+import com.creneaulibre.backend.domain.WaitlistStatus;
 import com.creneaulibre.backend.dto.CancelSlotResponse;
 import com.creneaulibre.backend.dto.CreateSlotRequest;
 import com.creneaulibre.backend.dto.SlotDto;
+import com.creneaulibre.backend.dto.SlotOfferDto;
+import com.creneaulibre.backend.notification.OfferNotification;
+import com.creneaulibre.backend.notification.OffersCreatedEvent;
 import com.creneaulibre.backend.repository.ServiceRepository;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.repository.SlotRepository;
@@ -17,8 +21,13 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -26,6 +35,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class SlotService {
+
+    private static final Logger log = LoggerFactory.getLogger(SlotService.class);
 
     static final Duration OFFER_VALIDITY = Duration.ofMinutes(30);
     /** 32 octets, soit 64 caractères hexadécimaux. */
@@ -35,15 +46,19 @@ public class SlotService {
     private final ServiceRepository services;
     private final SlotOfferRepository offers;
     private final WaitlistEntryRepository entries;
+    private final ClaimLinks links;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
     public SlotService(SlotRepository slots, ServiceRepository services, SlotOfferRepository offers,
-            WaitlistEntryRepository entries, Clock clock) {
+            WaitlistEntryRepository entries, ClaimLinks links, ApplicationEventPublisher events, Clock clock) {
         this.slots = slots;
         this.services = services;
         this.offers = offers;
         this.entries = entries;
+        this.links = links;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -54,6 +69,17 @@ public class SlotService {
                 ? slots.findByClinicIdOrderByStartsAtAscIdAsc(clinicId)
                 : slots.findByClinicIdAndStatusOrderByStartsAtAscIdAsc(clinicId, status);
         return found.stream().map(SlotDto::from).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<SlotOfferDto> listOffers(Long clinicId, Long slotId) {
+        if (!slots.existsByIdAndClinicId(slotId, clinicId)) {
+            throw ApiException.notFound("Créneau introuvable.");
+        }
+        Instant now = clock.instant();
+        return offers.findDetailsBySlotId(slotId).stream()
+                .map(offer -> SlotOfferDto.from(offer, links.claimUrl(offer.getToken()), now))
+                .toList();
     }
 
     @Transactional
@@ -80,7 +106,7 @@ public class SlotService {
         Slot slot = slots.findByIdAndClinicIdForUpdate(slotId, clinicId).orElseThrow(() ->
                 new ApiException(HttpStatus.NOT_FOUND, "SLOT_NOT_FOUND", "Créneau introuvable."));
         if (slot.getStatus() != SlotStatus.BOOKED) {
-            throw new ApiException(HttpStatus.CONFLICT, "SLOT_NOT_CANCELLABLE",
+            throw new ApiException(HttpStatus.CONFLICT, "SLOT_NOT_BOOKED",
                     "Seul un créneau réservé peut être annulé.");
         }
         slot.open();
@@ -88,14 +114,35 @@ public class SlotService {
         Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
         // Un créneau commencé n'est plus réclamable : ne pas gaspiller le tour des patients en attente.
         List<WaitlistEntry> waiting = now.isBefore(slot.getStartsAt())
-                ? entries.findWaitingForUpdate(clinicId, slot.getService().getId())
+                ? lockWaiting(clinicId, slot.getService().getId())
                 : List.of();
+        List<OfferNotification> notifications = new ArrayList<>();
         for (WaitlistEntry entry : waiting) {
-            offers.save(new SlotOffer(
+            SlotOffer offer = offers.save(new SlotOffer(
                     slot, entry, newToken(), OfferStatus.PENDING, now.plus(OFFER_VALIDITY), now));
             entry.markNotified();
+            List<OfferNotification> messages =
+                    OfferNotification.forOffer(offer, links.claimUrl(offer.getToken()));
+            if (messages.isEmpty()) {
+                log.warn("Offre {} : aucune coordonnée pour le canal {}", offer.getId(), entry.getNotifyChannel());
+            }
+            notifications.addAll(messages);
         }
+        // Les envois n'ont lieu qu'après le commit (voir OfferNotificationListener).
+        events.publishEvent(new OffersCreatedEvent(notifications));
         return new CancelSlotResponse(SlotDto.from(slot), waiting.size());
+    }
+
+    /** Verrouillées par id, puis rendues par ancienneté ; celles notifiées ou annulées entre-temps sont écartées. */
+    private List<WaitlistEntry> lockWaiting(Long clinicId, Long serviceId) {
+        List<Long> ids = entries.findWaitingIds(clinicId, serviceId);
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return entries.findAllByIdForUpdate(ids).stream()
+                .filter(entry -> entry.getStatus() == WaitlistStatus.WAITING)
+                .sorted(Comparator.comparing(WaitlistEntry::getCreatedAt).thenComparing(WaitlistEntry::getId))
+                .toList();
     }
 
     private String newToken() {

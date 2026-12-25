@@ -61,14 +61,34 @@ public class TestData {
                 clinic, service, "Dr. Tremblay", startsAt, startsAt.plus(Duration.ofMinutes(30)), status));
     }
 
+    /** Créneau d'une clinique déjà inscrite, par exemple par l'API. */
+    public Slot slotOf(long clinicId, long serviceId, SlotStatus status) {
+        return slots.save(new Slot(clinics.findById(clinicId).orElseThrow(), services.findById(serviceId).orElseThrow(),
+                "Dr. Tremblay", STARTS_AT, STARTS_AT.plus(Duration.ofMinutes(30)), status));
+    }
+
     public SlotOffer pendingOffer(Slot slot, String patientName) {
         return offer(slot, patientName, OfferStatus.PENDING, NOW.plus(Duration.ofMinutes(15)));
     }
 
     public SlotOffer offer(Slot slot, String patientName, OfferStatus status, Instant expiresAt) {
         WaitlistEntry entry = entries.save(new WaitlistEntry(slot.getClinic(), slot.getService(), patientName,
-                "patient@example.com", null, NotifyChannel.EMAIL));
+                "patient@example.com", null, NotifyChannel.EMAIL, NOW));
+        return offer(slot, entry, status, expiresAt);
+    }
+
+    public SlotOffer offer(Slot slot, WaitlistEntry entry, OfferStatus status, Instant expiresAt) {
         return offers.save(new SlotOffer(slot, entry, newToken(), status, expiresAt, NOW.minusSeconds(60)));
+    }
+
+    /** Autre créneau de la même clinique et du même service. */
+    public Slot anotherSlot(Slot slot, SlotStatus status) {
+        return anotherSlot(slot, status, slot.getStartsAt());
+    }
+
+    public Slot anotherSlot(Slot slot, SlotStatus status, Instant startsAt) {
+        return slots.save(new Slot(slot.getClinic(), slot.getService(), "Dr. Roy",
+                startsAt, startsAt.plus(Duration.ofMinutes(30)), status));
     }
 
     public void setEntryStatus(SlotOffer offer, WaitlistStatus status) {

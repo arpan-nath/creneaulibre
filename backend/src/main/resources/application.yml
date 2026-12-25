@@ -32,3 +32,15 @@ app:
   cors:
     # CORS_ALLOWED_ORIGINS : origines autorisées, séparées par des virgules.
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+  # APP_PUBLIC_BASE_URL : adresse publique du frontend, à la base des liens envoyés aux patients.
+  public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:3000}
+  notifications:
+    # NOTIFICATION_WEBHOOK_URL : reçoit un POST JSON par SMS ou courriel à envoyer.
+    # Vide, les notifications sont seulement journalisées, lien de réclamation compris.
+    webhook-url: ${NOTIFICATION_WEBHOOK_URL:}
+    connect-timeout: ${NOTIFICATION_CONNECT_TIMEOUT:2s}
+    read-timeout: ${NOTIFICATION_READ_TIMEOUT:5s}
+  expiration:
+    # EXPIRATION_ENABLED / EXPIRATION_INTERVAL : tâche qui expire offres et créneaux (délai entre deux passages).
+    enabled: ${EXPIRATION_ENABLED:true}
+    interval: ${EXPIRATION_INTERVAL:60s}
