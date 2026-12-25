@@ -30,10 +30,19 @@ function format(
   const date = new Date(iso);
   // Intl lève une exception sur une date invalide : on affiche alors le brut.
   if (Number.isNaN(date.getTime())) return iso;
+  // En fr-CA, afficher le fuseau ajoute un zéro à l'heure (« 09 h 30 HNE », mais
+  // « 9 h 30 » sans fuseau) : on le retire pour garder un seul format.
   return new Intl.DateTimeFormat(LOCALES[lang], {
     ...options,
     timeZone: TIME_ZONE,
-  }).format(date);
+  })
+    .formatToParts(date)
+    .map(({ type, value }) =>
+      type === "hour" ? value.replace(/^0(?=\d)/, "") : value,
+    )
+    .join("")
+    // formatToParts garde en anglais une espace fine que format() normalise.
+    .replace(/\u202f/g, " ");
 }
 
 export function formatDate(iso: IsoDateString, lang: Lang): string {
