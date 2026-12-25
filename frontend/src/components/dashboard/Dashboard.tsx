@@ -22,6 +22,7 @@ import { card, primaryButton, secondaryButton } from "../styles";
 import { ServicesPanel } from "./ServicesPanel";
 import {
   isAuthError,
+  isForbidden,
   isUncertain,
   toMessageKey,
   type MessageKey,
@@ -72,6 +73,10 @@ function ClinicDashboard({ session }: { session: Session }) {
   const [status, setStatus] = useState<"loading" | "idle" | "failed">(
     "loading",
   );
+  /** Le dernier échec de lecture était un 403. */
+  const [forbidden, setForbidden] = useState(false);
+  /** Change quand les offres affichées doivent être relues. */
+  const [offersVersion, setOffersVersion] = useState(0);
   const [tab, setTab] = useState<Tab>("slots");
   const controllerRef = useRef<AbortController | null>(null);
   /** Nombre d'écritures réussies, pour écarter une lecture devenue ancienne. */
@@ -110,7 +115,10 @@ function ClinicDashboard({ session }: { session: Session }) {
       (error: unknown) => {
         if (signal.aborted) return;
         if (isAuthError(error)) expireSession();
-        else setStatus("failed");
+        else {
+          setForbidden(isForbidden(error));
+          setStatus("failed");
+        }
       },
     );
   }, [token, clinicId, expireSession]);
@@ -120,8 +128,13 @@ function ClinicDashboard({ session }: { session: Session }) {
     return () => controllerRef.current?.abort();
   }, [load]);
 
+  function reloadOffers() {
+    setOffersVersion((current) => current + 1);
+  }
+
   function refresh() {
     setStatus("loading");
+    reloadOffers();
     load();
   }
 
@@ -190,7 +203,7 @@ function ClinicDashboard({ session }: { session: Session }) {
 
       {!data && status === "failed" && (
         <div className={card}>
-          <FormAlert message={d.loadFailed} />
+          <FormAlert message={forbidden ? d.errorForbidden : d.loadFailed} />
           <button
             type="button"
             onClick={refresh}
@@ -205,7 +218,9 @@ function ClinicDashboard({ session }: { session: Session }) {
         <>
           {status === "failed" && (
             <div className="mb-6">
-              <FormAlert message={d.refreshFailed} />
+              <FormAlert
+                message={forbidden ? d.errorForbidden : d.refreshFailed}
+              />
               <button
                 type="button"
                 onClick={refresh}
@@ -251,6 +266,7 @@ function ClinicDashboard({ session }: { session: Session }) {
                   {...shared}
                   services={data.services}
                   slots={data.slots}
+                  offersVersion={offersVersion}
                   onSaved={(slot) =>
                     save("slots", (items) => upsert(items, slot))
                   }
@@ -262,9 +278,12 @@ function ClinicDashboard({ session }: { session: Session }) {
                   {...shared}
                   services={data.services}
                   entries={data.waitlist}
-                  onSaved={(entry) =>
-                    save("waitlist", (items) => upsert(items, entry))
-                  }
+                  onSaved={(entry) => {
+                    save("waitlist", (items) => upsert(items, entry));
+                    // Un retrait fait aussi expirer les offres du patient.
+                    if (entry.status === "CANCELLED") reloadOffers();
+                  }}
+                  onRefresh={refresh}
                 />
               )}
               {id === "services" && (

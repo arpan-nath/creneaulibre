@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { ApiError, cancelSlot, createSlot } from "@/lib/api";
 import {
@@ -16,6 +16,7 @@ import type {
 } from "@/types/api";
 import { FormAlert, FormStatus, TextField } from "../fields";
 import { primaryButton, secondaryButton } from "../styles";
+import { ConfirmAction } from "./ConfirmAction";
 import {
   Badge,
   emptyList,
@@ -32,6 +33,7 @@ import {
   type PanelProps,
   type Parsed,
 } from "./shared";
+import { SlotOffers } from "./SlotOffers";
 
 type Filter = "ALL" | SlotStatus;
 type Field = "serviceId" | "practitionerName" | "startsAt" | "endsAt";
@@ -101,6 +103,8 @@ function parse(
 
 interface SlotsPanelProps extends PanelProps {
   slots: SlotDto[];
+  /** Change quand les offres dépliées doivent être relues. */
+  offersVersion: number;
   onSaved: (slot: SlotDto) => void;
   /** Relit les listes, dont le statut a changé côté serveur. */
   onRefresh: () => void;
@@ -110,6 +114,7 @@ export function SlotsPanel({
   session,
   services,
   slots,
+  offersVersion,
   onError,
   onSaved,
   onRefresh,
@@ -120,7 +125,7 @@ export function SlotsPanel({
   const [filter, setFilter] = useState<Filter>("ALL");
   const [cancelled, setCancelled] = useState<CancelSlotResponse | null>(null);
   const [cancelError, setCancelError] = useState<MessageKey | null>(null);
-  const [cancellingId, setCancellingId] = useState<number | null>(null);
+  const [expandedIds, setExpandedIds] = useState<readonly number[]>([]);
   const { pending, run } = useAction();
   const resultRef = useRef<HTMLDivElement>(null);
 
@@ -140,9 +145,21 @@ export function SlotsPanel({
     return fill(count === 1 ? d.offersOne : d.offersMany, { count });
   }
 
+  /** Le créneau doit rester visible, quel que soit le filtre. */
+  function reveal(slot: SlotDto) {
+    setFilter((current) => (current === slot.status ? current : "ALL"));
+  }
+
+  function toggleOffers(id: number) {
+    setExpandedIds((current) =>
+      current.includes(id)
+        ? current.filter((expanded) => expanded !== id)
+        : [...current, id],
+    );
+  }
+
   function cancel(slot: SlotDto) {
-    void run(async () => {
-      setCancellingId(slot.id);
+    return run(async () => {
       setCancelled(null);
       setCancelError(null);
       try {
@@ -153,8 +170,15 @@ export function SlotsPanel({
         );
         onSaved(result.slot);
         setCancelled(result);
-        // Les patients prévenus sont passés de WAITING à NOTIFIED.
-        if (result.offersSent > 0) onRefresh();
+        reveal(result.slot);
+        if (result.offersSent > 0) {
+          setExpandedIds((current) =>
+            current.includes(slot.id) ? current : [...current, slot.id],
+          );
+          // Les patients prévenus sont passés de WAITING à NOTIFIED. Relit
+          // aussi les offres déjà dépliées.
+          onRefresh();
+        }
       } catch (error) {
         const message = onError(error);
         if (
@@ -176,8 +200,7 @@ export function SlotsPanel({
 
   function handleCreated(slot: SlotDto) {
     onSaved(slot);
-    // Le nouveau créneau doit être visible, quel que soit le filtre.
-    setFilter((current) => (current === slot.status ? current : "ALL"));
+    reveal(slot);
   }
 
   return (
@@ -253,24 +276,83 @@ export function SlotsPanel({
               <p className="mt-1 text-stone-700 tabular-nums">
                 {formatCompactRange(slot.startsAt, slot.endsAt, lang)}
               </p>
-              {slot.status === "BOOKED" && (
-                <button
-                  type="button"
+              {slot.status === "BOOKED" ? (
+                <ConfirmAction
+                  label={d.cancelSlot}
+                  target={describe(slot)}
+                  question={d.cancelQuestion}
+                  confirmLabel={d.cancelConfirm}
+                  pendingLabel={d.cancelling}
                   disabled={pending}
-                  aria-label={`${d.cancelSlot}, ${describe(slot)}`}
-                  onClick={() => cancel(slot)}
-                  className={`${secondaryButton} mt-3 w-full sm:w-auto`}
+                  onConfirm={() => cancel(slot)}
+                />
+              ) : (
+                <OffersDisclosure
+                  slotId={slot.id}
+                  target={describe(slot)}
+                  expanded={expandedIds.includes(slot.id)}
+                  onToggle={() => toggleOffers(slot.id)}
                 >
-                  {pending && cancellingId === slot.id
-                    ? d.cancelling
-                    : d.cancelSlot}
-                </button>
+                  <SlotOffers
+                    session={session}
+                    slotId={slot.id}
+                    version={offersVersion}
+                    onError={onError}
+                  />
+                </OffersDisclosure>
               )}
             </li>
           ))}
         </ul>
       )}
     </PanelLayout>
+  );
+}
+
+/** Les offres ne sont montées, donc chargées, qu'une fois dépliées. */
+function OffersDisclosure({
+  slotId,
+  target,
+  expanded,
+  onToggle,
+  children,
+}: {
+  slotId: number;
+  target: string;
+  expanded: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useLanguage();
+  const regionId = `slot-offers-${slotId}`;
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={regionId}
+        aria-label={`${t.dashboard.offers}, ${target}`}
+        onClick={onToggle}
+        className={`${secondaryButton} mt-3 w-full gap-2 sm:w-auto`}
+      >
+        {t.dashboard.offers}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className={`size-4 ${expanded ? "rotate-180" : ""}`}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      <div id={regionId} hidden={!expanded}>
+        {expanded && children}
+      </div>
+    </>
   );
 }
 

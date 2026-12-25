@@ -1,0 +1,122 @@
+"use client";
+
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
+import { useLanguage } from "@/i18n/LanguageProvider";
+import { dangerButton, secondaryButton } from "../styles";
+import { useAction } from "./shared";
+
+interface ConfirmActionProps {
+  label: string;
+  /** Élément visé, ajouté au nom accessible du bouton. */
+  target: string;
+  question: string;
+  confirmLabel: string;
+  pendingLabel: string;
+  /** Bloque l'action, par exemple pendant celle d'un autre élément. */
+  disabled?: boolean;
+  /** Doit placer le focus à la fin : le bouton peut avoir disparu. */
+  onConfirm: () => Promise<void>;
+}
+
+/** Bouton dont l'action n'est lancée qu'après une confirmation sur place. */
+export function ConfirmAction({
+  label,
+  target,
+  question,
+  confirmLabel,
+  pendingLabel,
+  disabled = false,
+  onConfirm,
+}: ConfirmActionProps) {
+  const { t } = useLanguage();
+  const [open, setOpen] = useState(false);
+  const { pending, run } = useAction();
+  const questionId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
+
+  useEffect(() => {
+    if (open) confirmRef.current?.focus();
+    else if (restoreFocusRef.current) triggerRef.current?.focus();
+    restoreFocusRef.current = false;
+  }, [open]);
+
+  // Next garde la page montée quand on la quitte : ne pas y retrouver une
+  // confirmation encore ouverte.
+  useLayoutEffect(() => () => setOpen(false), []);
+
+  function dismiss() {
+    if (pending) return;
+    restoreFocusRef.current = true;
+    setOpen(false);
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    dismiss();
+  }
+
+  function confirm() {
+    void run(async () => {
+      await onConfirm();
+      setOpen(false);
+    });
+  }
+
+  if (!open) {
+    return (
+      <button
+        ref={triggerRef}
+        type="button"
+        disabled={disabled || pending}
+        aria-label={`${label}, ${target}`}
+        onClick={() => setOpen(true)}
+        className={`${secondaryButton} mt-3 w-full sm:w-auto`}
+      >
+        {label}
+      </button>
+    );
+  }
+
+  return (
+    <div
+      role="group"
+      aria-labelledby={questionId}
+      onKeyDown={handleKeyDown}
+      className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3"
+    >
+      <p id={questionId} className="font-medium break-words text-stone-900">
+        {question}
+      </p>
+      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+        <button
+          ref={confirmRef}
+          type="button"
+          disabled={disabled || pending}
+          aria-describedby={questionId}
+          onClick={confirm}
+          className={dangerButton}
+        >
+          {pending ? pendingLabel : confirmLabel}
+        </button>
+        <button
+          type="button"
+          disabled={pending}
+          onClick={dismiss}
+          className={secondaryButton}
+        >
+          {t.dashboard.back}
+        </button>
+      </div>
+    </div>
+  );
+}

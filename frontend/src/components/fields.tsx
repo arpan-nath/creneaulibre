@@ -121,7 +121,7 @@ export function FormAlert({ message }: { message: ReactNode }) {
   return (
     <div role="alert">
       {message && (
-        <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">
+        <p className="rounded-lg border border-red-200 bg-red-50 p-3 break-words text-red-800">
           {message}
         </p>
       )}
@@ -133,7 +133,7 @@ export function FormStatus({ message }: { message: ReactNode }) {
   return (
     <div role="status">
       {message && (
-        <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-900">
+        <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 break-words text-emerald-900">
           {message}
         </p>
       )}

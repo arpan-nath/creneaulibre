@@ -1,7 +1,8 @@
 "use client";
 
+import { useRef, useState } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
-import { createWaitlistEntry } from "@/lib/api";
+import { ApiError, cancelWaitlistEntry, createWaitlistEntry } from "@/lib/api";
 import { EMAIL_PATTERN, normalizePhone } from "@/lib/validation";
 import type {
   CreateWaitlistEntryRequest,
@@ -11,8 +12,10 @@ import type {
 } from "@/types/api";
 import { FormAlert, FormStatus, SelectField, TextField } from "../fields";
 import { primaryButton } from "../styles";
+import { ConfirmAction } from "./ConfirmAction";
 import {
   Badge,
+  CHANNELS,
   emptyList,
   fill,
   listItem,
@@ -40,12 +43,6 @@ const INITIAL: Record<Field, string> = {
   patientEmail: "",
   patientPhone: "",
   serviceId: "",
-};
-
-const CHANNELS: Record<NotifyChannel, MessageKey> = {
-  EMAIL: "channelEmail",
-  SMS: "channelSms",
-  BOTH: "channelBoth",
 };
 
 const STATUSES: Record<WaitlistStatus, { label: MessageKey; tone: BadgeTone }> =
@@ -89,12 +86,51 @@ function parse(
 interface WaitlistPanelProps extends PanelProps {
   entries: WaitlistEntryDto[];
   onSaved: (entry: WaitlistEntryDto) => void;
+  /** Relit les listes, dont le statut a changé côté serveur. */
+  onRefresh: () => void;
 }
 
-export function WaitlistPanel({ entries, ...props }: WaitlistPanelProps) {
+export function WaitlistPanel({
+  entries,
+  onRefresh,
+  ...props
+}: WaitlistPanelProps) {
+  const { session, onError, onSaved } = props;
   const { t } = useLanguage();
   const d = t.dashboard;
   const serviceName = useServiceName(props.services);
+  const [removed, setRemoved] = useState<WaitlistEntryDto | null>(null);
+  const [removeError, setRemoveError] = useState<MessageKey | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+
+  function toRemoveError(error: unknown): MessageKey {
+    const message = onError(error);
+    if (error instanceof ApiError) {
+      if (error.status === 404 || error.status === 409) {
+        onRefresh();
+        return error.status === 404 ? "removeNotFound" : "removeConflict";
+      }
+    }
+    return message === "errorUncertain" ? "removeUncertain" : message;
+  }
+
+  async function remove(entry: WaitlistEntryDto) {
+    setRemoved(null);
+    setRemoveError(null);
+    try {
+      const updated = await cancelWaitlistEntry(
+        session.token,
+        session.clinicId,
+        entry.id,
+      );
+      onSaved(updated);
+      setRemoved(updated);
+    } catch (error) {
+      setRemoveError(toRemoveError(error));
+    }
+    // Le bouton utilisé peut disparaître : le focus va au résultat.
+    resultRef.current?.focus();
+  }
 
   return (
     <PanelLayout
@@ -103,6 +139,17 @@ export function WaitlistPanel({ entries, ...props }: WaitlistPanelProps) {
       formTitle={d.addEntry}
       form={<WaitlistForm {...props} />}
     >
+      <div
+        ref={resultRef}
+        tabIndex={-1}
+        className={`outline-none ${removed || removeError ? "mb-4" : ""}`}
+      >
+        <FormStatus
+          message={removed && fill(d.removeDone, { name: removed.patientName })}
+        />
+        <FormAlert message={removeError && d[removeError]} />
+      </div>
+
       {entries.length === 0 ? (
         <p className={emptyList}>{d.waitlistEmpty}</p>
       ) : (
@@ -135,6 +182,19 @@ export function WaitlistPanel({ entries, ...props }: WaitlistPanelProps) {
                     channel: d[CHANNELS[entry.notifyChannel]],
                   })}
                 </p>
+                {(entry.status === "WAITING" ||
+                  entry.status === "NOTIFIED") && (
+                  <ConfirmAction
+                    label={d.removeEntry}
+                    target={entry.patientName}
+                    question={fill(d.removeQuestion, {
+                      name: entry.patientName,
+                    })}
+                    confirmLabel={d.removeConfirm}
+                    pendingLabel={d.removing}
+                    onConfirm={() => remove(entry)}
+                  />
+                )}
               </li>
             );
           })}
@@ -149,7 +209,7 @@ function WaitlistForm({
   services,
   onError,
   onSaved,
-}: Omit<WaitlistPanelProps, "entries">) {
+}: Omit<WaitlistPanelProps, "entries" | "onRefresh">) {
   const { t } = useLanguage();
   const d = t.dashboard;
   const form = useAddForm({

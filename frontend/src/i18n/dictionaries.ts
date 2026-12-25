@@ -83,6 +83,9 @@ const fr = {
       "Une autre personne a été plus rapide. Vous n'avez rien à faire.",
     expiredTitle: "Cette offre a expiré",
     expiredText: "Ce lien ne permet plus de réclamer le créneau.",
+    ineligibleTitle: "Cette offre n'est plus disponible pour vous",
+    ineligibleText:
+      "Votre inscription sur la liste d'attente a été annulée ou a déjà obtenu un créneau. Ce lien ne permet plus de réclamer ce créneau. Contactez la clinique si vous avez des questions.",
     notFoundTitle: "Offre introuvable",
     notFoundText:
       "Vérifiez que le lien du SMS ou du courriel est complet, puis ouvrez-le de nouveau.",
@@ -118,6 +121,7 @@ const fr = {
     optional: "facultatif",
     required: "Ce champ est requis.",
     errorSession: "Votre session a expiré. Reconnectez-vous.",
+    errorForbidden: "Vous n'avez pas accès à ces données de clinique.",
     errorUncertain:
       "Nous n'avons pas pu confirmer l'ajout. Vérifiez votre connexion, puis la liste avant de réessayer, pour éviter un doublon.",
     errorInvalid:
@@ -150,6 +154,10 @@ const fr = {
       "Cette heure survient deux fois à Toronto : l'horloge recule d'une heure ce jour-là. Choisissez une autre heure.",
     endBeforeStart: "La fin doit être après le début.",
     cancelSlot: "Annuler le rendez-vous",
+    back: "Retour",
+    cancelQuestion:
+      "Annuler ce rendez-vous ? Le créneau sera aussitôt offert à la liste d'attente.",
+    cancelConfirm: "Confirmer l'annulation",
     cancelling: "Annulation…",
     cancelDone: "Rendez-vous annulé : {details}.",
     offersNone: "Aucune offre envoyée : personne n'attend pour ce service.",
@@ -159,11 +167,44 @@ const fr = {
       "Ce rendez-vous ne peut plus être annulé. Vérifiez son statut dans la liste.",
     cancelUncertain:
       "Nous n'avons pas pu confirmer l'annulation. Vérifiez votre connexion, puis le statut du créneau avant de réessayer.",
+    offers: "Offres",
+    offersLoading: "Chargement des offres…",
+    offersEmpty: "Aucune offre pour ce créneau",
+    offersFailed:
+      "Impossible de charger les offres. Vérifiez votre connexion et réessayez.",
+    offersNotFound:
+      "Ce créneau est introuvable. Actualisez le tableau de bord.",
+    offersRefresh: "Actualiser les offres",
+    offerPending: "En attente",
+    offerClaimed: "Créneau obtenu",
+    offerExpired: "Expirée",
+    offerSuperseded: "Créneau déjà pris",
+    offerSentAt: "Envoi : {date}",
+    offerExpiresAt: "Expiration : {date}",
+    copyLink: "Copier le lien",
+    copied: "Copié !",
+    copyFailed:
+      "La copie automatique n'a pas fonctionné. Sélectionnez le lien ci-dessous et copiez-le.",
+    offerLink: "Lien de réclamation",
+    openLink: "Ouvrir le lien",
+    newTab: "nouvel onglet",
     waitlistEmpty: "Personne n'est en attente pour l'instant.",
     waitlistWaiting: "En attente",
     waitlistNotified: "Prévenu",
     waitlistClaimed: "Créneau obtenu",
     waitlistCancelled: "Annulé",
+    removeEntry: "Retirer de la liste",
+    removeQuestion:
+      "Retirer {name} de la liste d'attente ? Ses offres en cours ne seront plus valables.",
+    removeConfirm: "Confirmer le retrait",
+    removing: "Retrait en cours…",
+    removeDone: "Retrait de la liste d'attente effectué : {name}.",
+    removeNotFound:
+      "Cette inscription est introuvable. La liste est en cours d'actualisation.",
+    removeConflict:
+      "Cette inscription a déjà obtenu un créneau ou a déjà été annulée. Vérifiez son statut dans la liste.",
+    removeUncertain:
+      "Nous n'avons pas pu confirmer le retrait. Vérifiez votre connexion, puis le statut du patient avant de réessayer.",
     addEntry: "Ajouter un patient",
     addingEntry: "Ajout du patient…",
     entryAdded: "Le patient est ajouté à la liste d'attente.",
@@ -275,6 +316,9 @@ const en: Dictionary = {
     takenText: "Someone else was faster. There is nothing you need to do.",
     expiredTitle: "This offer has expired",
     expiredText: "This link can no longer be used to claim the slot.",
+    ineligibleTitle: "This offer is no longer available to you",
+    ineligibleText:
+      "Your waitlist registration was cancelled or has already been used to get a slot. This link can no longer be used to claim this slot. Contact the clinic if you have any questions.",
     notFoundTitle: "Offer not found",
     notFoundText:
       "Check that the link from the text or email is complete, then open it again.",
@@ -309,6 +353,7 @@ const en: Dictionary = {
     optional: "optional",
     required: "This field is required.",
     errorSession: "Your session has expired. Sign in again.",
+    errorForbidden: "You don't have access to this clinic's data.",
     errorUncertain:
       "We could not confirm that this was added. Check your connection, then check the list before trying again, to avoid a duplicate.",
     errorInvalid:
@@ -341,6 +386,10 @@ const en: Dictionary = {
       "This time occurs twice in Toronto: clocks go back one hour that day. Choose another time.",
     endBeforeStart: "The end must be after the start.",
     cancelSlot: "Cancel appointment",
+    back: "Go back",
+    cancelQuestion:
+      "Cancel this appointment? The slot will be offered to the waitlist right away.",
+    cancelConfirm: "Confirm cancellation",
     cancelling: "Cancelling…",
     cancelDone: "Appointment cancelled: {details}.",
     offersNone: "No offers sent: nobody is waiting for this service.",
@@ -350,11 +399,43 @@ const en: Dictionary = {
       "This appointment can no longer be cancelled. Check its status in the list.",
     cancelUncertain:
       "We could not confirm the cancellation. Check your connection, then check the slot's status before trying again.",
+    offers: "Offers",
+    offersLoading: "Loading offers…",
+    offersEmpty: "No offers for this slot",
+    offersFailed:
+      "Could not load the offers. Check your connection and try again.",
+    offersNotFound: "This slot could not be found. Refresh the dashboard.",
+    offersRefresh: "Refresh offers",
+    offerPending: "Pending",
+    offerClaimed: "Got the slot",
+    offerExpired: "Expired",
+    offerSuperseded: "Slot already taken",
+    offerSentAt: "Sent: {date}",
+    offerExpiresAt: "Expires: {date}",
+    copyLink: "Copy link",
+    copied: "Copied!",
+    copyFailed:
+      "Automatic copying did not work. Select the link below and copy it.",
+    offerLink: "Claim link",
+    openLink: "Open link",
+    newTab: "new tab",
     waitlistEmpty: "Nobody is waiting right now.",
     waitlistWaiting: "Waiting",
     waitlistNotified: "Notified",
     waitlistClaimed: "Got a slot",
     waitlistCancelled: "Cancelled",
+    removeEntry: "Remove from waitlist",
+    removeQuestion:
+      "Remove {name} from the waitlist? Their pending offers will no longer be valid.",
+    removeConfirm: "Confirm removal",
+    removing: "Removing…",
+    removeDone: "Removed from the waitlist: {name}.",
+    removeNotFound:
+      "This waitlist entry could not be found. The list is being refreshed.",
+    removeConflict:
+      "This patient already got a slot or was already removed. Check their status in the list.",
+    removeUncertain:
+      "We could not confirm the removal. Check your connection, then check the patient's status before trying again.",
     addEntry: "Add a patient",
     addingEntry: "Adding patient…",
     entryAdded: "The patient has been added to the waitlist.",

@@ -5,7 +5,7 @@ import type { Dictionary } from "@/i18n/dictionaries";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { ApiError } from "@/lib/api";
 import type { Session } from "@/lib/session";
-import type { ServiceDto } from "@/types/api";
+import type { NotifyChannel, ServiceDto } from "@/types/api";
 import { SelectField, type SelectFieldProps } from "../fields";
 import { card } from "../styles";
 
@@ -19,10 +19,14 @@ export interface PanelProps {
   onError: (error: unknown) => MessageKey;
 }
 
+/** Session refusée : seul 401 déconnecte. */
 export function isAuthError(error: unknown): boolean {
-  return (
-    error instanceof ApiError && (error.status === 401 || error.status === 403)
-  );
+  return error instanceof ApiError && error.status === 401;
+}
+
+/** Session valide, mais sans droit sur cette clinique : on reste connecté. */
+export function isForbidden(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403;
 }
 
 /** Sans réponse exploitable, le serveur a pu enregistrer la demande. */
@@ -35,6 +39,7 @@ export function isUncertain(error: unknown): boolean {
 export function toMessageKey(error: unknown): MessageKey {
   if (!(error instanceof ApiError)) return "errorGeneric";
   if (isAuthError(error)) return "errorSession";
+  if (isForbidden(error)) return "errorForbidden";
   if (error.code === "WAITLIST_ENTRY_INELIGIBLE") return "errorIneligible";
   if (isUncertain(error)) return "errorUncertain";
   if (error.status === 400 || error.status === 422) return "errorInvalid";
@@ -178,6 +183,12 @@ export function ServiceSelect({
     </SelectField>
   );
 }
+
+export const CHANNELS: Record<NotifyChannel, MessageKey> = {
+  EMAIL: "channelEmail",
+  SMS: "channelSms",
+  BOTH: "channelBoth",
+};
 
 export type BadgeTone = "neutral" | "warning" | "success" | "muted";
 

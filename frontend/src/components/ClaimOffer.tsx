@@ -29,6 +29,8 @@ type ClaimState =
     }
   | { kind: "taken" }
   | { kind: "expired" }
+  /** L'inscription du patient est annulée ou a déjà servi : refus définitif. */
+  | { kind: "ineligible" }
   | { kind: "notFound" }
   | { kind: "loadError" }
   | { kind: "claimError"; offer: PublicOfferResponse };
@@ -68,6 +70,15 @@ function fromError(error: unknown, fallback: ClaimState): ClaimState {
 function isDefiniteRefusal(error: unknown): boolean {
   return (
     error instanceof ApiError && (error.status === 404 || error.status === 410)
+  );
+}
+
+/** 409 propre à ce patient, à distinguer d'un créneau pris par un autre. */
+function isIneligible(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.code === "WAITLIST_ENTRY_INELIGIBLE"
   );
 }
 
@@ -119,6 +130,10 @@ export function ClaimOffer({ token }: { token: string }) {
         setState(fromError(error, { kind: "claimError", offer }));
         return;
       }
+      if (isIneligible(error)) {
+        await settleIneligible();
+        return;
+      }
     }
     await reconcile(offer);
   }
@@ -135,6 +150,21 @@ export function ClaimOffer({ token }: { token: string }) {
     }
     if (next.kind === "ready" || next.kind === "claimError") {
       claimStartedRef.current = false;
+    }
+    setState(next);
+  }
+
+  /**
+   * Refus définitif : le verrou reste pris et rien n'invite à réessayer. Seul
+   * un GET CLAIMED l'emporte, car une tentative précédente a pu réussir.
+   */
+  async function settleIneligible() {
+    let next: ClaimState = { kind: "ineligible" };
+    try {
+      const current = fromOffer(await getPublicOffer(token));
+      if (current.kind === "confirmed") next = current;
+    } catch {
+      // Relecture impossible : le refus du POST reste valable.
     }
     setState(next);
   }
@@ -221,6 +251,17 @@ export function ClaimOffer({ token }: { token: string }) {
             tone="expired"
             title={t.claim.expiredTitle}
             text={t.claim.expiredText}
+          />
+        </ClaimCard>
+      );
+
+    case "ineligible":
+      return (
+        <ClaimCard>
+          <StatusPanel
+            tone="taken"
+            title={t.claim.ineligibleTitle}
+            text={t.claim.ineligibleText}
           />
         </ClaimCard>
       );

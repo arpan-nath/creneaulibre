@@ -1,4 +1,4 @@
-/** Types alignés sur docs/API_CONTRACT.md (v1.1). */
+/** Types alignés sur docs/API_CONTRACT.md (v1.2). */
 
 /** Date ISO-8601 UTC, ex. "2027-01-15T14:30:00Z". */
 export type IsoDateString = string;
@@ -39,7 +39,7 @@ export interface CreateServiceRequest {
   durationMinutes: number;
 }
 
-// 4. Créneaux
+// 4. Créneaux et offres générées
 export type SlotStatus = "BOOKED" | "OPEN" | "CLAIMED" | "EXPIRED";
 
 export interface SlotDto {
@@ -62,6 +62,21 @@ export interface CreateSlotRequest {
 export interface CancelSlotResponse {
   slot: SlotDto;
   offersSent: number;
+}
+
+/** Offre vue par la clinique ; la version publique est PublicOfferResponse. */
+export interface SlotOfferDto {
+  id: number;
+  slotId: number;
+  waitlistEntryId: number;
+  patientName: string;
+  notifyChannel: NotifyChannel;
+  token: string;
+  claimUrl: string;
+  status: OfferStatus;
+  sentAt: IsoDateString;
+  expiresAt: IsoDateString;
+  claimedAt: IsoDateString | null;
 }
 
 // 5. Liste d'attente
@@ -113,13 +128,26 @@ export interface ClaimOfferResponse {
 
 // Erreurs
 export type KnownApiErrorCode =
-  | "OFFER_NOT_FOUND"
-  | "SLOT_ALREADY_CLAIMED"
-  | "OFFER_EXPIRED"
+  // 400
+  | "VALIDATION_ERROR"
+  | "BAD_REQUEST"
+  // 401
+  | "UNAUTHORIZED"
   | "INVALID_CREDENTIALS"
+  // 403
+  | "FORBIDDEN"
+  // 404
+  | "NOT_FOUND"
+  | "OFFER_NOT_FOUND"
+  // 409
+  | "CONFLICT"
   | "EMAIL_ALREADY_EXISTS"
   | "CLINIC_SLUG_EXISTS"
-  | "WAITLIST_ENTRY_INELIGIBLE";
+  | "SLOT_ALREADY_CLAIMED"
+  | "WAITLIST_ENTRY_INELIGIBLE"
+  | "SLOT_NOT_BOOKED"
+  // 410
+  | "OFFER_EXPIRED";
 
 /** `string & {}` accepte tout code tout en gardant l'autocomplétion. */
 export type ApiErrorCode = KnownApiErrorCode | (string & {});
