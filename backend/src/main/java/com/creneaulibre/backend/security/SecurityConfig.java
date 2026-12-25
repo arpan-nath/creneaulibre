@@ -40,19 +40,24 @@ class SecurityConfig {
         this.errors = errors;
     }
 
-    /** Routes publiques : l'en-tête Authorization y est ignoré, même si le jeton est périmé. */
+    /** Public routes: the Authorization header and the session cookie are ignored there, even if they are stale. */
     @Bean
     @Order(1)
     SecurityFilterChain publicApi(HttpSecurity http) throws Exception {
         return stateless(http)
                 .securityMatchers(matchers -> matchers
                         .requestMatchers(HttpMethod.GET, "/api/health")
-                        .requestMatchers("/api/auth/**", "/api/public/**"))
+                        .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login", "/api/auth/logout",
+                                "/api/webhooks/stripe")
+                        .requestMatchers("/api/public/**"))
                 .authorizeHttpRequests(requests -> requests.anyRequest().permitAll())
                 .build();
     }
 
-    /** Tout le reste exige un JWT valide, et {clinicId} doit être la clinique de ce JWT. */
+    /**
+     * Everything else requires a valid JWT, from the Authorization header or the session cookie, and {clinicId} must be
+     * the clinic of that JWT.
+     */
     @Bean
     @Order(2)
     SecurityFilterChain protectedApi(HttpSecurity http) throws Exception {
@@ -70,6 +75,7 @@ class SecurityConfig {
                         .requestMatchers("/api/clinics/{clinicId}/**").access(sameClinic())
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2
+                        .bearerTokenResolver(new HeaderOrCookieTokenResolver())
                         .jwt(Customizer.withDefaults())
                         .authenticationEntryPoint(unauthorized)
                         .accessDeniedHandler(forbidden))
@@ -79,7 +85,10 @@ class SecurityConfig {
                 .build();
     }
 
-    /** Sans session ni cookie, l'API n'est pas exposée au CSRF. Le bean corsFilter répond aux préflights. */
+    /**
+     * No CSRF token is needed despite the session cookie: SameSite=Lax keeps it out of cross-site POST requests, and
+     * the corsFilter bean, which also answers preflights, refuses any request from an origin that is not allowed.
+     */
     private static HttpSecurity stateless(HttpSecurity http) throws Exception {
         return http
                 .cors(Customizer.withDefaults())
@@ -99,13 +108,8 @@ class SecurityConfig {
     /** Utilisé par http.cors() grâce à son nom, « corsFilter ». */
     @Bean
     CorsFilter corsFilter(@Value("${app.cors.allowed-origins}") List<String> allowedOrigins) {
-        CorsConfiguration cors = new CorsConfiguration();
-        cors.setAllowedOrigins(allowedOrigins);
-        cors.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
-        cors.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE, HttpHeaders.ACCEPT));
-        cors.setMaxAge(Duration.ofHours(1));
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-        source.registerCorsConfiguration("/api/**", cors);
+        source.registerCorsConfiguration("/api/**", corsConfiguration(allowedOrigins));
 
         CorsFilter filter = new CorsFilter(source);
         filter.setCorsProcessor(new DefaultCorsProcessor() {
@@ -115,6 +119,22 @@ class SecurityConfig {
             }
         });
         return filter;
+    }
+
+    /** Allows credentials, that is the session cookie; hence no wildcard, which would open the API to any site. */
+    static CorsConfiguration corsConfiguration(List<String> allowedOrigins) {
+        if (allowedOrigins.stream().anyMatch(origin -> origin.contains("*"))) {
+            throw new IllegalArgumentException(
+                    "CORS_ALLOWED_ORIGINS must list explicit origins, such as https://app.example.com, without \"*\"");
+        }
+        CorsConfiguration cors = new CorsConfiguration();
+        cors.setAllowedOrigins(allowedOrigins);
+        cors.setAllowCredentials(true);
+        cors.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
+        cors.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE, HttpHeaders.ACCEPT));
+        cors.setExposedHeaders(List.of(HttpHeaders.RETRY_AFTER));
+        cors.setMaxAge(Duration.ofHours(1));
+        return cors;
     }
 
     @Bean

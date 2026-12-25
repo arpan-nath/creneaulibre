@@ -22,6 +22,18 @@ app:
   expiration:
     # Les tests appellent OfferExpirationService directement.
     enabled: false
+  cookie:
+    secure: false
+  rate-limit:
+    # All the tests call from the same address. RateLimitApiTest enables it for itself.
+    enabled: false
+  stripe:
+    # Pinned: the environment of the host must never trigger a call to the real Stripe. The port is closed.
+    secret-key: ""
+    webhook-secret: ""
+    price-id-solo: ""
+    price-id-clinic: ""
+    api-base-url: http://127.0.0.1:9
   # Valeurs figées : les variables d'environnement du poste ne doivent provoquer aucun envoi réel.
   public-base-url: http://localhost:3000
   notifications:

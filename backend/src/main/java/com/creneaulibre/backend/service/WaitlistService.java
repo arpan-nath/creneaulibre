@@ -57,7 +57,7 @@ public class WaitlistService {
                 service,
                 request.patientName(),
                 request.patientEmail(),
-                request.patientPhone(),
+                request.normalizedPhone(),
                 request.notifyChannel(),
                 clock.instant())));
     }

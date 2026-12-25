@@ -70,4 +70,12 @@ public interface SlotOfferRepository extends JpaRepository<SlotOffer, Long> {
             where o.waitlistEntry.id in :entryIds and o.status = OfferStatus.PENDING
             """)
     Set<Long> findEntryIdsWithPendingOffer(Collection<Long> entryIds);
+
+    /** Slots of the clinic claimed from {@code start} (inclusive) to {@code end} (exclusive). */
+    @Query("""
+            select count(distinct s.id) from SlotOffer o join o.slot s
+            where s.clinic.id = :clinicId and s.status = SlotStatus.CLAIMED
+                and o.status = OfferStatus.CLAIMED and o.claimedAt >= :start and o.claimedAt < :end
+            """)
+    long countSlotsClaimedBetween(Long clinicId, Instant start, Instant end);
 }

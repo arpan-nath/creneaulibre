@@ -1,12 +1,24 @@
 package com.creneaulibre.backend;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
+import java.util.Map;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationState;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 /** Le démarrage du contexte valide aussi les entités contre le schéma (ddl-auto=validate). */
 @IntegrationTest
@@ -19,11 +31,72 @@ class SchemaMigrationTest {
     private JdbcTemplate jdbc;
 
     @Test
-    void appliesV1() {
-        assertThat(flyway.info().applied()).singleElement().satisfies(migration -> {
-            assertThat(migration.getVersion().getVersion()).isEqualTo("1");
-            assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS);
-        });
+    void appliesV1ThenV2() {
+        assertThat(flyway.info().applied())
+                .allSatisfy(migration -> assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS))
+                .extracting(migration -> migration.getVersion().getVersion()).containsExactly("1", "2");
+    }
+
+    @Test
+    void v2AddsTheBillingAndConsentColumns() {
+        assertThat(columnsOf("clinics")).containsAllEntriesOf(Map.of(
+                "stripe_customer_id", "YES",
+                "stripe_subscription_id", "YES",
+                "subscription_plan", "NO",
+                "subscription_status", "NO",
+                "trial_ends_at", "YES",
+                "current_period_end", "YES",
+                "last_stripe_event_created_at", "YES"));
+        assertThat(columnsOf("waitlist_entries")).containsEntry("consent_given_at", "YES");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"stripe_customer_id", "stripe_subscription_id"})
+    void stripeIdentifiersAreUniqueButOptional(String column) {
+        jdbc.update("DELETE FROM clinics");
+        try {
+            String insert = "INSERT INTO clinics (name, slug, contact_email, " + column + ") VALUES ('A', ?, 'a@b.ca', ?)";
+            jdbc.update(insert, "sans-stripe-1", null);
+            jdbc.update(insert, "sans-stripe-2", null);
+            jdbc.update(insert, "stripe-1", "id_1");
+
+            assertThatThrownBy(() -> jdbc.update(insert, "stripe-2", "id_1"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        } finally {
+            jdbc.update("DELETE FROM clinics");
+        }
+    }
+
+    /** Clinics registered under V1 get the same trial as new ones, instead of losing slot cancellation. */
+    @Test
+    void v2GrantsATrialToExistingClinics() {
+        String url = "jdbc:h2:mem:migration;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;"
+                + "DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
+        JdbcTemplate old = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
+        Flyway.configure().dataSource(url, "sa", "").target("1").load().migrate();
+        old.update("INSERT INTO clinics (name, slug, contact_email) VALUES ('A', 'a', 'a@b.ca')");
+
+        Flyway.configure().dataSource(url, "sa", "").load().migrate();
+
+        assertThat(old.queryForMap("SELECT subscription_plan, subscription_status FROM clinics"))
+                .containsEntry("subscription_plan", "TRIAL").containsEntry("subscription_status", "TRIALING");
+        Instant trialEndsAt = old.queryForObject("SELECT trial_ends_at FROM clinics", LocalDateTime.class)
+                .toInstant(ZoneOffset.UTC);
+        assertThat(trialEndsAt).isCloseTo(Instant.now().plus(14, ChronoUnit.DAYS), within(1, ChronoUnit.MINUTES));
+    }
+
+    /** Column name to IS_NULLABLE. */
+    private Map<String, String> columnsOf(String table) {
+        return jdbc.query("""
+                SELECT LOWER(column_name) AS name, is_nullable FROM information_schema.columns
+                WHERE table_schema = SCHEMA() AND table_name = ?
+                """, rs -> {
+                    Map<String, String> columns = new HashMap<>();
+                    while (rs.next()) {
+                        columns.put(rs.getString(1), rs.getString(2));
+                    }
+                    return columns;
+                }, table);
     }
 
     @Test

@@ -33,13 +33,14 @@ public record JoinWaitlistRequest(
 
     private static final String CONSENT_REQUIRED = "le consentement du patient est obligatoire";
 
-    /** Le téléphone n'est mis sous forme canonique qu'après validation de sa longueur, voir normalizedPhone. */
+    /** The phone number is kept as typed, for its validation; see normalizedPhone. */
     public JoinWaitlistRequest {
         patientName = InputText.strip(patientName);
         patientEmail = ContactNormalizer.email(patientEmail);
         patientPhone = InputText.blankToNull(patientPhone);
     }
 
+    /** E.164 form of the phone number, or null without one. */
     public String normalizedPhone() {
         return ContactNormalizer.phone(patientPhone);
     }
@@ -51,7 +52,12 @@ public record JoinWaitlistRequest(
 
     @AssertTrue(message = "le téléphone du patient est obligatoire pour ce canal de notification")
     public boolean isPhonePresentIfRequired() {
-        return notifyChannel == null || notifyChannel == NotifyChannel.EMAIL || normalizedPhone() != null;
+        return notifyChannel == null || notifyChannel == NotifyChannel.EMAIL || patientPhone != null;
+    }
+
+    @AssertTrue(message = "le téléphone du patient est invalide")
+    public boolean isPhoneValid() {
+        return patientPhone == null || normalizedPhone() != null;
     }
 
     /** Ne pas journaliser les données personnelles. */

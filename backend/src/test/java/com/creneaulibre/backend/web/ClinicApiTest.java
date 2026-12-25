@@ -135,7 +135,7 @@ class ClinicApiTest extends ApiTestSupport {
                 {"serviceId": %d, "patientName": "Marie Gagnon", "patientEmail": "marie@example.com",
                  "patientPhone": "+15145550199", "notifyChannel": "BOTH"}
                 """.formatted(clinic.serviceId())).andExpect(status().isCreated())
-                .andExpect(jsonPath("$.length()").value(9))
+                .andExpect(jsonPath("$.length()").value(10))
                 .andExpect(jsonPath("$.clinicId").value(clinic.clinicId()))
                 .andExpect(jsonPath("$.serviceId").value(clinic.serviceId()))
                 .andExpect(jsonPath("$.patientName").value("Marie Gagnon"))
@@ -143,13 +143,14 @@ class ClinicApiTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.patientPhone").value("+15145550199"))
                 .andExpect(jsonPath("$.notifyChannel").value("BOTH"))
                 .andExpect(jsonPath("$.status").value("WAITING"))
+                .andExpect(jsonPath("$.consentGivenAt").isEmpty())
                 .andExpect(jsonPath("$.createdAt").value("2027-01-15T12:00:00Z")));
         // Les champs optionnels absents ou vides sont présents dans la réponse, à null.
         JsonNode minimal = read(postAs(clinic.token(), clinic.path("/waitlist"), """
                 {"serviceId": %d, "patientName": "Paul Roy", "patientEmail": "", "patientPhone": "+15145550100",
                  "notifyChannel": "SMS"}
                 """.formatted(clinic.serviceId())).andExpect(status().isCreated()));
-        assertThat(minimal.size()).isEqualTo(9);
+        assertThat(minimal.size()).isEqualTo(10);
         assertThat(minimal.get("patientEmail").isNull()).isTrue();
 
         JsonNode list = read(getAs(clinic.token(), clinic.path("/waitlist")).andExpect(status().isOk()));
@@ -196,6 +197,39 @@ class ClinicApiTest extends ApiTestSupport {
         ResultActions result = postAs(clinic.token(), clinic.path("/waitlist"), json.writeValueAsString(body));
 
         result.andExpect(expected == 201 ? status().isCreated() : error(400, "VALIDATION_ERROR"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "514 555-0199,     +15145550199",
+            "(514) 555.0199,   +15145550199",
+            "1-514-555-0199,   +15145550199",
+            "+33 6 12 34 56 78, +33612345678"})
+    void storesThePhoneAsE164(String phone, String stored) throws Exception {
+        postAs(clinic.token(), clinic.path("/waitlist"), phoneBody(phone, "SMS"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.patientPhone").value(stored));
+
+        assertThat(jdbc.queryForObject("SELECT patient_phone FROM waitlist_entries", String.class))
+                .isEqualTo(stored);
+    }
+
+    /** Whatever the channel: an unused phone number must be valid too. */
+    @ParameterizedTest
+    @ValueSource(strings = {"abc", "555-0199", "+0123456789", "+1234567890123456", "( ) - ."})
+    void rejectsAnInvalidPhone(String phone) throws Exception {
+        for (String channel : List.of("SMS", "EMAIL", "BOTH")) {
+            postAs(clinic.token(), clinic.path("/waitlist"), phoneBody(phone, channel))
+                    .andExpect(error(400, "VALIDATION_ERROR"))
+                    .andExpect(jsonPath("$.message", containsString("téléphone")));
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries", Integer.class)).isZero();
+    }
+
+    private String phoneBody(String phone, String channel) {
+        return """
+                {"serviceId": %d, "patientName": "Marie", "patientEmail": "p@example.com", "patientPhone": "%s",
+                 "notifyChannel": "%s"}
+                """.formatted(clinic.serviceId(), phone, channel);
     }
 
     // Annulation

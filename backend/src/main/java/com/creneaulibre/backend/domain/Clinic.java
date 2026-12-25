@@ -2,6 +2,8 @@ package com.creneaulibre.backend.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -29,6 +31,27 @@ public class Clinic {
     @Column(nullable = false)
     private String contactEmail;
 
+    @Column(unique = true, length = 128)
+    private String stripeCustomerId;
+
+    @Column(unique = true, length = 128)
+    private String stripeSubscriptionId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private SubscriptionPlan subscriptionPlan = SubscriptionPlan.TRIAL;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private SubscriptionStatus subscriptionStatus = SubscriptionStatus.TRIALING;
+
+    private Instant trialEndsAt;
+
+    private Instant currentPeriodEnd;
+
+    /** Date of the last Stripe event applied, in epoch seconds; null before the first one. */
+    private Long lastStripeEventCreatedAt;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -40,6 +63,50 @@ public class Clinic {
         this.name = name;
         this.slug = slug;
         this.contactEmail = contactEmail;
+    }
+
+    public void startTrial(Instant endsAt) {
+        this.subscriptionPlan = SubscriptionPlan.TRIAL;
+        this.subscriptionStatus = SubscriptionStatus.TRIALING;
+        this.trialEndsAt = endsAt;
+    }
+
+    /** Paid subscription, or trial still running. A trial without an end date is considered over. */
+    public boolean isSubscribedAt(Instant now) {
+        return switch (subscriptionStatus) {
+            case ACTIVE -> true;
+            case TRIALING -> trialEndsAt != null && now.isBefore(trialEndsAt);
+            case PAST_DUE, CANCELED -> false;
+        };
+    }
+
+    /** @param customerId null to keep the current customer */
+    public void linkStripe(String customerId, String subscriptionId) {
+        if (customerId != null) {
+            this.stripeCustomerId = customerId;
+        }
+        this.stripeSubscriptionId = subscriptionId;
+    }
+
+    /** @param created date of the event in epoch seconds, or null if unknown */
+    public boolean isOlderThanLastStripeEvent(Long created) {
+        return created != null && lastStripeEventCreatedAt != null && created < lastStripeEventCreatedAt;
+    }
+
+    /** Never moves the date backwards. A null date is not recorded. */
+    public void recordStripeEvent(Long created) {
+        if (created != null && !isOlderThanLastStripeEvent(created)) {
+            this.lastStripeEventCreatedAt = created;
+        }
+    }
+
+    /** Whether Stripe still bills a subscription, even if the last payment failed. */
+    public boolean hasRunningSubscription() {
+        return subscriptionStatus == SubscriptionStatus.ACTIVE || subscriptionStatus == SubscriptionStatus.PAST_DUE;
+    }
+
+    public boolean hasStripeCustomer() {
+        return stripeCustomerId != null && !stripeCustomerId.isBlank();
     }
 
     public Long getId() {
@@ -60,6 +127,42 @@ public class Clinic {
 
     public String getContactEmail() {
         return contactEmail;
+    }
+
+    public String getStripeCustomerId() {
+        return stripeCustomerId;
+    }
+
+    public String getStripeSubscriptionId() {
+        return stripeSubscriptionId;
+    }
+
+    public SubscriptionPlan getSubscriptionPlan() {
+        return subscriptionPlan;
+    }
+
+    public void setSubscriptionPlan(SubscriptionPlan subscriptionPlan) {
+        this.subscriptionPlan = subscriptionPlan;
+    }
+
+    public SubscriptionStatus getSubscriptionStatus() {
+        return subscriptionStatus;
+    }
+
+    public void setSubscriptionStatus(SubscriptionStatus subscriptionStatus) {
+        this.subscriptionStatus = subscriptionStatus;
+    }
+
+    public Instant getTrialEndsAt() {
+        return trialEndsAt;
+    }
+
+    public Instant getCurrentPeriodEnd() {
+        return currentPeriodEnd;
+    }
+
+    public void setCurrentPeriodEnd(Instant currentPeriodEnd) {
+        this.currentPeriodEnd = currentPeriodEnd;
     }
 
     public Instant getCreatedAt() {

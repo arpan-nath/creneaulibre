@@ -5,11 +5,15 @@ import com.creneaulibre.backend.domain.User;
 import com.creneaulibre.backend.domain.UserRole;
 import com.creneaulibre.backend.dto.AuthResponse;
 import com.creneaulibre.backend.dto.LoginRequest;
+import com.creneaulibre.backend.dto.MeResponse;
 import com.creneaulibre.backend.dto.RegisterRequest;
 import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.ServiceRepository;
 import com.creneaulibre.backend.repository.UserRepository;
 import com.creneaulibre.backend.security.TokenService;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.temporal.ChronoUnit;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -21,25 +25,28 @@ public class AuthService {
 
     private static final String DEFAULT_SERVICE_NAME = "Consultation générale";
     private static final int DEFAULT_SERVICE_MINUTES = 30;
+    private static final Duration TRIAL_DURATION = Duration.ofDays(14);
 
     private final ClinicRepository clinics;
     private final UserRepository users;
     private final ServiceRepository services;
     private final PasswordEncoder passwordEncoder;
     private final TokenService tokens;
+    private final Clock clock;
     private final String unknownUserHash;
 
     public AuthService(ClinicRepository clinics, UserRepository users, ServiceRepository services,
-            PasswordEncoder passwordEncoder, TokenService tokens) {
+            PasswordEncoder passwordEncoder, TokenService tokens, Clock clock) {
         this.clinics = clinics;
         this.users = users;
         this.services = services;
         this.passwordEncoder = passwordEncoder;
         this.tokens = tokens;
+        this.clock = clock;
         this.unknownUserHash = passwordEncoder.encode("utilisateur-inconnu");
     }
 
-    /** Crée la clinique, son OWNER et le service par défaut : tout ou rien. */
+    /** Creates the clinic, with its trial, its OWNER and the default service: all or nothing. */
     @Transactional
     public AuthResponse register(RegisterRequest request) {
         if (users.existsByEmail(request.email())) {
@@ -51,9 +58,10 @@ public class AuthService {
         }
 
         // Les contraintes UNIQUE tranchent entre deux inscriptions simultanées.
-        Clinic clinic;
+        Clinic clinic = new Clinic(request.clinicName(), slug, request.email());
+        clinic.startTrial(clock.instant().truncatedTo(ChronoUnit.SECONDS).plus(TRIAL_DURATION));
         try {
-            clinic = clinics.saveAndFlush(new Clinic(request.clinicName(), slug, request.email()));
+            clinic = clinics.saveAndFlush(clinic);
         } catch (DataIntegrityViolationException e) {
             throw clinicSlugExists();
         }
@@ -79,6 +87,12 @@ public class AuthService {
                     HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Courriel ou mot de passe incorrect.");
         }
         return toResponse(user);
+    }
+
+    /** @throws ApiException 401 if the account was deleted since its token was issued */
+    public MeResponse me(Long userId) {
+        return users.findWithClinicById(userId).map(MeResponse::from).orElseThrow(() -> new ApiException(
+                HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Ce compte n'existe plus."));
     }
 
     private AuthResponse toResponse(User user) {

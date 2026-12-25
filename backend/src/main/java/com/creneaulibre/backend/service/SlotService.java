@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.service;
 
+import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.OfferStatus;
 import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotOffer;
@@ -12,6 +13,7 @@ import com.creneaulibre.backend.dto.SlotDto;
 import com.creneaulibre.backend.dto.SlotOfferDto;
 import com.creneaulibre.backend.notification.OfferNotification;
 import com.creneaulibre.backend.notification.OffersCreatedEvent;
+import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.ServiceRepository;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.repository.SlotRepository;
@@ -42,6 +44,7 @@ public class SlotService {
     /** 32 octets, soit 64 caractères hexadécimaux. */
     private static final int TOKEN_BYTES = 32;
 
+    private final ClinicRepository clinics;
     private final SlotRepository slots;
     private final ServiceRepository services;
     private final SlotOfferRepository offers;
@@ -51,8 +54,10 @@ public class SlotService {
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
-    public SlotService(SlotRepository slots, ServiceRepository services, SlotOfferRepository offers,
-            WaitlistEntryRepository entries, ClaimLinks links, ApplicationEventPublisher events, Clock clock) {
+    public SlotService(ClinicRepository clinics, SlotRepository slots, ServiceRepository services,
+            SlotOfferRepository offers, WaitlistEntryRepository entries, ClaimLinks links,
+            ApplicationEventPublisher events, Clock clock) {
+        this.clinics = clinics;
         this.slots = slots;
         this.services = services;
         this.offers = offers;
@@ -96,13 +101,19 @@ public class SlotService {
     }
 
     /**
-     * Libère un créneau réservé et crée une offre par patient en attente du même service.
+     * Frees a booked slot and creates one offer per patient waiting for the same service. Reserved to clinics with a
+     * subscription or a running trial, which is checked first, whatever the slot.
      *
-     * <p>Le verrou sur le créneau sérialise les annulations concurrentes : la seconde le trouve déjà OPEN.
-     * Même ordre de verrouillage (créneau, puis entrées) et même isolation que {@link SlotClaimService}.
+     * <p>The lock on the slot serializes concurrent cancellations: the second one finds it already OPEN.
+     * Same locking order (slot, then entries) and same isolation as {@link SlotClaimService}.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CancelSlotResponse cancel(Long clinicId, Long slotId) {
+        Clinic clinic = clinics.findById(clinicId).orElseThrow(() -> ApiException.notFound("Clinique introuvable."));
+        if (!clinic.isSubscribedAt(clock.instant())) {
+            throw new ApiException(HttpStatus.PAYMENT_REQUIRED, "SUBSCRIPTION_REQUIRED",
+                    "Un abonnement actif est requis pour proposer un créneau aux patients en attente.");
+        }
         Slot slot = slots.findByIdAndClinicIdForUpdate(slotId, clinicId).orElseThrow(() ->
                 ApiException.notFound("Créneau introuvable."));
         if (slot.getStatus() != SlotStatus.BOOKED) {

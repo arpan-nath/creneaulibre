@@ -27,6 +27,12 @@ public interface WaitlistEntryRepository extends JpaRepository<WaitlistEntry, Lo
             """)
     List<Contact> findActiveContacts(Long clinicId, Long serviceId);
 
+    @Query("""
+            select count(e) from WaitlistEntry e
+            where e.clinic.id = :clinicId and e.status in (WaitlistStatus.WAITING, WaitlistStatus.NOTIFIED)
+            """)
+    long countActive(Long clinicId);
+
     /** Sans verrou ni chargement : l'état des entrées ne doit être lu qu'une fois celles-ci verrouillées. */
     @Query("""
             select e.id from WaitlistEntry e
