@@ -14,6 +14,7 @@ public record WaitlistEntryDto(
         String patientPhone,
         NotifyChannel notifyChannel,
         WaitlistStatus status,
+        Instant consentGivenAt,
         Instant createdAt) {
 
     public static WaitlistEntryDto from(WaitlistEntry entry) {
@@ -26,6 +27,7 @@ public record WaitlistEntryDto(
                 entry.getPatientPhone(),
                 entry.getNotifyChannel(),
                 entry.getStatus(),
+                entry.getConsentGivenAt(),
                 entry.getCreatedAt());
     }
 }

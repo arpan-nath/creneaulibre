@@ -1,0 +1,23 @@
+package com.creneaulibre.backend.dto;
+
+import com.creneaulibre.backend.domain.Clinic;
+import com.creneaulibre.backend.domain.SubscriptionPlan;
+import com.creneaulibre.backend.domain.SubscriptionStatus;
+import com.creneaulibre.backend.domain.User;
+import java.time.Instant;
+
+public record MeResponse(
+        Long clinicId,
+        String clinicSlug,
+        String clinicName,
+        String email,
+        SubscriptionPlan subscriptionPlan,
+        SubscriptionStatus subscriptionStatus,
+        Instant trialEndsAt) {
+
+    public static MeResponse from(User user) {
+        Clinic clinic = user.getClinic();
+        return new MeResponse(clinic.getId(), clinic.getSlug(), clinic.getName(), user.getEmail(),
+                clinic.getSubscriptionPlan(), clinic.getSubscriptionStatus(), clinic.getTrialEndsAt());
+    }
+}

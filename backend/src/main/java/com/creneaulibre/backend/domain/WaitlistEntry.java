@@ -46,6 +46,9 @@ public class WaitlistEntry {
     @Column(nullable = false)
     private WaitlistStatus status = WaitlistStatus.WAITING;
 
+    /** Proof of consent (CASL, Law 25) given by the patient on self-signup; null if the clinic made the entry. */
+    private Instant consentGivenAt;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -68,6 +71,11 @@ public class WaitlistEntry {
         this.patientPhone = patientPhone;
         this.notifyChannel = notifyChannel;
         this.createdAt = createdAt.truncatedTo(ChronoUnit.SECONDS);
+    }
+
+    /** @param givenAt truncated to the second, like the column */
+    public void recordConsent(Instant givenAt) {
+        this.consentGivenAt = givenAt.truncatedTo(ChronoUnit.SECONDS);
     }
 
     public void markNotified() {
@@ -128,6 +136,10 @@ public class WaitlistEntry {
 
     public WaitlistStatus getStatus() {
         return status;
+    }
+
+    public Instant getConsentGivenAt() {
+        return consentGivenAt;
     }
 
     public Instant getCreatedAt() {

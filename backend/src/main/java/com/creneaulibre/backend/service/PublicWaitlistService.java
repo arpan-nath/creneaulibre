@@ -10,6 +10,7 @@ import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.ServiceRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import java.time.Clock;
+import java.time.Instant;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -50,7 +51,7 @@ public class PublicWaitlistService {
                 .orElseThrow(() -> ApiException.notFound("Service introuvable."));
         String email = request.patientEmail();
         String phone = request.normalizedPhone();
-        // Comparaison en Java : les coordonnées saisies par la clinique sont stockées telles quelles.
+        // Compared in Java: emails typed by the clinic, and phones stored before v1.4, are not in canonical form.
         boolean alreadyJoined = entries.findActiveContacts(clinic.getId(), service.getId()).stream()
                 .anyMatch(contact -> email != null && email.equals(ContactNormalizer.email(contact.email()))
                         || phone != null && phone.equals(ContactNormalizer.phone(contact.phone())));
@@ -58,8 +59,12 @@ public class PublicWaitlistService {
             throw new ApiException(HttpStatus.CONFLICT, "WAITLIST_ALREADY_JOINED",
                     "Vous êtes déjà sur la liste d'attente de ce service.");
         }
-        return JoinWaitlistResponse.from(entries.save(new WaitlistEntry(
-                clinic, service, request.patientName(), email, phone, request.notifyChannel(), clock.instant())));
+        Instant now = clock.instant();
+        WaitlistEntry entry = new WaitlistEntry(
+                clinic, service, request.patientName(), email, phone, request.notifyChannel(), now);
+        // Validation has already refused requests without consent.
+        entry.recordConsent(now);
+        return JoinWaitlistResponse.from(entries.save(entry));
     }
 
     private Clinic findClinic(String slug) {

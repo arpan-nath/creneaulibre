@@ -18,6 +18,7 @@ import com.creneaulibre.backend.repository.SlotRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -55,7 +56,10 @@ public class TestData {
     }
 
     public Slot slot(SlotStatus status, Instant startsAt) {
-        Clinic clinic = clinics.save(new Clinic("Clinique Rosemont", "rosemont", "admin@rosemont.ca"));
+        Clinic clinic = new Clinic("Clinique Rosemont", "rosemont", "admin@rosemont.ca");
+        // Without a running trial, cancelling a slot would be refused (402).
+        clinic.startTrial(NOW.plus(14, ChronoUnit.DAYS));
+        clinic = clinics.save(clinic);
         Service service = services.save(new Service(clinic, "Nettoyage dentaire", 30));
         return slots.save(new Slot(
                 clinic, service, "Dr. Tremblay", startsAt, startsAt.plus(Duration.ofMinutes(30)), status));

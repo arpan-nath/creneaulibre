@@ -22,6 +22,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.ResultActions;
 
 /** Inscription publique (contrat v1.3, section 8) : sauf mention contraire, aucun appel n'envoie de JWT. */
@@ -132,6 +133,11 @@ class PublicWaitlistApiTest extends ApiTestSupport {
             "BOTH, null, +15145550199, courriel",
             "EMAIL, pas-un-courriel, null, courriel",
             "SMS, a@b, +15145550199, courriel",
+            "SMS, null, abc, téléphone",
+            "SMS, null, 555-0199, téléphone",
+            "SMS, null, +0123456789, téléphone",
+            "SMS, null, +1234567890123456, téléphone",
+            "EMAIL, marie@example.com, abc, téléphone",
             "SMS, null, 123456789012345678901234567890123, 32 caractères"})
     void validatesTheContactDetails(String channel, String email, String phone, String expected) throws Exception {
         join(body(email, phone, channel)).andExpect(error(400, "VALIDATION_ERROR"))
@@ -161,6 +167,8 @@ class PublicWaitlistApiTest extends ApiTestSupport {
             "NOTIFIED, null, +1 (514) 555.01-99, SMS",
             "WAITING, null, +1\u00a0514\u202f555\u20110199, SMS",
             "WAITING, autre@example.com, +1-514-555-0199, BOTH",
+            "WAITING, null, 514 555-0199, SMS",
+            "NOTIFIED, null, 1 (514) 555-0199, SMS",
             "WAITING, marie@example.com, +14385550000, BOTH"})
     void refusesAnActiveDuplicate(String status, String email, String phone, String channel) throws Exception {
         join(body()).andExpect(status().isCreated());
@@ -168,6 +176,36 @@ class PublicWaitlistApiTest extends ApiTestSupport {
 
         join(body(email, phone, channel)).andExpect(error(409, "WAITLIST_ALREADY_JOINED"));
         assertThat(countEntries()).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"514 555-0199, +15145550199", "+15145550199, 514 555-0199"})
+    void theSamePhoneIsADuplicateWithOrWithoutItsCountryCode(String first, String second) throws Exception {
+        join(body(null, first, "SMS")).andExpect(status().isCreated());
+
+        join(body(null, second, "SMS")).andExpect(error(409, "WAITLIST_ALREADY_JOINED"));
+        assertThat(jdbc.queryForObject("SELECT patient_phone FROM waitlist_entries", String.class))
+                .isEqualTo("+15145550199");
+    }
+
+    /** Rows written before phone numbers were normalized on the clinic endpoint. */
+    @Test
+    void comparesWithPhonesStoredBeforeNormalization() throws Exception {
+        join(body(null, "+15145550199", "SMS")).andExpect(status().isCreated());
+        jdbc.update("UPDATE waitlist_entries SET patient_phone = '514 555-0199'");
+
+        join(body(null, "+15145550199", "SMS")).andExpect(error(409, "WAITLIST_ALREADY_JOINED"));
+    }
+
+    @Test
+    void recordsWhenThePatientConsented() throws Exception {
+        join(body()).andExpect(status().isCreated());
+
+        assertThat(jdbc.queryForObject(
+                "SELECT CAST(consent_given_at AS CHAR(19)) FROM waitlist_entries", String.class))
+                .isEqualTo("2027-01-15 12:00:00");
+        getAs(clinic.token(), clinic.path("/waitlist"))
+                .andExpect(jsonPath("$[0].consentGivenAt").value("2027-01-15T12:00:00Z"));
     }
 
     /** La clinique peut saisir les coordonnées dans n'importe quel format. */
@@ -215,26 +253,31 @@ class PublicWaitlistApiTest extends ApiTestSupport {
     void simultaneousIdenticalRequestsCreateOneEntry() throws Exception {
         CyclicBarrier start = new CyclicBarrier(THREADS);
         ExecutorService pool = Executors.newFixedThreadPool(THREADS);
-        List<Integer> statuses = new ArrayList<>();
+        List<MockHttpServletResponse> responses = new ArrayList<>();
         try {
-            List<Future<Integer>> futures = new ArrayList<>();
+            List<Future<MockHttpServletResponse>> futures = new ArrayList<>();
             for (int i = 0; i < THREADS; i++) {
                 String request = body(i % 2 == 0 ? "marie@example.com" : "MARIE@example.com", null, "EMAIL")
                         .toString();
                 futures.add(pool.submit(() -> {
                     start.await(10, TimeUnit.SECONDS);
-                    return postAs(null, JOIN, request).andReturn().getResponse().getStatus();
+                    return postAs(null, JOIN, request).andReturn().getResponse();
                 }));
             }
-            for (Future<Integer> future : futures) {
-                statuses.add(future.get(30, TimeUnit.SECONDS));
+            for (Future<MockHttpServletResponse> future : futures) {
+                responses.add(future.get(30, TimeUnit.SECONDS));
             }
         } finally {
             pool.shutdownNow();
         }
 
-        assertThat(statuses).filteredOn(status -> status == 201).hasSize(1);
-        assertThat(statuses).filteredOn(status -> status == 409).hasSize(THREADS - 1);
+        assertThat(responses).filteredOn(response -> response.getStatus() == 201).hasSize(1);
+        assertThat(responses).filteredOn(response -> response.getStatus() == 409).hasSize(THREADS - 1)
+                .allSatisfy(response -> {
+                    assertThat(response.getContentType()).startsWith("application/json");
+                    assertThat(json.readTree(response.getContentAsString()).get("code").asText())
+                            .isEqualTo("WAITLIST_ALREADY_JOINED");
+                });
         assertThat(countEntries()).isEqualTo(1);
     }
 

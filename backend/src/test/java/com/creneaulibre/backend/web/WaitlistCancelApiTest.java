@@ -40,7 +40,7 @@ class WaitlistCancelApiTest extends ApiTestSupport {
         cancel(clinic, id).andExpect(status().isOk()).andExpect(content().json("""
                 {"id": %d, "clinicId": %d, "serviceId": %d, "patientName": "Marie", "patientEmail": "p@example.com",
                  "patientPhone": null, "notifyChannel": "EMAIL", "status": "CANCELLED",
-                 "createdAt": "2027-01-15T12:00:00Z"}
+                 "consentGivenAt": null, "createdAt": "2027-01-15T12:00:00Z"}
                 """.formatted(id, clinic.clinicId(), clinic.serviceId()), JsonCompareMode.STRICT));
 
         assertThat(entryStatus(id)).isEqualTo("CANCELLED");

@@ -12,4 +12,8 @@ public interface UserRepository extends JpaRepository<User, Long> {
     /** Avec la clinique, dont la connexion renvoie le nom et le slug hors transaction. */
     @EntityGraph(attributePaths = "clinic")
     Optional<User> findByEmail(String email);
+
+    /** With the clinic, for the same reason. */
+    @EntityGraph(attributePaths = "clinic")
+    Optional<User> findWithClinicById(Long id);
 }
