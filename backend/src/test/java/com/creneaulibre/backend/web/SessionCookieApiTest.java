@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.creneaulibre.backend.domain.UserRole;
 import com.creneaulibre.backend.security.TokenService;
 import jakarta.servlet.http.Cookie;
 import java.util.Arrays;
@@ -22,7 +23,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.ResultActions;
 
-/** Session cookie, GET /api/auth/me and POST /api/auth/logout (contract v1.4, section 2). */
+/** Session cookie, GET /api/auth/me and POST /api/auth/logout (contract v1.5, section 2). */
 class SessionCookieApiTest extends ApiTestSupport {
 
     private static final String COOKIE = "creneaulibre_session";
@@ -97,7 +98,7 @@ class SessionCookieApiTest extends ApiTestSupport {
         Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
         String expected = """
                 {"clinicId": %d, "clinicSlug": "clinique-rosemont", "clinicName": "Clinique Rosemont",
-                 "email": "admin@rosemont.ca", "subscriptionPlan": "TRIAL", "subscriptionStatus": "TRIALING",
+                 "email": "admin@rosemont.ca", "role": "OWNER", "subscriptionPlan": "TRIAL", "subscriptionStatus": "TRIALING",
                  "trialEndsAt": "2027-01-29T12:00:00Z"}
                 """.formatted(clinic.clinicId());
 
@@ -119,7 +120,7 @@ class SessionCookieApiTest extends ApiTestSupport {
         // Valid signature, but the account no longer exists.
         jdbc.update("DELETE FROM clinics");
         getAs(clinic.token(), ME).andExpect(error(401, "UNAUTHORIZED"));
-        getAs(tokens.issue(999_999L, 999_999L), ME).andExpect(error(401, "UNAUTHORIZED"));
+        getAs(tokens.issue(999_999L, 999_999L, UserRole.OWNER), ME).andExpect(error(401, "UNAUTHORIZED"));
     }
 
     @Test

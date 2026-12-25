@@ -10,6 +10,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "clinics")
@@ -51,6 +53,11 @@ public class Clinic {
 
     /** Date of the last Stripe event applied, in epoch seconds; null before the first one. */
     private Long lastStripeEventCreatedAt;
+
+    /** Secret of the public .ics feed; null for clinics created before v1.5, until it is first needed. */
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(unique = true, length = 64)
+    private String calendarFeedToken;
 
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
@@ -163,6 +170,14 @@ public class Clinic {
 
     public void setCurrentPeriodEnd(Instant currentPeriodEnd) {
         this.currentPeriodEnd = currentPeriodEnd;
+    }
+
+    public String getCalendarFeedToken() {
+        return calendarFeedToken;
+    }
+
+    public void setCalendarFeedToken(String calendarFeedToken) {
+        this.calendarFeedToken = calendarFeedToken;
     }
 
     public Instant getCreatedAt() {

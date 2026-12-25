@@ -31,10 +31,10 @@ class SchemaMigrationTest {
     private JdbcTemplate jdbc;
 
     @Test
-    void appliesV1ThenV2() {
+    void appliesV1ThenV2ThenV3() {
         assertThat(flyway.info().applied())
                 .allSatisfy(migration -> assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS))
-                .extracting(migration -> migration.getVersion().getVersion()).containsExactly("1", "2");
+                .extracting(migration -> migration.getVersion().getVersion()).containsExactly("1", "2", "3");
     }
 
     @Test
@@ -50,9 +50,24 @@ class SchemaMigrationTest {
         assertThat(columnsOf("waitlist_entries")).containsEntry("consent_given_at", "YES");
     }
 
+    @Test
+    void v3AddsTheCalendarTokenAndTheInvitations() {
+        assertThat(columnsOf("clinics")).containsEntry("calendar_feed_token", "YES");
+        assertThat(columnsOf("staff_invitations")).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "id", "NO",
+                "clinic_id", "NO",
+                "email", "NO",
+                "role", "NO",
+                "token", "NO",
+                "status", "NO",
+                "expires_at", "NO",
+                "accepted_at", "YES",
+                "created_at", "NO"));
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"stripe_customer_id", "stripe_subscription_id"})
-    void stripeIdentifiersAreUniqueButOptional(String column) {
+    @ValueSource(strings = {"stripe_customer_id", "stripe_subscription_id", "calendar_feed_token"})
+    void externalIdentifiersAreUniqueButOptional(String column) {
         jdbc.update("DELETE FROM clinics");
         try {
             String insert = "INSERT INTO clinics (name, slug, contact_email, " + column + ") VALUES ('A', ?, 'a@b.ca', ?)";
@@ -100,10 +115,11 @@ class SchemaMigrationTest {
     }
 
     @Test
-    void createsTheSixTables() {
+    void createsTheSevenTables() {
         assertThat(jdbc.queryForList(
                 "SELECT LOWER(table_name) FROM information_schema.tables WHERE table_schema = SCHEMA()",
                 String.class))
-                .contains("clinics", "users", "services", "waitlist_entries", "slots", "slot_offers");
+                .contains("clinics", "users", "services", "waitlist_entries", "slots", "slot_offers",
+                        "staff_invitations");
     }
 }

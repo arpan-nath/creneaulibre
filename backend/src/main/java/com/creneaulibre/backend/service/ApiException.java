@@ -23,6 +23,16 @@ public class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", message);
     }
 
+    public static ApiException emailAlreadyExists() {
+        return new ApiException(HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", "Ce courriel est déjà utilisé.");
+    }
+
+    /** For an accepted or revoked invitation. */
+    public static ApiException invitationAlreadyUsed() {
+        return new ApiException(HttpStatus.CONFLICT, "INVITATION_ALREADY_USED",
+                "Cette invitation a déjà été utilisée ou révoquée.");
+    }
+
     public HttpStatus getStatus() {
         return status;
     }

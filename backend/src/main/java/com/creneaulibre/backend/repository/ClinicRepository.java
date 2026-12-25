@@ -13,6 +13,8 @@ public interface ClinicRepository extends JpaRepository<Clinic, Long> {
 
     Optional<Clinic> findBySlug(String slug);
 
+    Optional<Clinic> findByCalendarFeedToken(String calendarFeedToken);
+
     /** Does not load the clinic: its subscription must only be read once the clinic is locked. */
     @Query("select c.id from Clinic c where c.stripeSubscriptionId = :subscriptionId")
     Optional<Long> findIdByStripeSubscriptionId(String subscriptionId);

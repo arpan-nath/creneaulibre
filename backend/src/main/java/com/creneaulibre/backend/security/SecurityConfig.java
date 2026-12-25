@@ -19,6 +19,7 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -35,9 +36,11 @@ import org.springframework.web.filter.CorsFilter;
 class SecurityConfig {
 
     private final ApiErrorWriter errors;
+    private final CurrentUserJwtConverter currentUser;
 
-    SecurityConfig(ApiErrorWriter errors) {
+    SecurityConfig(ApiErrorWriter errors, CurrentUserJwtConverter currentUser) {
         this.errors = errors;
+        this.currentUser = currentUser;
     }
 
     /** Public routes: the Authorization header and the session cookie are ignored there, even if they are stale. */
@@ -55,8 +58,10 @@ class SecurityConfig {
     }
 
     /**
-     * Everything else requires a valid JWT, from the Authorization header or the session cookie, and {clinicId} must be
-     * the clinic of that JWT.
+     * Everything else requires a valid JWT, from the Authorization header or the session cookie, whose user still
+     * exists, and {clinicId} must be the clinic of that JWT. Billing changes, team management and the rotation of the
+     * calendar link also require the current role of the user to be OWNER; all other routes of the clinic are open to
+     * STAFF.
      */
     @Bean
     @Order(2)
@@ -68,15 +73,21 @@ class SecurityConfig {
         };
         AccessDeniedHandler forbidden = (request, response, e) ->
                 errors.write(new ServletServerHttpResponse(response), HttpStatus.FORBIDDEN, "FORBIDDEN",
-                        "Vous n'avez pas accès à cette clinique.");
+                        "Vous n'avez pas les droits nécessaires pour cette opération.");
         return stateless(http)
                 .authorizeHttpRequests(requests -> requests
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/clinics/{clinicId}/billing/checkout",
+                                "/api/clinics/{clinicId}/billing/portal",
+                                "/api/clinics/{clinicId}/calendar/rotate-token",
+                                "/api/clinics/{clinicId}/staff/**").access(ownerOfClinic())
+                        .requestMatchers(HttpMethod.DELETE, "/api/clinics/{clinicId}/staff/**").access(ownerOfClinic())
                         .requestMatchers("/api/clinics/{clinicId}/**").access(sameClinic())
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .bearerTokenResolver(new HeaderOrCookieTokenResolver())
-                        .jwt(Customizer.withDefaults())
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(currentUser))
                         .authenticationEntryPoint(unauthorized)
                         .accessDeniedHandler(forbidden))
                 .exceptionHandling(handling -> handling
@@ -86,8 +97,9 @@ class SecurityConfig {
     }
 
     /**
-     * No CSRF token is needed despite the session cookie: SameSite=Lax keeps it out of cross-site POST requests, and
-     * the corsFilter bean, which also answers preflights, refuses any request from an origin that is not allowed.
+     * No CSRF token is needed despite the session cookie: SameSite=Lax keeps it out of cross-site POST and DELETE
+     * requests, and the corsFilter bean, which also answers preflights, refuses any request from an origin that is not
+     * allowed.
      */
     private static HttpSecurity stateless(HttpSecurity http) throws Exception {
         return http
@@ -99,10 +111,19 @@ class SecurityConfig {
     }
 
     private static AuthorizationManager<RequestAuthorizationContext> sameClinic() {
+        return (authentication, context) ->
+                new AuthorizationDecision(isOfClinic(authentication.get(), context));
+    }
+
+    private static AuthorizationManager<RequestAuthorizationContext> ownerOfClinic() {
         return (authentication, context) -> new AuthorizationDecision(
-                authentication.get() instanceof JwtAuthenticationToken jwt
-                        && jwt.getToken().getClaim(TokenService.CLINIC_ID_CLAIM) instanceof Number clinicId
-                        && clinicId.toString().equals(context.getVariables().get("clinicId")));
+                isOfClinic(authentication.get(), context) && TokenService.isOwner(authentication.get()));
+    }
+
+    private static boolean isOfClinic(Authentication authentication, RequestAuthorizationContext context) {
+        return authentication instanceof JwtAuthenticationToken jwt
+                && jwt.getToken().getClaim(TokenService.CLINIC_ID_CLAIM) instanceof Number clinicId
+                && clinicId.toString().equals(context.getVariables().get("clinicId"));
     }
 
     /** Utilisé par http.cors() grâce à son nom, « corsFilter ». */
@@ -130,7 +151,7 @@ class SecurityConfig {
         CorsConfiguration cors = new CorsConfiguration();
         cors.setAllowedOrigins(allowedOrigins);
         cors.setAllowCredentials(true);
-        cors.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
+        cors.setAllowedMethods(List.of("GET", "POST", "DELETE", "OPTIONS"));
         cors.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE, HttpHeaders.ACCEPT));
         cors.setExposedHeaders(List.of(HttpHeaders.RETRY_AFTER));
         cors.setMaxAge(Duration.ofHours(1));

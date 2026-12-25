@@ -61,6 +61,29 @@ abstract class ApiTestSupport {
         return new Session(token, clinicId, services.get(0).get("id").asLong());
     }
 
+    /** Accepts an invitation of the owner, and returns the session of the new STAFF user in the same clinic. */
+    Session addStaff(Session owner, String email) throws Exception {
+        String token = invite(owner, email);
+        JsonNode auth = read(postAs(null, "/api/public/invitations/" + token + "/accept", passwordBody(PASSWORD))
+                .andExpect(status().isCreated()));
+        return new Session(auth.get("token").asText(), owner.clinicId(), owner.serviceId());
+    }
+
+    /** @return the token of the invitation, taken from its link */
+    String invite(Session owner, String email) throws Exception {
+        String url = read(postAs(owner.token(), owner.path("/staff/invitations"), emailBody(email))
+                .andExpect(status().isCreated())).get("inviteUrl").asText();
+        return url.substring(url.lastIndexOf('/') + 1);
+    }
+
+    static String emailBody(String email) {
+        return "{\"email\": \"" + email + "\"}";
+    }
+
+    static String passwordBody(String password) {
+        return "{\"password\": \"" + password + "\"}";
+    }
+
     ResultActions getAs(String token, String path) throws Exception {
         return send(get(path), token, null);
     }

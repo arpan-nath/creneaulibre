@@ -46,14 +46,38 @@ class SecurityApiTest extends ApiTestSupport {
     void acceptsOnlyAnUnexpiredTokenSignedWithOurKey() throws Exception {
         Session session = register("Clinique Rosemont", "admin@rosemont.ca");
         String path = session.path("/services");
-        JWTClaimsSet valid = claims(session.clinicId(), NOW.plusSeconds(1));
+        String userId = userId(session);
+        JWTClaimsSet valid = claims(userId, session.clinicId(), NOW.plusSeconds(1));
 
         getAs(signed(secret, valid), path).andExpect(status().isOk());
         getAs("pas-un-jwt", path).andExpect(error(401, "UNAUTHORIZED"));
         getAs(signed("x" + secret, valid), path).andExpect(error(401, "UNAUTHORIZED"));
         getAs(new PlainJWT(valid).serialize(), path).andExpect(error(401, "UNAUTHORIZED"));
-        getAs(signed(secret, claims(session.clinicId(), NOW.minusSeconds(1))), path)
+        getAs(signed(secret, claims(userId, session.clinicId(), NOW.minusSeconds(1))), path)
                 .andExpect(error(401, "UNAUTHORIZED"));
+    }
+
+    /** The signature is valid in all cases: only the user and clinic of the token are wrong. */
+    @Test
+    void refusesATokenThatDoesNotMatchAUserOfItsClinic() throws Exception {
+        Session mine = register("Clinique Rosemont", "admin@rosemont.ca");
+        Session other = register("Clinique Laurier", "admin@laurier.ca");
+        String userId = userId(mine);
+        long clinicId = mine.clinicId();
+        Instant later = NOW.plusSeconds(60);
+
+        // The user exists, but in another clinic.
+        assertUnauthorized(claims(userId, other.clinicId(), later), mine, other);
+        // Unknown user.
+        assertUnauthorized(claims("999999", clinicId, later), mine);
+        // Missing or malformed claims.
+        assertUnauthorized(claims(null, clinicId, later), mine);
+        assertUnauthorized(claims("", clinicId, later), mine);
+        assertUnauthorized(claims("admin@rosemont.ca", clinicId, later), mine);
+        assertUnauthorized(claims("99999999999999999999", clinicId, later), mine);
+        assertUnauthorized(claims(userId, null, later), mine);
+        assertUnauthorized(claims(userId, "abc", later), mine);
+        assertUnauthorized(claims(userId, clinicId + 0.5, later), mine);
     }
 
     @Test
@@ -113,6 +137,16 @@ class SecurityApiTest extends ApiTestSupport {
                         Matchers.containsStringIgnoringCase("authorization")));
     }
 
+    @Test
+    void answersTheDeletePreflight() throws Exception {
+        mockMvc.perform(options("/api/clinics/1/staff/2")
+                        .header(HttpHeaders.ORIGIN, FRONTEND)
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "DELETE"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, FRONTEND))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_METHODS, Matchers.containsString("DELETE")));
+    }
+
     /** Sans cet en-tête sur les erreurs aussi, le navigateur cacherait { code, message } au frontend. */
     @Test
     void exposesResponsesAndErrorsToTheFrontend() throws Exception {
@@ -135,9 +169,21 @@ class SecurityApiTest extends ApiTestSupport {
                 .andExpect(error(403, "CORS_REJECTED"));
     }
 
-    private static JWTClaimsSet claims(long clinicId, Instant expiresAt) {
+    private void assertUnauthorized(JWTClaimsSet claims, Session... sessions) throws Exception {
+        String token = signed(secret, claims);
+        getAs(token, "/api/auth/me").andExpect(error(401, "UNAUTHORIZED"));
+        for (Session session : sessions) {
+            getAs(token, session.path("/services")).andExpect(error(401, "UNAUTHORIZED"));
+        }
+    }
+
+    private static String userId(Session session) throws Exception {
+        return SignedJWT.parse(session.token()).getJWTClaimsSet().getSubject();
+    }
+
+    private static JWTClaimsSet claims(String subject, Object clinicId, Instant expiresAt) {
         return new JWTClaimsSet.Builder()
-                .subject("1")
+                .subject(subject)
                 .claim("clinicId", clinicId)
                 .expirationTime(Date.from(expiresAt))
                 .build();

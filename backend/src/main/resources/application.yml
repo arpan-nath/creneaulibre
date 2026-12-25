@@ -51,6 +51,8 @@ app:
     api-base-url: ${STRIPE_API_BASE_URL:https://api.stripe.com}
   # APP_PUBLIC_BASE_URL : adresse publique du frontend, à la base des liens envoyés aux patients.
   public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:3000}
+  # APP_API_PUBLIC_BASE_URL: public address of this API, used to build the links of the .ics calendar feeds.
+  api-public-base-url: ${APP_API_PUBLIC_BASE_URL:http://localhost:8080}
   notifications:
     # NOTIFICATION_WEBHOOK_URL : reçoit un POST JSON par SMS ou courriel à envoyer.
     # Sert de repli pour les canaux sans fournisseur natif (Twilio pour les SMS, Resend pour les courriels).
