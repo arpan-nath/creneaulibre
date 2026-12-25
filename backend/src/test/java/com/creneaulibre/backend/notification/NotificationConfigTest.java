@@ -200,6 +200,35 @@ class NotificationConfigTest {
                         .getBean(NotificationSender.class).isInstanceOf(RoutingNotificationSender.class));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "prod", "staging"})
+    void stillRefusesToStartWhenLogFallbackIsExplicitlyDisabled(String profiles) {
+        start(profiles, "", started -> assertRefused(started, "sans fournisseur : SMS, EMAIL."),
+                "app.notifications.allow-log-fallback=false");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "prod", "staging"})
+    void logsOnlyWhenLogFallbackIsExplicitlyEnabled(String profiles, CapturedOutput output) {
+        start(profiles, "", started -> assertThat(started).hasNotFailed()
+                .getBean(NotificationSender.class).isInstanceOf(LogNotificationSender.class),
+                "NOTIFICATION_ALLOW_LOG_FALLBACK=true");
+        assertThat(output).contains("NOTIFICATION_ALLOW_LOG_FALLBACK=true");
+    }
+
+    @Test
+    void logFallbackCoversOnlyTheChannelWithoutANativeProvider() {
+        start("prod", "", started -> assertThat(started).hasNotFailed()
+                .getBean(NotificationSender.class).isInstanceOf(RoutingNotificationSender.class),
+                "app.notifications.allow-log-fallback=true", TWILIO[0], TWILIO[1], TWILIO[2]);
+    }
+
+    @Test
+    void logFallbackDoesNotAcceptAPartialProvider() {
+        start("prod", "", started -> assertThat(started).hasFailed(),
+                "app.notifications.allow-log-fallback=true", "app.notifications.twilio.account-sid=ACsecretsid");
+    }
+
     private static String[] both(String... extra) {
         return Stream.of(TWILIO, RESEND, extra).flatMap(Stream::of).toArray(String[]::new);
     }

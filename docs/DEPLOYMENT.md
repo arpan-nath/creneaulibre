@@ -50,6 +50,8 @@ APP_PUBLIC_BASE_URL=https://creneaulibre.ca
 APP_API_PUBLIC_BASE_URL=https://api.creneaulibre.ca
 
 # Notifications (outside dev/test, configure Twilio + Resend OR an https:// NOTIFICATION_WEBHOOK_URL)
+# Initial smoke test only, before Twilio/Resend keys exist: NOTIFICATION_ALLOW_LOG_FALLBACK=true
+# (default false). Notifications are then only written to the logs, not sent. Remove it once a provider is configured.
 TWILIO_ACCOUNT_SID=<AC...>
 TWILIO_AUTH_TOKEN=<your-twilio-auth-token>
 TWILIO_FROM_NUMBER=<+1514xxxxxxx>

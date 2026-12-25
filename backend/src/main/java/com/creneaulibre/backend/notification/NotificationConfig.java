@@ -49,6 +49,8 @@ class NotificationConfig {
                     parseUrl("NOTIFICATION_WEBHOOK_URL", properties.webhookUrl(), devOrTest));
         } else if (devOrTest) {
             fallback = new LogNotificationSender();
+        } else if (properties.allowLogFallback()) {
+            fallback = new LogNotificationSender();
         }
 
         NotificationSender sms = fallback;
@@ -71,6 +73,12 @@ class NotificationConfig {
                     + "https://notifications.example.com/hook ; ou bien Twilio (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, "
                     + "TWILIO_FROM_NUMBER) pour les SMS et Resend (RESEND_API_KEY, RESEND_FROM_EMAIL) pour les "
                     + "courriels");
+        }
+        if (!devOrTest && properties.allowLogFallback() && fallback instanceof LogNotificationSender
+                && (sms == fallback || email == fallback)) {
+            log.warn("NOTIFICATION_ALLOW_LOG_FALLBACK=true : repli temporaire en journalisation seulement. "
+                    + "Les notifications des canaux sans fournisseur ne sont pas envoyées, elles sont seulement "
+                    + "journalisées. Configurer Twilio, Resend ou NOTIFICATION_WEBHOOK_URL, puis retirer ce drapeau.");
         }
         // Même expéditeur pour les deux canaux (webhook ou journal) : rien à router.
         return sms == email ? sms : new RoutingNotificationSender(sms, email);

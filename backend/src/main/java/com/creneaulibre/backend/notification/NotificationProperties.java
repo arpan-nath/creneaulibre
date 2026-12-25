@@ -13,7 +13,8 @@ record NotificationProperties(
         @DefaultValue("2s") Duration connectTimeout,
         @DefaultValue("5s") Duration readTimeout,
         @DefaultValue Twilio twilio,
-        @DefaultValue Resend resend) {
+        @DefaultValue Resend resend,
+        @DefaultValue("false") boolean allowLogFallback) {
 
     NotificationProperties {
         webhookUrl = clean(webhookUrl);
