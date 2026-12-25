@@ -358,6 +358,7 @@ const fr = {
     priceClinic: "49 $ CA / mois",
     current: "Forfait actuel",
     subscribe: "S'abonner",
+    managePlan: "Gérer dans le portail",
     upgrade: "Passer à ce forfait",
     downgrade: "Passer à ce forfait",
     redirecting: "Ouverture de Stripe…",
@@ -367,6 +368,8 @@ const fr = {
       "Impossible de joindre le serveur. Vérifiez votre connexion et réessayez.",
     errorNoCustomer:
       "Aucun compte de facturation n'existe encore pour cette clinique. Choisissez d'abord un forfait.",
+    errorAlreadySubscribed:
+      "Un abonnement est déjà en cours pour cette clinique. Utilisez « Gérer mon abonnement » pour changer de forfait ou mettre à jour votre paiement dans le portail de facturation.",
     errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
   },
 };
@@ -728,6 +731,7 @@ const en: Dictionary = {
     priceClinic: "$49 CAD / month",
     current: "Current plan",
     subscribe: "Subscribe",
+    managePlan: "Manage in billing portal",
     upgrade: "Upgrade",
     downgrade: "Switch to this plan",
     redirecting: "Opening Stripe…",
@@ -737,6 +741,8 @@ const en: Dictionary = {
       "Could not reach the server. Check your connection and try again.",
     errorNoCustomer:
       "This clinic has no billing account yet. Choose a plan first.",
+    errorAlreadySubscribed:
+      "This clinic already has a running subscription. Use “Manage billing” to change plans or update your payment in the billing portal.",
     errorGeneric: "Something went wrong. Try again in a moment.",
   },
 };

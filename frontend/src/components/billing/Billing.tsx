@@ -111,6 +111,19 @@ function ClinicBilling({
     epoch,
     onNotConfigured: () => setNotConfigured(true),
   });
+  /**
+   * A clinic with a running subscription (ACTIVE or PAST_DUE) cannot open a new
+   * Checkout (409 SUBSCRIPTION_ALREADY_ACTIVE): plan changes go through the
+   * Stripe Billing Portal instead, provided the clinic has a Stripe customer.
+   */
+  const plansUsePortal =
+    billing !== null &&
+    billing.hasCustomer &&
+    (billing.status === "ACTIVE" || billing.status === "PAST_DUE");
+
+  function choosePlan(plan: PaidPlan) {
+    stripe.open(plansUsePortal ? "PORTAL" : plan, plan);
+  }
 
   /** A new read replaces the previous one. */
   const load = useCallback(() => {
@@ -224,7 +237,8 @@ function ClinicBilling({
               billing={billing}
               pending={stripe.pending}
               disabled={notConfigured || stripe.pending !== null}
-              onChoose={stripe.open}
+              onChoose={choosePlan}
+              viaPortal={plansUsePortal}
             />
           </>
         )}
@@ -266,12 +280,16 @@ function useStripeRedirect({
     };
   }, []);
 
-  async function open(destination: Destination) {
+  /**
+   * `destination` is the Stripe page to open; `origin` is the button that asked
+   * for it, so that a plan button opening the Portal still shows its progress.
+   */
+  async function open(destination: Destination, origin: Destination = destination) {
     if (requestRef.current) return;
     const controller = new AbortController();
     requestRef.current = controller;
     const { signal } = controller;
-    setPending(destination);
+    setPending(origin);
     setError(null);
     try {
       const url = toHttpUrl(
@@ -309,6 +327,9 @@ function toStripeError(error: unknown, destination: Destination): MessageKey {
     if (error.status === 0) return "errorNetwork";
     if (error.status === 400 && destination === "PORTAL") {
       return "errorNoCustomer";
+    }
+    if (error.code === "SUBSCRIPTION_ALREADY_ACTIVE") {
+      return "errorAlreadySubscribed";
     }
   }
   return toMessageKey(error, "errorGeneric");
@@ -447,11 +468,14 @@ function Plans({
   pending,
   disabled,
   onChoose,
+  viaPortal,
 }: {
   billing: BillingStatusDto;
   pending: Destination | null;
   disabled: boolean;
   onChoose: (plan: PaidPlan) => void;
+  /** Plan buttons open the Billing Portal (running subscription). */
+  viaPortal: boolean;
 }) {
   const { t } = useLanguage();
   const b = t.billing;
@@ -461,6 +485,8 @@ function Plans({
     if (plan === pending) return b.redirecting;
     if (activePlan === "SOLO") return b.upgrade;
     if (activePlan === "CLINIC") return b.downgrade;
+    // PAST_DUE: the Portal is where the payment method is updated.
+    if (viaPortal) return b.managePlan;
     return b.subscribe;
   }
 

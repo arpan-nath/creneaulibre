@@ -15,9 +15,10 @@ Standard codes:
 - `402`: `SUBSCRIPTION_REQUIRED`
 - `403`: `FORBIDDEN`
 - `404`: `NOT_FOUND`, `OFFER_NOT_FOUND`
-- `409`: `CONFLICT`, `EMAIL_ALREADY_EXISTS`, `CLINIC_SLUG_EXISTS`, `SLOT_ALREADY_CLAIMED`, `WAITLIST_ENTRY_INELIGIBLE`, `WAITLIST_ALREADY_JOINED`, `SLOT_NOT_BOOKED`
+- `409`: `CONFLICT`, `EMAIL_ALREADY_EXISTS`, `CLINIC_SLUG_EXISTS`, `SLOT_ALREADY_CLAIMED`, `WAITLIST_ENTRY_INELIGIBLE`, `WAITLIST_ALREADY_JOINED`, `SLOT_NOT_BOOKED`, `SUBSCRIPTION_ALREADY_ACTIVE`
 - `410`: `OFFER_EXPIRED`
 - `429`: `TOO_MANY_REQUESTS` (with `Retry-After` header in seconds)
+- `502`: `BILLING_PROVIDER_ERROR` (Stripe API call failed upstream)
 - `503`: `BILLING_NOT_CONFIGURED`
 
 ## 1. Health
@@ -129,6 +130,8 @@ Plans:
 - `SOLO`: $29 CAD / month (`STRIPE_PRICE_ID_SOLO`).
 - `CLINIC`: $49 CAD / month (`STRIPE_PRICE_ID_CLINIC`).
 
+Configuration: `stripeConfigured: true` (and Checkout) requires `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID_SOLO` and `STRIPE_PRICE_ID_CLINIC`. Without `STRIPE_WEBHOOK_SECRET`, a paid Checkout could never be recorded by the webhook, so billing answers `503 BILLING_NOT_CONFIGURED`.
+
 - `GET /api/clinics/{clinicId}/billing` (protected)
   - `200 OK` -> `{ "plan": "TRIAL" | "SOLO" | "CLINIC", "status": "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED", "trialEndsAt": "2027-01-07T00:00:00Z", "currentPeriodEnd": null, "stripeConfigured": true, "hasCustomer": false, "activeWaitlistCount": 12, "filledSlotsThisMonth": 5 }`
   - `403 FORBIDDEN` on foreign `{clinicId}`.
@@ -136,7 +139,9 @@ Plans:
   - Body: `{ "plan": "SOLO" | "CLINIC" }`
   - Creates a Stripe Checkout Session (`mode=subscription`, `client_reference_id=<clinicId>`, `metadata[clinicId]=<clinicId>`, `metadata[plan]=SOLO|CLINIC`, `success_url=${APP_PUBLIC_BASE_URL}/dashboard/billing?checkout=success`, `cancel_url=${APP_PUBLIC_BASE_URL}/dashboard/billing?checkout=cancel`).
   - `200 OK` -> `{ "checkoutUrl": "https://checkout.stripe.com/..." }`
-  - `400 VALIDATION_ERROR` for invalid plan; `503 BILLING_NOT_CONFIGURED` if Stripe keys/price IDs are not configured.
+  - `400 VALIDATION_ERROR` for invalid plan; `503 BILLING_NOT_CONFIGURED` if Stripe is not completely configured.
+  - `409 SUBSCRIPTION_ALREADY_ACTIVE` if the clinic already has a running subscription (`ACTIVE` or `PAST_DUE`), to prevent a second billed subscription. Checked before any call to Stripe; the clinic must change plans or update payment through the Billing Portal (`POST .../billing/portal`). `TRIALING` and `CANCELED` clinics can still start a Checkout.
+  - `502 BILLING_PROVIDER_ERROR` if the Stripe API call fails.
 - `POST /api/clinics/{clinicId}/billing/portal` (protected)
   - Creates a Stripe Billing Portal session for the clinic's `stripe_customer_id` (`return_url=${APP_PUBLIC_BASE_URL}/dashboard/billing`).
   - `200 OK` -> `{ "portalUrl": "https://billing.stripe.com/..." }`

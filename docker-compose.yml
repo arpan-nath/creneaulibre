@@ -44,6 +44,15 @@ services:
       TWILIO_FROM_NUMBER: ${TWILIO_FROM_NUMBER:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-}
+      # Session cookie: Secure is always set outside dev/test; APP_COOKIE_SECURE=true also forces it in dev.
+      APP_COOKIE_SECURE: ${APP_COOKIE_SECURE:-false}
+      # Per-IP rate limiting on login, registration and public forms (429 TOO_MANY_REQUESTS).
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      # Stripe Billing (optional). Checkout and stripeConfigured require all four variables, including the webhook secret.
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRICE_ID_SOLO: ${STRIPE_PRICE_ID_SOLO:-}
+      STRIPE_PRICE_ID_CLINIC: ${STRIPE_PRICE_ID_CLINIC:-}
     ports:
       - "8080:8080"
     healthcheck:

@@ -12,6 +12,7 @@ CREATE TABLE clinics (
   subscription_status ENUM('TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELED') NOT NULL DEFAULT 'TRIALING',
   trial_ends_at DATETIME NULL,
   current_period_end DATETIME NULL,
+  last_stripe_event_created_at BIGINT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
