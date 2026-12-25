@@ -26,3 +26,13 @@ app:
   public-base-url: http://localhost:3000
   notifications:
     webhook-url: ""
+    # base-url : port local fermé, au cas où un test définirait des identifiants sans serveur local.
+    twilio:
+      account-sid: ""
+      auth-token: ""
+      from-number: ""
+      base-url: http://127.0.0.1:9
+    resend:
+      api-key: ""
+      from-email: ""
+      base-url: http://127.0.0.1:9

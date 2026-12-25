@@ -1,11 +1,16 @@
 package com.creneaulibre.backend.notification;
 
+import com.creneaulibre.backend.notification.NotificationProperties.Resend;
+import com.creneaulibre.backend.notification.NotificationProperties.Twilio;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.time.Duration;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.ThreadPoolExecutor;
-import org.springframework.beans.factory.annotation.Value;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -13,7 +18,10 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.web.client.RestClient;
 
 @Configuration
+@EnableConfigurationProperties(NotificationProperties.class)
 class NotificationConfig {
+
+    private static final Logger log = LoggerFactory.getLogger(NotificationConfig.class);
 
     static final int CORE_POOL_SIZE = 4;
     static final int MAX_POOL_SIZE = 8;
@@ -21,46 +29,84 @@ class NotificationConfig {
     static final int QUEUE_CAPACITY = 1000;
 
     /**
-     * Webhook si son URL est définie. Sans URL, simple journalisation en dev et en test ; ailleurs, y compris sans
-     * profil actif, l'application refuse de démarrer, de même que si l'URL est invalide ou n'est pas en https.
+     * SMS par Twilio et courriels par Resend s'ils sont configurés, sinon par le webhook. Sans aucun des deux, simple
+     * journalisation en dev et en test ; ailleurs, y compris sans profil actif, l'application refuse de démarrer.
+     *
+     * <p>Une configuration partielle d'un fournisseur est refusée hors dev et test, même si le webhook couvre le
+     * canal ; en dev et en test, le fournisseur est ignoré avec un avertissement. Une URL invalide est refusée partout.
      */
     @Bean
     NotificationSender notificationSender(
-            RestClient.Builder builder,
-            Environment environment,
-            @Value("${app.notifications.webhook-url:}") String webhookUrl,
-            @Value("${app.notifications.connect-timeout}") Duration connectTimeout,
-            @Value("${app.notifications.read-timeout}") Duration readTimeout) {
+            RestClient.Builder builder, Environment environment, NotificationProperties properties) {
         boolean devOrTest = Arrays.stream(environment.getActiveProfiles())
                 .anyMatch(profile -> profile.equals("dev") || profile.equals("test"));
-        if (webhookUrl.isBlank()) {
-            if (devOrTest) {
-                return new LogNotificationSender();
-            }
-            throw new IllegalArgumentException("NOTIFICATION_WEBHOOK_URL doit être définie hors des profils dev et "
-                    + "test, avec une URL https://, par exemple : https://notifications.example.com/hook");
+        Supplier<RestClient> client = () ->
+                NotificationHttp.client(builder, properties.connectTimeout(), properties.readTimeout());
+
+        NotificationSender fallback = null;
+        if (!properties.webhookUrl().isEmpty()) {
+            fallback = new WebhookNotificationSender(client.get(),
+                    parseUrl("NOTIFICATION_WEBHOOK_URL", properties.webhookUrl(), devOrTest));
+        } else if (devOrTest) {
+            fallback = new LogNotificationSender();
         }
-        return new WebhookNotificationSender(
-                builder, parseWebhookUrl(webhookUrl.strip(), devOrTest), connectTimeout, readTimeout);
+
+        NotificationSender sms = fallback;
+        Twilio twilio = properties.twilio();
+        if (!twilio.isAbsent() && isComplete("Twilio", twilio.missingVariables(), devOrTest)) {
+            sms = new TwilioSmsNotificationSender(
+                    client.get(), parseUrl("TWILIO_BASE_URL", twilio.baseUrl(), devOrTest), twilio);
+        }
+        NotificationSender email = fallback;
+        Resend resend = properties.resend();
+        if (!resend.isAbsent() && isComplete("Resend", resend.missingVariables(), devOrTest)) {
+            email = new ResendEmailNotificationSender(
+                    client.get(), parseUrl("RESEND_BASE_URL", resend.baseUrl(), devOrTest), resend);
+        }
+
+        if (sms == null || email == null) {
+            String uncovered = sms != null ? "EMAIL" : email != null ? "SMS" : "SMS, EMAIL";
+            throw new IllegalArgumentException("Canaux sans fournisseur : " + uncovered + ". Hors des profils dev et "
+                    + "test, NOTIFICATION_WEBHOOK_URL doit être définie avec une URL https://, par exemple "
+                    + "https://notifications.example.com/hook ; ou bien Twilio (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, "
+                    + "TWILIO_FROM_NUMBER) pour les SMS et Resend (RESEND_API_KEY, RESEND_FROM_EMAIL) pour les "
+                    + "courriels");
+        }
+        // Même expéditeur pour les deux canaux (webhook ou journal) : rien à router.
+        return sms == email ? sms : new RoutingNotificationSender(sms, email);
+    }
+
+    /** Ne cite que des noms de variables, jamais leurs valeurs. */
+    private static boolean isComplete(String provider, List<String> missing, boolean devOrTest) {
+        if (missing.isEmpty()) {
+            return true;
+        }
+        String problem = "Configuration " + provider + " incomplète, variables manquantes : "
+                + String.join(", ", missing);
+        if (!devOrTest) {
+            throw new IllegalArgumentException(problem);
+        }
+        log.warn("{}. Fournisseur ignoré", problem);
+        return false;
     }
 
     /** Les messages d'erreur ne citent pas la valeur : l'URL d'un webhook est souvent secrète. */
-    private static URI parseWebhookUrl(String value, boolean httpAllowed) {
+    private static URI parseUrl(String variable, String value, boolean httpAllowed) {
         URI url;
         try {
             url = new URI(value);
         } catch (URISyntaxException e) {
             // Cause volontairement omise : son message contient l'URL.
-            throw new IllegalArgumentException("NOTIFICATION_WEBHOOK_URL n'est pas une URL valide");
+            throw new IllegalArgumentException(variable + " n'est pas une URL valide");
         }
         boolean https = "https".equalsIgnoreCase(url.getScheme());
         boolean http = "http".equalsIgnoreCase(url.getScheme());
         if (!https && !(http && httpAllowed)) {
-            throw new IllegalArgumentException("NOTIFICATION_WEBHOOK_URL doit commencer par "
+            throw new IllegalArgumentException(variable + " doit commencer par "
                     + (httpAllowed ? "http:// ou https://" : "https:// hors des profils dev et test"));
         }
         if (url.getHost() == null || url.getHost().isBlank()) {
-            throw new IllegalArgumentException("NOTIFICATION_WEBHOOK_URL doit contenir un nom d'hôte valide");
+            throw new IllegalArgumentException(variable + " doit contenir un nom d'hôte valide");
         }
         return url;
     }

@@ -2,9 +2,14 @@ package com.creneaulibre.backend.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.web.client.RestClientAutoConfiguration;
@@ -13,9 +18,27 @@ import org.springframework.boot.test.context.ConfigDataApplicationContextInitial
 import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.ContextConsumer;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
-/** Choix de l'expéditeur selon le profil et l'URL, avec le vrai application.yml. */
+/** Choix de l'expéditeur selon le profil, l'URL et les fournisseurs, avec le vrai application.yml. */
+@ExtendWith(OutputCaptureExtension.class)
 class NotificationConfigTest {
+
+    private static final String[] TWILIO = {
+            "app.notifications.twilio.account-sid=ACsecretsid",
+            "app.notifications.twilio.auth-token=secret-token",
+            "app.notifications.twilio.from-number=+15005550006"};
+    private static final String[] RESEND = {
+            "app.notifications.resend.api-key=re_secret",
+            "app.notifications.resend.from-email=offres@example.com"};
+    private static final String[] SECRETS = {
+            "ACsecretsid", "secret-token", "+15005550006", "re_secret", "offres@example.com"};
+    private static final String[] NO_PROVIDER = {
+            "app.notifications.twilio.account-sid=", "app.notifications.twilio.auth-token=",
+            "app.notifications.twilio.from-number=", "app.notifications.twilio.base-url=https://api.twilio.com",
+            "app.notifications.resend.api-key=", "app.notifications.resend.from-email=",
+            "app.notifications.resend.base-url=https://api.resend.com"};
 
     private final ApplicationContextRunner bare = new ApplicationContextRunner()
             .withInitializer(context -> context.getBeanFactory()
@@ -77,9 +100,119 @@ class NotificationConfigTest {
                 .getBean(NotificationSender.class).isInstanceOf(LogNotificationSender.class));
     }
 
-    /** Propriété système simulée : prioritaire sur application-test.yml, qui fige une URL vide. */
-    private void start(String profiles, String url, ContextConsumer<AssertableApplicationContext> assertions) {
+    @ParameterizedTest
+    @ValueSource(strings = {"", "prod"})
+    void startsWithBothNativeProvidersAndNoWebhook(String profiles) {
+        start(profiles, "", started -> assertThat(started).hasNotFailed()
+                .getBean(NotificationSender.class).isInstanceOf(RoutingNotificationSender.class), both());
+    }
+
+    @Test
+    void aWebhookCoversTheChannelWithoutANativeProvider() {
+        for (String[] provider : List.of(TWILIO, RESEND)) {
+            start("prod", "https://hooks.example.com/x", started -> assertThat(started).hasNotFailed()
+                    .getBean(NotificationSender.class).isInstanceOf(RoutingNotificationSender.class), provider);
+        }
+    }
+
+    @Test
+    void refusesAnUncoveredChannelOutsideDevAndTest() {
+        start("prod", "", started -> assertRefused(started, "sans fournisseur : EMAIL."), TWILIO);
+        start("prod", "", started -> assertRefused(started, "sans fournisseur : SMS."), RESEND);
+        start("prod", "", started -> assertRefused(started, "sans fournisseur : SMS, EMAIL."));
+    }
+
+    /** Même avec un webhook valide : une variable oubliée est une erreur de déploiement, pas un choix. */
+    @ParameterizedTest
+    @MethodSource("partialConfigurations")
+    void refusesAPartialProviderOutsideDevAndTest(String[] properties, String[] missing) {
+        for (String profiles : new String[] {"", "prod"}) {
+            for (String url : new String[] {"", "https://hooks.example.com/x"}) {
+                start(profiles, url, started -> assertThat(started).getFailure().rootCause()
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining("incomplète")
+                        .hasMessageContainingAll(missing)
+                        .hasMessageNotContainingAny(SECRETS), properties);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("partialConfigurations")
+    void ignoresAPartialProviderWithAWarningInDevAndTest(
+            String[] properties, String[] missing, CapturedOutput output) {
+        for (String profiles : new String[] {"dev", "test"}) {
+            start(profiles, "", started -> assertThat(started).hasNotFailed()
+                    .getBean(NotificationSender.class).isInstanceOf(LogNotificationSender.class), properties);
+        }
+        assertThat(output).contains("incomplète").contains(missing).doesNotContain(SECRETS);
+    }
+
+    static Stream<Arguments> partialConfigurations() {
+        return Stream.of(
+                partial(new String[] {TWILIO[0]}, "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER"),
+                partial(new String[] {TWILIO[1]}, "TWILIO_ACCOUNT_SID", "TWILIO_FROM_NUMBER"),
+                partial(new String[] {TWILIO[0], TWILIO[1]}, "TWILIO_FROM_NUMBER"),
+                partial(new String[] {TWILIO[0], TWILIO[2]}, "TWILIO_AUTH_TOKEN"),
+                partial(new String[] {TWILIO[1], TWILIO[2]}, "TWILIO_ACCOUNT_SID"),
+                partial(new String[] {RESEND[0]}, "RESEND_FROM_EMAIL"),
+                partial(new String[] {RESEND[1]}, "RESEND_API_KEY"));
+    }
+
+    private static Arguments partial(String[] properties, String... missing) {
+        return Arguments.of(properties, missing);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"twilio,TWILIO_BASE_URL", "resend,RESEND_BASE_URL"})
+    void validatesTheBaseUrlOfAConfiguredProvider(String provider, String variable) {
+        String property = "app.notifications." + provider + ".base-url=";
+        String[] http = both(property + "http://localhost:9000");
+        String[] invalid = both(property + "https:///x");
+
+        start("prod", "", started -> assertThat(started).getFailure().rootCause()
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContainingAll(variable, "https://"), http);
+        start("test", "", started -> assertThat(started).hasNotFailed(), http);
+        for (String profile : new String[] {"prod", "test"}) {
+            start(profile, "", started -> assertThat(started).getFailure().rootCause()
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(variable), invalid);
+        }
+    }
+
+    /** Les variables de l'hôte ne doivent provoquer aucun envoi réel pendant les tests. */
+    @Test
+    void theTestProfileIgnoresTheProvidersOfTheHost() {
+        application.withPropertyValues("spring.profiles.active=test")
+                .withSystemProperties("TWILIO_ACCOUNT_SID=ACsecretsid", "TWILIO_AUTH_TOKEN=secret-token",
+                        "TWILIO_FROM_NUMBER=+15005550006", "RESEND_API_KEY=re_secret",
+                        "RESEND_FROM_EMAIL=offres@example.com")
+                .run(started -> assertThat(started).hasNotFailed()
+                        .getBean(NotificationSender.class).isInstanceOf(LogNotificationSender.class));
+    }
+
+    @Test
+    void mapsTheEnvironmentVariablesOfTheProviders() {
+        application.withPropertyValues("spring.profiles.active=prod", "NOTIFICATION_WEBHOOK_URL=",
+                        "TWILIO_ACCOUNT_SID=ACsecretsid", "TWILIO_AUTH_TOKEN=secret-token",
+                        "TWILIO_FROM_NUMBER=+15005550006", "RESEND_API_KEY=re_secret",
+                        "RESEND_FROM_EMAIL=offres@example.com", "TWILIO_BASE_URL=", "RESEND_BASE_URL=")
+                .run(started -> assertThat(started).hasNotFailed()
+                        .getBean(NotificationSender.class).isInstanceOf(RoutingNotificationSender.class));
+    }
+
+    private static String[] both(String... extra) {
+        return Stream.of(TWILIO, RESEND, extra).flatMap(Stream::of).toArray(String[]::new);
+    }
+
+    /**
+     * Propriétés système simulées : prioritaires sur application-test.yml, qui fige des valeurs vides. Celles des
+     * fournisseurs sont toujours fixées, pour ne pas dépendre des variables du poste.
+     */
+    private void start(String profiles, String url, ContextConsumer<AssertableApplicationContext> assertions,
+            String... providers) {
         application.withPropertyValues("spring.profiles.active=" + profiles, "app.notifications.webhook-url=" + url)
+                .withPropertyValues(NO_PROVIDER)
+                .withPropertyValues(providers)
                 .run(assertions);
     }
 

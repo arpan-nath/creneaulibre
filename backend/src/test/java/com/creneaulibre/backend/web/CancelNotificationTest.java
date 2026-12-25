@@ -88,7 +88,7 @@ class CancelNotificationTest extends ApiTestSupport {
                         tuple("Luc", Channel.SMS, "+15145550003"));
         assertThat(SENT.getFirst()).isEqualTo(new OfferNotification(Channel.EMAIL, "marie@example.com",
                 "http://localhost:3000/claim/" + tokenOf("Marie"), "Marie", "Clinique Rosemont",
-                TestData.STARTS_AT, Instant.parse("2027-01-15T12:30:00Z")));
+                "Consultation générale", TestData.STARTS_AT, Instant.parse("2027-01-15T12:30:00Z")));
     }
 
     /** Inscriptions antérieures à la validation des coordonnées (v1.2). */
