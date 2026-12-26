@@ -42,7 +42,9 @@ function format(
     )
     .join("")
     // formatToParts garde en anglais une espace fine que format() normalise.
-    .replace(/\u202f/g, " ");
+    .replace(/\u202f/g, " ")
+    // Keeps a French time ("9 h 30") on one line.
+    .replace(/(\d)\s?h\s?(\d{2})/g, "$1\u00a0h\u00a0$2");
 }
 
 export function formatDate(iso: IsoDateString, lang: Lang): string {

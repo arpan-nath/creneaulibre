@@ -181,6 +181,14 @@ export function loginClinic(body: LoginRequest): Promise<AuthResponse> {
   return request("/auth/login", { method: "POST", body });
 }
 
+/**
+ * Creates an isolated demo clinic. The request has no body, and the response
+ * also sets the session cookie.
+ */
+export function loginDemo(signal?: AbortSignal): Promise<AuthResponse> {
+  return request("/auth/demo", { method: "POST", signal });
+}
+
 export async function getMe(signal?: AbortSignal): Promise<MeResponse> {
   const me = await request<MeResponse>("/auth/me", {
     cache: "no-store",

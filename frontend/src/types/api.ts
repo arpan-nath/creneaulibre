@@ -59,11 +59,14 @@ export interface ServiceDto {
   clinicId: number;
   name: string;
   durationMinutes: number;
+  /** Price in CAD cents; null or absent when the clinic gave none. */
+  priceCents?: number | null;
 }
 
 export interface CreateServiceRequest {
   name: string;
   durationMinutes: number;
+  priceCents?: number | null;
 }
 
 // 4. Créneaux et offres générées
@@ -197,6 +200,8 @@ export interface BillingStatusDto {
   hasCustomer: boolean;
   activeWaitlistCount: number;
   filledSlotsThisMonth: number;
+  /** CAD cents. Absent from an API older than Phase 4. */
+  savedRevenueCentsThisMonth?: number;
 }
 
 export interface CheckoutSessionRequest {
