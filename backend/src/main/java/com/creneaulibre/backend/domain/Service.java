@@ -30,6 +30,9 @@ public class Service {
     @Column(nullable = false)
     private int durationMinutes = 30;
 
+    /** Null when the clinic did not give a price. */
+    private Integer priceCents;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -38,9 +41,15 @@ public class Service {
     }
 
     public Service(Clinic clinic, String name, int durationMinutes) {
+        this(clinic, name, durationMinutes, null);
+    }
+
+    /** @param priceCents null if unknown */
+    public Service(Clinic clinic, String name, int durationMinutes, Integer priceCents) {
         this.clinic = clinic;
         this.name = name;
         this.durationMinutes = durationMinutes;
+        this.priceCents = priceCents;
     }
 
     public Long getId() {
@@ -57,6 +66,10 @@ public class Service {
 
     public int getDurationMinutes() {
         return durationMinutes;
+    }
+
+    public Integer getPriceCents() {
+        return priceCents;
     }
 
     public Instant getCreatedAt() {

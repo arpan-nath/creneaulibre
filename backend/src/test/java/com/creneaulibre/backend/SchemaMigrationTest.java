@@ -31,10 +31,10 @@ class SchemaMigrationTest {
     private JdbcTemplate jdbc;
 
     @Test
-    void appliesV1ThenV2ThenV3() {
+    void appliesTheMigrationsInOrder() {
         assertThat(flyway.info().applied())
                 .allSatisfy(migration -> assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS))
-                .extracting(migration -> migration.getVersion().getVersion()).containsExactly("1", "2", "3");
+                .extracting(migration -> migration.getVersion().getVersion()).containsExactly("1", "2", "3", "4");
     }
 
     @Test
@@ -63,6 +63,11 @@ class SchemaMigrationTest {
                 "expires_at", "NO",
                 "accepted_at", "YES",
                 "created_at", "NO"));
+    }
+
+    @Test
+    void v4AddsTheOptionalServicePrice() {
+        assertThat(columnsOf("services")).containsEntry("price_cents", "YES");
     }
 
     @ParameterizedTest

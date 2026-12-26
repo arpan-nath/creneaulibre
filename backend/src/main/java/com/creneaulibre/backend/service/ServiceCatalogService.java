@@ -32,6 +32,6 @@ public class ServiceCatalogService {
         Clinic clinic = clinics.findById(clinicId).orElseThrow(() ->
                 new ApiException(HttpStatus.NOT_FOUND, "CLINIC_NOT_FOUND", "Clinique introuvable."));
         return ServiceDto.from(services.save(new com.creneaulibre.backend.domain.Service(
-                clinic, request.name(), request.durationMinutes())));
+                clinic, request.name(), request.durationMinutes(), request.priceCents())));
     }
 }

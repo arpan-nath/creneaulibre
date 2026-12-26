@@ -14,7 +14,11 @@ public record CreateServiceRequest(
         @NotNull(message = "la durée est obligatoire")
         @Min(value = 1, message = "la durée doit être d'au moins 1 minute")
         @Max(value = 1440, message = "la durée ne doit pas dépasser 1440 minutes")
-        Integer durationMinutes) {
+        Integer durationMinutes,
+
+        @Min(value = 0, message = "le prix ne doit pas être négatif")
+        @Max(value = 10_000_000, message = "le prix ne doit pas dépasser 10 000 000 cents")
+        Integer priceCents) {
 
     public CreateServiceRequest {
         name = InputText.strip(name);

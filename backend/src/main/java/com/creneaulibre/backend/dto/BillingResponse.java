@@ -12,5 +12,6 @@ public record BillingResponse(
         boolean stripeConfigured,
         boolean hasCustomer,
         long activeWaitlistCount,
-        long filledSlotsThisMonth) {
+        long filledSlotsThisMonth,
+        long savedRevenueCentsThisMonth) {
 }

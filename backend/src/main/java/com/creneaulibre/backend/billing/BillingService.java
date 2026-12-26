@@ -10,6 +10,7 @@ import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import com.creneaulibre.backend.service.ApiException;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import org.springframework.beans.factory.annotation.Value;
@@ -51,6 +52,8 @@ public class BillingService {
     public BillingResponse get(Long clinicId) {
         Clinic clinic = find(clinicId);
         YearMonth month = YearMonth.now(clock.withZone(ZoneOffset.UTC));
+        Instant start = month.atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+        Instant end = month.plusMonths(1).atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC);
         return new BillingResponse(
                 clinic.getSubscriptionPlan(),
                 clinic.getSubscriptionStatus(),
@@ -59,9 +62,8 @@ public class BillingService {
                 stripe.isComplete(),
                 clinic.hasStripeCustomer(),
                 entries.countActive(clinicId),
-                offers.countSlotsClaimedBetween(clinicId,
-                        month.atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC),
-                        month.plusMonths(1).atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC)));
+                offers.countSlotsClaimedBetween(clinicId, start, end),
+                offers.sumPriceCentsOfSlotsClaimedBetween(clinicId, start, end));
     }
 
     /**

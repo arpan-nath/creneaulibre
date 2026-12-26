@@ -47,8 +47,10 @@ class ClinicApiTest extends ApiTestSupport {
         getAs(clinic.token(), clinic.path("/services"))
                 .andExpect(status().isOk())
                 .andExpect(content().json("""
-                        [{"id": %d, "clinicId": %d, "name": "Consultation générale", "durationMinutes": 30},
-                         {"id": %d, "clinicId": %d, "name": "Nettoyage dentaire", "durationMinutes": 45}]
+                        [{"id": %d, "clinicId": %d, "name": "Consultation générale", "durationMinutes": 30,
+                          "priceCents": null},
+                         {"id": %d, "clinicId": %d, "name": "Nettoyage dentaire", "durationMinutes": 45,
+                          "priceCents": null}]
                         """.formatted(clinic.serviceId(), clinic.clinicId(), id, clinic.clinicId()),
                         JsonCompareMode.STRICT));
     }
@@ -59,9 +61,34 @@ class ClinicApiTest extends ApiTestSupport {
             "{\"name\": \"  \", \"durationMinutes\": 30}",
             "{\"name\": \"Suivi\"}",
             "{\"name\": \"Suivi\", \"durationMinutes\": 0}",
-            "{\"name\": \"Suivi\", \"durationMinutes\": 1441}"})
+            "{\"name\": \"Suivi\", \"durationMinutes\": 1441}",
+            "{\"name\": \"Suivi\", \"durationMinutes\": 30, \"priceCents\": -1}",
+            "{\"name\": \"Suivi\", \"durationMinutes\": 30, \"priceCents\": 10000001}"})
     void rejectsAnInvalidService(String body) throws Exception {
         postAs(clinic.token(), clinic.path("/services"), body).andExpect(error(400, "VALIDATION_ERROR"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 12_500, 10_000_000})
+    void storesThePriceOfAService(int priceCents) throws Exception {
+        postAs(clinic.token(), clinic.path("/services"),
+                "{\"name\": \"Suivi\", \"durationMinutes\": 30, \"priceCents\": " + priceCents + "}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.length()").value(5))
+                .andExpect(jsonPath("$.priceCents").value(priceCents));
+
+        getAs(clinic.token(), clinic.path("/services")).andExpect(jsonPath("$[1].priceCents").value(priceCents));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"name\": \"Suivi\", \"durationMinutes\": 30}",
+            "{\"name\": \"Suivi\", \"durationMinutes\": 30, \"priceCents\": null}"})
+    void thePriceIsOptional(String body) throws Exception {
+        String created = read(postAs(clinic.token(), clinic.path("/services"), body)
+                .andExpect(status().isCreated())).toString();
+
+        assertThat(created).contains("\"priceCents\":null");
     }
 
     @Test
