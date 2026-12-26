@@ -1,9 +1,7 @@
 package com.creneaulibre.backend.service;
 
 import com.creneaulibre.backend.domain.Clinic;
-import com.creneaulibre.backend.domain.OfferStatus;
 import com.creneaulibre.backend.domain.Slot;
-import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.SlotStatus;
 import com.creneaulibre.backend.domain.WaitlistEntry;
 import com.creneaulibre.backend.domain.WaitlistStatus;
@@ -11,8 +9,6 @@ import com.creneaulibre.backend.dto.CancelSlotResponse;
 import com.creneaulibre.backend.dto.CreateSlotRequest;
 import com.creneaulibre.backend.dto.SlotDto;
 import com.creneaulibre.backend.dto.SlotOfferDto;
-import com.creneaulibre.backend.notification.OfferNotification;
-import com.creneaulibre.backend.notification.OffersCreatedEvent;
 import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.ServiceRepository;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
@@ -22,12 +18,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -35,8 +26,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class SlotService {
-
-    private static final Logger log = LoggerFactory.getLogger(SlotService.class);
 
     static final Duration OFFER_VALIDITY = Duration.ofMinutes(30);
 
@@ -46,19 +35,19 @@ public class SlotService {
     private final SlotOfferRepository offers;
     private final WaitlistEntryRepository entries;
     private final PublicLinks links;
-    private final ApplicationEventPublisher events;
+    private final OfferCreator creator;
     private final Clock clock;
 
     public SlotService(ClinicRepository clinics, SlotRepository slots, ServiceRepository services,
             SlotOfferRepository offers, WaitlistEntryRepository entries, PublicLinks links,
-            ApplicationEventPublisher events, Clock clock) {
+            OfferCreator creator, Clock clock) {
         this.clinics = clinics;
         this.slots = slots;
         this.services = services;
         this.offers = offers;
         this.entries = entries;
         this.links = links;
-        this.events = events;
+        this.creator = creator;
         this.clock = clock;
     }
 
@@ -124,25 +113,7 @@ public class SlotService {
         List<WaitlistEntry> waiting = now.isBefore(slot.getStartsAt())
                 ? lockWaiting(clinicId, slot.getService().getId())
                 : List.of();
-        List<OfferNotification> notifications = new ArrayList<>();
-        for (WaitlistEntry entry : waiting) {
-            SlotOffer offer = offers.save(new SlotOffer(
-                    slot, entry, RandomTokens.next(), OfferStatus.PENDING, now.plus(OFFER_VALIDITY), now));
-            entry.markNotified();
-            if (clinic.isDemo()) {
-                // Anyone can open a demo and enter any contact details: no message is even built.
-                log.info("Demo clinic {}: skipping external notification for offer {}", clinicId, offer.getId());
-                continue;
-            }
-            List<OfferNotification> messages =
-                    OfferNotification.forOffer(offer, links.claimUrl(offer.getToken()));
-            if (messages.isEmpty()) {
-                log.warn("Offre {} : aucune coordonnée pour le canal {}", offer.getId(), entry.getNotifyChannel());
-            }
-            notifications.addAll(messages);
-        }
-        // Les envois n'ont lieu qu'après le commit (voir OfferNotificationListener).
-        events.publishEvent(new OffersCreatedEvent(notifications));
+        creator.offer(slot, waiting, now);
         return new CancelSlotResponse(SlotDto.from(slot), waiting.size());
     }
 
@@ -154,7 +125,7 @@ public class SlotService {
         }
         return entries.findAllByIdForUpdate(ids).stream()
                 .filter(entry -> entry.getStatus() == WaitlistStatus.WAITING)
-                .sorted(Comparator.comparing(WaitlistEntry::getCreatedAt).thenComparing(WaitlistEntry::getId))
+                .sorted(OfferCreator.FIFO)
                 .toList();
     }
 }

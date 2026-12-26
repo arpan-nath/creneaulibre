@@ -2,12 +2,13 @@ package com.creneaulibre.backend.calendar;
 
 import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.Slot;
+import com.creneaulibre.backend.domain.SlotOffer;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
-/** Writes the slots of a clinic as an RFC 5545 calendar. */
+/** Writes RFC 5545 calendars: the slots of a clinic, or the appointment of a patient. */
 final class IcsWriter {
 
     private static final DateTimeFormatter UTC =
@@ -24,10 +25,7 @@ final class IcsWriter {
     /** Patients are deliberately left out: the feed is copied to third-party calendars. */
     static String write(Clinic clinic, List<Slot> slots, Instant now) {
         IcsWriter ics = new IcsWriter();
-        ics.line("BEGIN:VCALENDAR");
-        ics.line("VERSION:2.0");
-        ics.line("PRODID:-//CreneauLibre//Calendar//EN");
-        ics.line("CALSCALE:GREGORIAN");
+        ics.begin();
         ics.line("METHOD:PUBLISH");
         ics.line("X-WR-CALNAME:" + escape(clinic.getName()));
         ics.line("X-WR-TIMEZONE:" + clinic.getTimezone());
@@ -38,13 +36,49 @@ final class IcsWriter {
         return ics.out.toString();
     }
 
+    /**
+     * The appointment obtained through an offer, for the calendar of the patient, whose name is left out. Its UID is
+     * the one of the offer: it must not replace the event of the clinic feed in a calendar that has both.
+     */
+    static String writeAppointment(SlotOffer offer, Instant now) {
+        Slot slot = offer.getSlot();
+        String service = slot.getService().getName();
+        String clinic = slot.getClinic().getName();
+        String practitioner = slot.getPractitionerName();
+        String description = "Service : " + service + "\nClinique : " + clinic;
+        if (practitioner != null && !practitioner.isBlank()) {
+            description += "\nPraticien : " + practitioner;
+        }
+        IcsWriter ics = new IcsWriter();
+        ics.begin();
+        ics.line("BEGIN:VEVENT");
+        ics.line("UID:offer-" + offer.getId() + "@creneaulibre");
+        ics.period(slot, now);
+        ics.line("SUMMARY:" + escape(service + " — " + clinic));
+        ics.line("DESCRIPTION:" + escape(description));
+        ics.line("END:VEVENT");
+        ics.line("END:VCALENDAR");
+        return ics.out.toString();
+    }
+
+    private void begin() {
+        line("BEGIN:VCALENDAR");
+        line("VERSION:2.0");
+        line("PRODID:-//CreneauLibre//Calendar//EN");
+        line("CALSCALE:GREGORIAN");
+    }
+
+    private void period(Slot slot, Instant now) {
+        line("DTSTAMP:" + UTC.format(now));
+        line("DTSTART:" + UTC.format(slot.getStartsAt()));
+        line("DTEND:" + UTC.format(slot.getEndsAt()));
+    }
+
     private void event(Slot slot, Instant now) {
         String service = slot.getService().getName();
         line("BEGIN:VEVENT");
         line("UID:slot-" + slot.getId() + "@creneaulibre");
-        line("DTSTAMP:" + UTC.format(now));
-        line("DTSTART:" + UTC.format(slot.getStartsAt()));
-        line("DTEND:" + UTC.format(slot.getEndsAt()));
+        period(slot, now);
         line("SUMMARY:" + escape(service + " - " + slot.getPractitionerName() + " (" + slot.getStatus() + ")"));
         line("DESCRIPTION:" + escape("Service : " + service
                 + "\nPraticien : " + slot.getPractitionerName()

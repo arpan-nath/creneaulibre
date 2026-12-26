@@ -1,7 +1,9 @@
 package com.creneaulibre.backend.calendar;
 
 import com.creneaulibre.backend.domain.Clinic;
+import com.creneaulibre.backend.domain.OfferStatus;
 import com.creneaulibre.backend.domain.Slot;
+import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.SlotStatus;
 import com.creneaulibre.backend.dto.CalendarResponse;
 import com.creneaulibre.backend.dto.ImportIcsRequest;
@@ -9,6 +11,7 @@ import com.creneaulibre.backend.dto.ImportIcsResponse;
 import com.creneaulibre.backend.dto.SlotDto;
 import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.ServiceRepository;
+import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.repository.SlotRepository;
 import com.creneaulibre.backend.repository.SlotRepository.Appointment;
 import com.creneaulibre.backend.service.ApiException;
@@ -40,14 +43,17 @@ public class CalendarService {
     private final ClinicRepository clinics;
     private final ServiceRepository services;
     private final SlotRepository slots;
+    private final SlotOfferRepository offers;
     private final Clock clock;
     private final String feedBaseUrl;
 
-    public CalendarService(ClinicRepository clinics, ServiceRepository services, SlotRepository slots, Clock clock,
+    public CalendarService(ClinicRepository clinics, ServiceRepository services, SlotRepository slots,
+            SlotOfferRepository offers, Clock clock,
             @Value("${app.api-public-base-url}") String apiBaseUrl) {
         this.clinics = clinics;
         this.services = services;
         this.slots = slots;
+        this.offers = offers;
         this.clock = clock;
         this.feedBaseUrl = apiBaseUrl.strip().replaceAll("/+$", "") + "/api/public/calendar/";
     }
@@ -75,6 +81,23 @@ public class CalendarService {
         Clinic clinic = clinics.findByCalendarFeedToken(token)
                 .orElseThrow(() -> ApiException.notFound("Calendrier introuvable."));
         return IcsWriter.write(clinic, slots.findWithServiceByStatus(clinic.getId(), PUBLISHED), clock.instant());
+    }
+
+    /**
+     * Appointment of the patient who claimed the slot with this offer. The status is the stored one, which is only
+     * CLAIMED for the winning offer.
+     *
+     * @return the RFC 5545 calendar
+     */
+    @Transactional(readOnly = true)
+    public String claimedAppointment(String offerToken) {
+        SlotOffer offer = offers.findDetailsByToken(offerToken)
+                .orElseThrow(() -> ApiException.notFound("Offre introuvable."));
+        if (offer.getStatus() != OfferStatus.CLAIMED) {
+            throw new ApiException(HttpStatus.CONFLICT, "OFFER_NOT_CLAIMED",
+                    "Le rendez-vous n'est disponible qu'une fois le créneau réclamé avec cette offre.");
+        }
+        return IcsWriter.writeAppointment(offer, clock.instant());
     }
 
     /**
