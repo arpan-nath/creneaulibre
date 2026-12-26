@@ -10,13 +10,13 @@ export const metadata: Metadata = {
     template: "%s | CréneauLibre",
   },
   description:
-    "CréneauLibre propose automatiquement les rendez-vous annulés à la liste d'attente de votre clinique, par SMS ou courriel.",
+    "CréneauLibre propose automatiquement les rendez-vous annulés à la liste d'attente de votre clinique ou de votre salon, par SMS ou courriel.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="fr">
-      <body className="flex min-h-dvh flex-col bg-stone-50 text-stone-900 antialiased">
+      <body className="flex min-h-dvh flex-col bg-canvas text-stone-900 antialiased print:block print:min-h-0">
         <LanguageProvider>
           <SessionProvider>
             <Header />

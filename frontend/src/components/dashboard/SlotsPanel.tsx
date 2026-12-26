@@ -15,7 +15,7 @@ import type {
   SlotStatus,
 } from "@/types/api";
 import { FormAlert, FormStatus, TextField } from "../fields";
-import { primaryButton, secondaryButton } from "../styles";
+import { infoBox, primaryButton, secondaryButton } from "../styles";
 import { ConfirmAction } from "./ConfirmAction";
 import {
   Badge,
@@ -224,7 +224,7 @@ export function SlotsPanel({
             type="button"
             aria-pressed={filter === value}
             onClick={() => setFilter(value)}
-            className="min-h-11 min-w-11 rounded-lg border border-stone-300 bg-white px-3 text-sm font-semibold text-stone-700 hover:bg-stone-100 aria-pressed:border-teal-800 aria-pressed:bg-teal-800 aria-pressed:text-white"
+            className="min-h-11 min-w-11 rounded-full border border-stone-300 bg-white px-4 text-sm font-semibold text-stone-700 transition-colors hover:border-stone-400 hover:bg-stone-50 aria-pressed:border-teal-800 aria-pressed:bg-teal-800 aria-pressed:text-white"
           >
             {d[FILTERS[value]]}
           </button>
@@ -258,19 +258,21 @@ export function SlotsPanel({
           {visible.map((slot) => (
             <li key={slot.id} className={listItem}>
               <div className="flex items-start justify-between gap-3">
-                <p className="min-w-0 font-semibold break-words">
-                  {serviceName(slot.serviceId)}
-                </p>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-teal-900 tabular-nums">
+                    {formatCompactRange(slot.startsAt, slot.endsAt, lang)}
+                  </p>
+                  <p className="mt-1 font-semibold break-words">
+                    {serviceName(slot.serviceId)}
+                  </p>
+                </div>
                 <Badge
                   tone={TONES[slot.status]}
                   label={d[FILTERS[slot.status]]}
                 />
               </div>
-              <p className="mt-1 break-words text-stone-700">
+              <p className="mt-0.5 break-words text-stone-700">
                 {slot.practitionerName}
-              </p>
-              <p className="mt-1 text-stone-700 tabular-nums">
-                {formatCompactRange(slot.startsAt, slot.endsAt, lang)}
               </p>
               {slot.status === "BOOKED" ? (
                 <ConfirmAction
@@ -398,10 +400,7 @@ function SlotForm({
         label={d.startsAt}
       />
       <TextField {...form.field("endsAt")} {...timeField} label={d.endsAt} />
-      <p
-        id="slot-time-zone"
-        className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900"
-      >
+      <p id="slot-time-zone" className={infoBox}>
         {d.timeZoneHint}
       </p>
       <FormAlert message={form.formError && d[form.formError]} />

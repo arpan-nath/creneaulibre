@@ -25,7 +25,13 @@ import type {
 import { fill, isUncertain, useAction } from "./dashboard/shared";
 import { FormAlert, SelectField, TextField } from "./fields";
 import { StatusPanel } from "./StatusPanel";
-import { card, primaryButton, secondaryButton } from "./styles";
+import {
+  card,
+  infoBox,
+  narrowShell,
+  primaryButton,
+  secondaryButton,
+} from "./styles";
 
 /** On garde des clés, pas des textes, pour suivre un changement de langue. */
 type MessageKey = keyof Dictionary["publicWaitlist"];
@@ -248,7 +254,7 @@ export function PublicWaitlistForm({ clinicSlug }: { clinicSlug: string }) {
                 { label: p.phone, value: request.patientPhone },
               ]}
             />
-            <p className="mt-4 rounded-lg bg-stone-100 p-3 text-sm text-stone-700">
+            <p className={`${infoBox} mt-4`}>
               {p.joinedNext}
             </p>
           </StatusPanel>
@@ -380,11 +386,16 @@ function JoinForm({
       <h1
         ref={titleRef}
         tabIndex={-1}
-        className="text-2xl font-bold tracking-tight text-balance break-words outline-none"
+        className="outline-none"
       >
-        {fill(p.title, { clinic: clinicName })}
+        <span className="block font-semibold text-teal-800">{p.title}</span>
+        {/* Keeps the two lines apart for screen readers. */}
+        <span className="sr-only">, </span>
+        <span className="mt-1 block text-3xl leading-tight font-bold tracking-tight text-balance break-words">
+          {clinicName}
+        </span>
       </h1>
-      <p className="mt-2 text-stone-700">{p.intro}</p>
+      <p className="mt-3 text-stone-700">{p.intro}</p>
 
       <form noValidate onSubmit={handleSubmit} className="mt-6 space-y-5">
         <SelectField
@@ -413,12 +424,12 @@ function JoinForm({
           maxLength={150}
         />
         <fieldset disabled={pending} className="min-w-0">
-          <legend className="mb-1.5 font-medium">{p.channel}</legend>
+          <legend className="mb-1.5 text-[0.9375rem] font-medium text-stone-800">{p.channel}</legend>
           <div className="space-y-2">
             {CHANNELS.map(({ value, label }) => (
               <label
                 key={value}
-                className="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-stone-500 bg-white px-3 py-2 has-checked:border-teal-800 has-checked:bg-teal-50 has-disabled:cursor-not-allowed"
+                className="flex min-h-13 cursor-pointer items-center gap-3 rounded-xl border border-stone-500 bg-white px-3.5 py-2 font-medium transition-colors hover:border-stone-700 has-checked:border-teal-800 has-checked:bg-teal-50 has-checked:ring-1 has-checked:ring-teal-800 has-disabled:cursor-not-allowed"
               >
                 <input
                   type="radio"
@@ -505,7 +516,7 @@ function ConsentField({
   return (
     <div>
       <label
-        className={`flex cursor-pointer items-start gap-3 rounded-lg border bg-white p-3 has-disabled:cursor-not-allowed ${error ? "border-red-700" : "border-stone-500"}`}
+        className={`flex cursor-pointer items-start gap-3 rounded-xl border bg-white p-3.5 text-[0.9375rem] has-checked:border-teal-800 has-checked:bg-teal-50 has-disabled:cursor-not-allowed ${error ? "border-rose-700" : "border-stone-500"}`}
       >
         <input
           type="checkbox"
@@ -523,7 +534,7 @@ function ConsentField({
       {error && (
         <p
           id="waitlist-consent-note"
-          className="mt-1.5 text-sm text-red-700"
+          className="mt-1.5 text-sm text-rose-700"
         >
           {error}
         </p>
@@ -534,7 +545,7 @@ function ConsentField({
 
 function WaitlistCard({ children }: { children: ReactNode }) {
   return (
-    <div className="mx-auto max-w-lg px-4 py-8 sm:py-14">
+    <div className={narrowShell}>
       <div className={card}>{children}</div>
     </div>
   );
@@ -551,11 +562,11 @@ export function WaitlistLoading() {
         aria-hidden="true"
         className="mt-6 space-y-4 motion-safe:animate-pulse"
       >
-        <div className="h-7 w-3/4 rounded bg-stone-200" />
+        <div className="h-9 w-3/4 rounded-lg bg-stone-200" />
         <div className="h-5 w-full rounded bg-stone-200" />
-        <div className="h-12 w-full rounded-lg bg-stone-200" />
-        <div className="h-12 w-full rounded-lg bg-stone-200" />
-        <div className="h-12 w-full rounded-lg bg-stone-200" />
+        <div className="h-12 w-full rounded-xl bg-stone-200" />
+        <div className="h-12 w-full rounded-xl bg-stone-200" />
+        <div className="h-12 w-full rounded-xl bg-stone-200" />
       </div>
     </WaitlistCard>
   );

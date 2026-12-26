@@ -49,7 +49,7 @@ import {
 } from "../dashboard/shared";
 import { FormAlert, FormStatus, TextField } from "../fields";
 import { RequireSession } from "../RequireSession";
-import { primaryButton } from "../styles";
+import { infoBox, primaryButton } from "../styles";
 
 /** Keys rather than texts, so that messages follow a language change. */
 type MessageKey = keyof Dictionary["team"];
@@ -185,10 +185,10 @@ function ClinicTeam({
         if (!isOwner) {
           return (
             <section aria-labelledby="team-members-title">
-              <h2 id="team-members-title" className="mb-4 text-xl font-bold">
+              <h2 id="team-members-title" className="mb-4 text-xl font-semibold tracking-tight">
                 {m.membersTitle}
               </h2>
-              <p className="mb-4 rounded-lg bg-stone-100 p-3 text-sm text-stone-700">
+              <p className={`${infoBox} mb-4`}>
                 {m.ownerOnly}
               </p>
               {memberList}
@@ -213,7 +213,7 @@ function ClinicTeam({
             }
           >
             {memberList}
-            <h3 className="mt-8 mb-4 text-lg font-bold">
+            <h3 className="mt-10 mb-4 text-lg font-semibold tracking-tight">
               {m.invitationsTitle}
             </h3>
             <InvitationList

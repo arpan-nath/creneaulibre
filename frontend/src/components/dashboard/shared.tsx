@@ -4,10 +4,11 @@ import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Dictionary } from "@/i18n/dictionaries";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { ApiError, isRateLimited } from "@/lib/api";
+import { formatCadCents } from "@/lib/currency";
 import type { Session } from "@/lib/session";
 import type { NotifyChannel, ServiceDto } from "@/types/api";
 import { SelectField, type SelectFieldProps } from "../fields";
-import { card } from "../styles";
+import { card, sectionTitle, textLink } from "../styles";
 
 /** On garde des clés, pas des textes, pour suivre un changement de langue. */
 export type MessageKey = keyof Dictionary["dashboard"];
@@ -174,7 +175,7 @@ export function ServiceSelect({
   services,
   ...props
 }: Omit<SelectFieldProps, "label" | "children"> & { services: ServiceDto[] }) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   return (
     <SelectField
       {...props}
@@ -185,6 +186,8 @@ export function ServiceSelect({
       {services.map((service) => (
         <option key={service.id} value={service.id}>
           {service.name}
+          {service.priceCents != null &&
+            ` (${formatCadCents(service.priceCents, lang)})`}
         </option>
       ))}
     </SelectField>
@@ -197,20 +200,36 @@ export const CHANNELS: Record<NotifyChannel, MessageKey> = {
   BOTH: "channelBoth",
 };
 
-export type BadgeTone = "neutral" | "warning" | "success" | "muted";
+export type BadgeTone = "neutral" | "warning" | "success" | "danger" | "muted";
 
 const BADGES: Record<BadgeTone, string> = {
-  neutral: "bg-indigo-100 text-indigo-800",
-  warning: "bg-amber-100 text-amber-900",
-  success: "bg-emerald-100 text-emerald-800",
-  muted: "bg-stone-200 text-stone-700",
+  neutral: "bg-teal-50 text-teal-900 ring-teal-800/25",
+  warning: "bg-amber-100 text-amber-950 ring-amber-700/25",
+  success: "bg-emerald-100 text-emerald-950 ring-emerald-700/25",
+  danger: "bg-rose-50 text-rose-900 ring-rose-700/25",
+  muted: "bg-stone-100 text-stone-700 ring-stone-500/25",
 };
 
 export function Badge({ tone, label }: { tone: BadgeTone; label: string }) {
   return (
     <span
-      className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${BADGES[tone]}`}
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${BADGES[tone]}`}
     >
+      {/* Teal and emerald are close: the check mark tells them apart. */}
+      {tone === "success" && (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className="size-3"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="m5 12.5 4.5 4.5L19 7.5" />
+        </svg>
+      )}
       {label}
     </span>
   );
@@ -234,12 +253,12 @@ export function PanelLayout({
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
       <section aria-labelledby={`${formId}-list-title`} className="min-w-0">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4">
-          <h2 id={`${formId}-list-title`} className="text-xl font-bold">
+          <h2 id={`${formId}-list-title`} className={sectionTitle}>
             {title}
           </h2>
           <a
             href={`#${formId}`}
-            className="inline-flex min-h-11 items-center font-semibold text-teal-800 underline underline-offset-4 lg:hidden"
+            className={`${textLink} inline-flex min-h-11 items-center lg:hidden`}
           >
             {formTitle}
           </a>
@@ -251,7 +270,7 @@ export function PanelLayout({
         aria-labelledby={`${formId}-title`}
         className={`min-w-0 ${card}`}
       >
-        <h2 id={`${formId}-title`} className="mb-5 text-xl font-bold">
+        <h2 id={`${formId}-title`} className={`${sectionTitle} mb-5`}>
           {formTitle}
         </h2>
         {form}
@@ -260,6 +279,7 @@ export function PanelLayout({
   );
 }
 
-export const listItem = "rounded-xl border border-stone-200 bg-white p-4";
+export const listItem =
+  "rounded-2xl border border-stone-200/90 bg-white p-4 shadow-button sm:p-5";
 export const emptyList =
-  "rounded-xl border border-dashed border-stone-300 p-6 text-center text-stone-600";
+  "rounded-2xl border border-dashed border-stone-400/70 bg-white/60 px-6 py-10 text-center text-stone-700";

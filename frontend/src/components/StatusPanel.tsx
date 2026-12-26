@@ -7,7 +7,7 @@ export type StatusTone = "success" | "taken" | "expired" | "notFound" | "error";
 const TONES: Record<StatusTone, { badge: string; path: string }> = {
   success: { badge: "bg-emerald-100 text-emerald-800", path: "m5 12.5 4.5 4.5L19 7.5" },
   taken: {
-    badge: "bg-indigo-100 text-indigo-800",
+    badge: "bg-teal-100 text-teal-900",
     path: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6 9c0-3.5 2.5-6 6-6s6 2.5 6 6m1-9 5 5m0-5-5 5",
   },
   expired: {
@@ -19,7 +19,7 @@ const TONES: Record<StatusTone, { badge: string; path: string }> = {
     path: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm5-1.5L20 20",
   },
   error: {
-    badge: "bg-red-100 text-red-800",
+    badge: "bg-rose-100 text-rose-800",
     path: "M12 4 2.5 20h19L12 4Zm0 6v4.5m0 2.5v.1",
   },
 };
@@ -65,7 +65,7 @@ export function StatusPanel({ tone, title, text, children }: StatusPanelProps) {
       >
         {title}
       </h1>
-      <p className="mt-2 text-stone-700">{text}</p>
+      <p className="mt-2.5 text-stone-700">{text}</p>
       {children}
     </div>
   );

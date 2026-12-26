@@ -25,6 +25,7 @@ import type {
   SubscriptionPlan,
 } from "@/types/api";
 import { SubPageHeader } from "../dashboard/DashboardNav";
+import { KpiCards } from "../dashboard/KpiCards";
 import {
   Badge,
   fill,
@@ -34,7 +35,14 @@ import {
 } from "../dashboard/shared";
 import { FormAlert, FormStatus } from "../fields";
 import { LoadingCard, RequireSession } from "../RequireSession";
-import { card, primaryButton, secondaryButton } from "../styles";
+import {
+  card,
+  noticeBox,
+  pageShell,
+  primaryButton,
+  secondaryButton,
+  sectionTitle,
+} from "../styles";
 
 /** Keys rather than texts, so that messages follow a language change. */
 type MessageKey = keyof Dictionary["billing"];
@@ -52,9 +60,6 @@ const PAID_PLANS: readonly { id: PaidPlan; price: MessageKey }[] = [
   { id: "SOLO", price: "priceSolo" },
   { id: "CLINIC", price: "priceClinic" },
 ];
-
-const noticeStyle =
-  "rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950";
 
 function toMessageKey(error: unknown, fallback: MessageKey): MessageKey {
   if (isForbidden(error)) return "errorForbidden";
@@ -82,7 +87,7 @@ export function Billing() {
 export function BillingLoading() {
   const { t } = useLanguage();
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:py-12">
+    <div className={pageShell}>
       <LoadingCard label={t.billing.loading} />
     </div>
   );
@@ -170,7 +175,7 @@ function ClinicBilling({
     billing && loadError === "loadFailed" ? "refreshFailed" : loadError;
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:py-12">
+    <div className={pageShell}>
       <SubPageHeader page="billing" title={b.title} session={session}>
         {billing && (
           <button
@@ -185,10 +190,10 @@ function ClinicBilling({
       </SubPageHeader>
 
       <div className="space-y-6">
-        {!canManage && <p className={noticeStyle}>{b.ownerOnly}</p>}
+        {!canManage && <p className={noticeBox}>{b.ownerOnly}</p>}
         {canManage && checkout === "success" && <FormStatus message={b.checkoutSuccess} />}
         {canManage && checkout === "cancel" && (
-          <p role="status" className={noticeStyle}>
+          <p role="status" className={noticeBox}>
             {b.checkoutCancel}
           </p>
         )}
@@ -211,20 +216,26 @@ function ClinicBilling({
         {billing && (
           <>
             {canManage && notConfigured && (
-              <p role="status" className={noticeStyle}>
+              <p role="status" className={noticeBox}>
                 {b.notConfigured}
               </p>
             )}
             <FormAlert message={stripe.error && b[stripe.error]} />
-            <div className="grid items-start gap-6 lg:grid-cols-2">
-              <StatusCard
-                billing={billing}
-                opening={stripe.pending === "PORTAL"}
-                disabled={notConfigured || stripe.pending !== null}
-                onManage={canManage ? () => stripe.open("PORTAL") : null}
-              />
-              <ResultsCard billing={billing} />
-            </div>
+            <StatusCard
+              billing={billing}
+              opening={stripe.pending === "PORTAL"}
+              disabled={notConfigured || stripe.pending !== null}
+              onManage={canManage ? () => stripe.open("PORTAL") : null}
+            />
+            <section aria-labelledby="billing-results-title" className="pt-2">
+              <h2
+                id="billing-results-title"
+                className={`${sectionTitle} mb-4`}
+              >
+                {b.roiTitle}
+              </h2>
+              <KpiCards figures={billing} />
+            </section>
             {canManage && (
               <Plans
                 billing={billing}
@@ -345,7 +356,7 @@ function useStatusText({ status, trialEndsAt }: BillingStatusDto): {
     case "ACTIVE":
       return { tone: "success", label: b.statusActive, text: b.activeText };
     case "PAST_DUE":
-      return { tone: "warning", label: b.statusPastDue, text: b.pastDueText };
+      return { tone: "danger", label: b.statusPastDue, text: b.pastDueText };
     case "CANCELED":
       return { tone: "muted", label: b.statusCanceled, text: b.canceledText };
     case "TRIALING":
@@ -398,7 +409,7 @@ function StatusCard({
   return (
     <section aria-labelledby="billing-status-title" className={card}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="billing-status-title" className="text-xl font-bold">
+        <h2 id="billing-status-title" className="text-xl font-semibold tracking-tight">
           {b.statusTitle}
         </h2>
         <Badge tone={tone} label={label} />
@@ -409,7 +420,7 @@ function StatusCard({
           (row) =>
             row.value && (
               <div key={row.label} className="flex gap-4 py-3">
-                <dt className="w-32 shrink-0 text-stone-600">{row.label}</dt>
+                <dt className="w-32 shrink-0 sm:w-56 text-stone-600">{row.label}</dt>
                 <dd className="min-w-0 font-semibold break-words">
                   {row.value}
                 </dd>
@@ -427,36 +438,6 @@ function StatusCard({
           {opening ? b.redirecting : b.manage}
         </button>
       )}
-    </section>
-  );
-}
-
-function ResultsCard({ billing }: { billing: BillingStatusDto }) {
-  const { t } = useLanguage();
-  const b = t.billing;
-  const results = [
-    { label: b.filledSlots, value: billing.filledSlotsThisMonth },
-    { label: b.activeWaitlist, value: billing.activeWaitlistCount },
-  ];
-
-  return (
-    <section aria-labelledby="billing-results-title" className={card}>
-      <h2 id="billing-results-title" className="text-xl font-bold">
-        {b.roiTitle}
-      </h2>
-      <dl className="mt-5 grid grid-cols-2 gap-4">
-        {results.map(({ label, value }) => (
-          <div
-            key={label}
-            className="flex flex-col-reverse justify-end rounded-xl bg-stone-100 p-4"
-          >
-            <dt className="mt-1 text-sm text-stone-700">{label}</dt>
-            <dd className="text-3xl font-bold text-teal-800 tabular-nums">
-              {value}
-            </dd>
-          </div>
-        ))}
-      </dl>
     </section>
   );
 }
@@ -489,8 +470,8 @@ function Plans({
   }
 
   return (
-    <section aria-labelledby="billing-plans-title">
-      <h2 id="billing-plans-title" className="mb-4 text-xl font-bold">
+    <section aria-labelledby="billing-plans-title" className="pt-2">
+      <h2 id="billing-plans-title" className="mb-4 text-xl font-semibold tracking-tight">
         {b.plansTitle}
       </h2>
       <ul className="grid gap-4 sm:grid-cols-2">
@@ -501,13 +482,13 @@ function Plans({
           return (
             <li
               key={id}
-              className={`${card} flex flex-col ${current ? "border-teal-800" : ""}`}
+              className={`${card} flex flex-col ${current ? "border-teal-800 ring-1 ring-teal-800" : ""}`}
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h3 className="text-lg font-bold">{name}</h3>
+                <h3 className="text-lg font-semibold tracking-tight">{name}</h3>
                 {current && <Badge tone="success" label={b.current} />}
               </div>
-              <p className="mt-2 text-2xl font-bold tabular-nums">{b[price]}</p>
+              <p className="mt-2 text-2xl font-bold tracking-tight tabular-nums">{b[price]}</p>
               {!current && (
                 <button
                   type="button"

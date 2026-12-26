@@ -25,7 +25,13 @@ import type { PublicInvitationDto } from "@/types/api";
 import { fill, isUncertain, useAction } from "./dashboard/shared";
 import { FormAlert, TextField } from "./fields";
 import { StatusPanel, type StatusTone } from "./StatusPanel";
-import { card, primaryButton, secondaryButton } from "./styles";
+import {
+  card,
+  narrowShell,
+  noticeBox,
+  primaryButton,
+  secondaryButton,
+} from "./styles";
 
 /** Keys rather than texts, so that messages follow a language change. */
 type MessageKey = keyof Dictionary["invite"];
@@ -345,7 +351,7 @@ function InvitationForm({
 
   return (
     <>
-      <h1 className="text-2xl font-bold tracking-tight text-balance break-words">
+      <h1 className="text-3xl leading-tight font-bold tracking-tight text-balance break-words">
         {fill(i.title, { clinic: invitation.clinicName })}
       </h1>
       <p className="mt-2 text-stone-700">{i.intro}</p>
@@ -363,7 +369,7 @@ function InvitationForm({
           </dd>
         </div>
       </dl>
-      <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+      <p className={`${noticeBox} mt-4 tabular-nums`}>
         {i.expires}{" "}
         <strong>{formatDateTime(invitation.expiresAt, lang)}</strong>
       </p>
@@ -403,7 +409,7 @@ function InvitationForm({
 
 function InvitationCard({ children }: { children: ReactNode }) {
   return (
-    <div className="mx-auto max-w-lg px-4 py-8 sm:py-14">
+    <div className={narrowShell}>
       <div className={card}>{children}</div>
     </div>
   );
@@ -420,10 +426,10 @@ export function InvitationLoading() {
         aria-hidden="true"
         className="mt-6 space-y-4 motion-safe:animate-pulse"
       >
-        <div className="h-7 w-3/4 rounded bg-stone-200" />
+        <div className="h-9 w-3/4 rounded-lg bg-stone-200" />
         <div className="h-5 w-full rounded bg-stone-200" />
-        <div className="h-12 w-full rounded-lg bg-stone-200" />
-        <div className="h-12 w-full rounded-lg bg-stone-200" />
+        <div className="h-12 w-full rounded-xl bg-stone-200" />
+        <div className="h-12 w-full rounded-xl bg-stone-200" />
       </div>
     </InvitationCard>
   );

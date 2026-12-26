@@ -2,6 +2,7 @@
 
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { createService } from "@/lib/api";
+import { formatCadCents, parsePriceToCents } from "@/lib/currency";
 import type { CreateServiceRequest, ServiceDto } from "@/types/api";
 import { FormAlert, FormStatus, TextField } from "../fields";
 import { primaryButton } from "../styles";
@@ -16,9 +17,16 @@ import {
   type Parsed,
 } from "./shared";
 
-type Field = "name" | "durationMinutes";
+type Field = "name" | "durationMinutes" | "price";
 
-const INITIAL: Record<Field, string> = { name: "", durationMinutes: "" };
+const INITIAL: Record<Field, string> = {
+  name: "",
+  durationMinutes: "",
+  price: "",
+};
+
+/** Highest price accepted by the API. */
+const MAX_PRICE_CENTS = 10_000_000;
 
 function parse(
   values: Record<Field, string>,
@@ -28,12 +36,22 @@ function parse(
   const duration = values.durationMinutes.trim();
   const durationMinutes = /^\d+$/.test(duration) ? Number(duration) : 0;
 
+  const priceCents = parsePriceToCents(values.price);
+
   if (!name) errors.name = "required";
   if (!duration) errors.durationMinutes = "required";
   else if (durationMinutes <= 0) errors.durationMinutes = "durationInvalid";
+  if (priceCents === "invalid") errors.price = "priceInvalid";
+  else if (priceCents !== null && priceCents > MAX_PRICE_CENTS) {
+    errors.price = "priceTooHigh";
+  }
 
   if (Object.keys(errors).length > 0) return { errors };
-  const body: CreateServiceRequest = { name, durationMinutes };
+  const body: CreateServiceRequest = {
+    name,
+    durationMinutes,
+    ...(typeof priceCents === "number" && { priceCents }),
+  };
   return { body };
 }
 
@@ -43,7 +61,7 @@ export function ServicesPanel({
   onError,
   onSaved,
 }: PanelProps & { onSaved: (service: ServiceDto) => void }) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const d = t.dashboard;
 
   return (
@@ -64,12 +82,21 @@ export function ServicesPanel({
               key={service.id}
               className={`${listItem} flex items-center justify-between gap-4`}
             >
-              <span className="min-w-0 font-semibold break-words">
-                {service.name}
-              </span>
-              <span className="shrink-0 text-stone-600 tabular-nums">
-                {fill(d.minutes, { count: service.durationMinutes })}
-              </span>
+              <div className="min-w-0">
+                <p className="font-semibold break-words">{service.name}</p>
+                <p className="mt-0.5 text-sm text-stone-600 tabular-nums">
+                  {fill(d.minutes, { count: service.durationMinutes })}
+                </p>
+              </div>
+              {service.priceCents == null ? (
+                <span className="shrink-0 text-sm text-stone-600">
+                  {d.priceNone}
+                </span>
+              ) : (
+                <span className="shrink-0 rounded-full bg-teal-50 px-3 py-1 font-semibold text-teal-900 tabular-nums ring-1 ring-teal-800/20 ring-inset">
+                  {formatCadCents(service.priceCents, lang)}
+                </span>
+              )}
             </li>
           ))}
         </ul>
@@ -113,6 +140,15 @@ function ServiceForm({
         readOnly={form.pending}
         inputMode="numeric"
         maxLength={5}
+        autoComplete="off"
+      />
+      <TextField
+        {...form.field("price")}
+        label={`${d.price} (${d.optional})`}
+        hint={d.priceHint}
+        readOnly={form.pending}
+        inputMode="decimal"
+        maxLength={12}
         autoComplete="off"
       />
       <FormAlert message={form.formError && d[form.formError]} />

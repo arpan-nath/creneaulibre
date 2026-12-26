@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { AuthForm } from "@/components/AuthForm";
+import { Suspense } from "react";
+import { AuthForm, AuthLoading } from "@/components/AuthForm";
 
 export const metadata: Metadata = {
   title: "Espace clinique",
@@ -8,5 +9,10 @@ export const metadata: Metadata = {
 };
 
 export default function LoginPage() {
-  return <AuthForm />;
+  return (
+    // AuthForm reads ?mode=register, which is unknown while prerendering.
+    <Suspense fallback={<AuthLoading />}>
+      <AuthForm />
+    </Suspense>
+  );
 }

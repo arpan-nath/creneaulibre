@@ -15,7 +15,7 @@ import {
 } from "@/lib/datetime";
 import type { ClaimOfferResponse, PublicOfferResponse } from "@/types/api";
 import { StatusPanel } from "./StatusPanel";
-import { card, primaryButton } from "./styles";
+import { card, narrowShell, noticeBox, primaryButton } from "./styles";
 
 type ClaimState =
   | { kind: "loading" }
@@ -196,14 +196,17 @@ export function ClaimOffer({ token }: { token: string }) {
       const claiming = state.kind === "claiming";
       return (
         <ClaimCard>
-          <h1 className="text-2xl font-bold tracking-tight text-balance">
+          <p className="font-semibold break-words text-teal-800">
+            {offer.clinicName}
+          </p>
+          <h1 className="mt-1 text-3xl leading-tight font-bold tracking-tight text-balance">
             {t.claim.title}
           </h1>
           <p className="mt-2 text-stone-700">{t.claim.intro}</p>
           <OfferDetails offer={offer} showExpiry />
           <div role="alert">
             {state.kind === "ready" && state.notice && (
-              <p className="mt-6 rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">
+              <p className="mt-6 rounded-xl border border-rose-200 bg-rose-50 p-3 text-rose-800">
                 {t.claim[state.notice]}
               </p>
             )}
@@ -326,7 +329,7 @@ function pickClaim({ clinicName, startsAt }: ClaimOfferResponse) {
 
 function ClaimCard({ children }: { children: ReactNode }) {
   return (
-    <div className="mx-auto max-w-lg px-4 py-8 sm:py-14">
+    <div className={narrowShell}>
       <div className={card}>{children}</div>
     </div>
   );
@@ -343,11 +346,11 @@ export function ClaimLoading() {
         aria-hidden="true"
         className="mt-6 space-y-4 motion-safe:animate-pulse"
       >
-        <div className="h-7 w-3/4 rounded bg-stone-200" />
+        <div className="h-9 w-3/4 rounded-lg bg-stone-200" />
         <div className="h-5 w-full rounded bg-stone-200" />
         <div className="h-5 w-5/6 rounded bg-stone-200" />
         <div className="h-5 w-2/3 rounded bg-stone-200" />
-        <div className="h-12 w-full rounded-lg bg-stone-200" />
+        <div className="h-12 w-full rounded-xl bg-stone-200" />
       </div>
     </ClaimCard>
   );
@@ -362,11 +365,6 @@ function OfferDetails({
 }) {
   const { t, lang } = useLanguage();
   const rows = [
-    { label: t.claim.date, value: formatDate(offer.startsAt, lang) },
-    {
-      label: t.claim.time,
-      value: formatTimeRange(offer.startsAt, offer.endsAt, lang),
-    },
     { label: t.claim.clinic, value: offer.clinicName },
     { label: t.claim.service, value: offer.serviceName },
     { label: t.claim.practitioner, value: offer.practitionerName },
@@ -374,7 +372,18 @@ function OfferDetails({
 
   return (
     <>
-      <dl className="mt-6 divide-y divide-stone-200 border-y border-stone-200">
+      {/* The two facts to check before claiming, and to remember afterwards. */}
+      <dl className="mt-5 rounded-xl border border-teal-800/20 bg-teal-50 p-4 text-teal-950">
+        <dt className="sr-only">{t.claim.date}</dt>
+        <dd className="text-xl leading-snug font-bold tracking-tight first-letter:uppercase">
+          {formatDate(offer.startsAt, lang)}
+        </dd>
+        <dt className="sr-only">{t.claim.time}</dt>
+        <dd className="mt-1 text-lg font-semibold tabular-nums">
+          {formatTimeRange(offer.startsAt, offer.endsAt, lang)}
+        </dd>
+      </dl>
+      <dl className="mt-2 divide-y divide-stone-200 border-b border-stone-200">
         {rows.map(({ label, value }) => (
           <div key={label} className="flex gap-4 py-3">
             <dt className="w-24 shrink-0 text-stone-600">{label}</dt>
@@ -383,7 +392,7 @@ function OfferDetails({
         ))}
       </dl>
       {showExpiry && (
-        <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+        <p className={`${noticeBox} mt-4 tabular-nums`}>
           {t.claim.expires}{" "}
           <strong>{formatDateTime(offer.expiresAt, lang)}</strong>
         </p>
