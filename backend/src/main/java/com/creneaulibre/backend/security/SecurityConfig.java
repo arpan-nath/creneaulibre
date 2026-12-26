@@ -59,9 +59,9 @@ class SecurityConfig {
 
     /**
      * Everything else requires a valid JWT, from the Authorization header or the session cookie, whose user still
-     * exists, and {clinicId} must be the clinic of that JWT. Billing changes, team management and the rotation of the
-     * calendar link also require the current role of the user to be OWNER; all other routes of the clinic are open to
-     * STAFF.
+     * exists, and {clinicId} must be the clinic of that JWT. Billing changes, team management, the rotation of the
+     * calendar link and the audit log also require the current role of the user to be OWNER; all other routes of the
+     * clinic are open to STAFF.
      */
     @Bean
     @Order(2)
@@ -83,6 +83,8 @@ class SecurityConfig {
                                 "/api/clinics/{clinicId}/calendar/rotate-token",
                                 "/api/clinics/{clinicId}/staff/**").access(ownerOfClinic())
                         .requestMatchers(HttpMethod.DELETE, "/api/clinics/{clinicId}/staff/**").access(ownerOfClinic())
+                        // Any method: the log is read-only, and only for owners.
+                        .requestMatchers("/api/v1/audit-logs", "/api/v1/audit-logs/**").access(owner())
                         .requestMatchers("/api/clinics/{clinicId}/**").access(sameClinic())
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2
@@ -97,9 +99,9 @@ class SecurityConfig {
     }
 
     /**
-     * No CSRF token is needed despite the session cookie: SameSite=Lax keeps it out of cross-site POST and DELETE
-     * requests, and the corsFilter bean, which also answers preflights, refuses any request from an origin that is not
-     * allowed.
+     * No CSRF token is needed despite the session cookie: SameSite=Lax keeps it out of cross-site POST, PUT, PATCH and
+     * DELETE requests, and the corsFilter bean, which also answers preflights, refuses any request from an origin that
+     * is not allowed.
      */
     private static HttpSecurity stateless(HttpSecurity http) throws Exception {
         return http
@@ -118,6 +120,12 @@ class SecurityConfig {
     private static AuthorizationManager<RequestAuthorizationContext> ownerOfClinic() {
         return (authentication, context) -> new AuthorizationDecision(
                 isOfClinic(authentication.get(), context) && TokenService.isOwner(authentication.get()));
+    }
+
+    /** For the routes without {clinicId}, which must use the clinic of the token. */
+    private static AuthorizationManager<RequestAuthorizationContext> owner() {
+        return (authentication, context) -> new AuthorizationDecision(
+                authentication.get() instanceof JwtAuthenticationToken jwt && TokenService.isOwner(jwt));
     }
 
     private static boolean isOfClinic(Authentication authentication, RequestAuthorizationContext context) {
@@ -151,7 +159,7 @@ class SecurityConfig {
         CorsConfiguration cors = new CorsConfiguration();
         cors.setAllowedOrigins(allowedOrigins);
         cors.setAllowCredentials(true);
-        cors.setAllowedMethods(List.of("GET", "POST", "DELETE", "OPTIONS"));
+        cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         cors.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE, HttpHeaders.ACCEPT));
         cors.setExposedHeaders(List.of(HttpHeaders.RETRY_AFTER));
         cors.setMaxAge(Duration.ofHours(1));

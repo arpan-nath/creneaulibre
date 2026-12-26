@@ -52,6 +52,13 @@ public class Service {
         this.priceCents = priceCents;
     }
 
+    /** @param priceCents null if unknown */
+    public void update(String name, int durationMinutes, Integer priceCents) {
+        this.name = name;
+        this.durationMinutes = durationMinutes;
+        this.priceCents = priceCents;
+    }
+
     public Long getId() {
         return id;
     }

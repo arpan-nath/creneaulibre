@@ -34,7 +34,7 @@ class SchemaMigrationTest {
     void appliesTheMigrationsInOrder() {
         assertThat(flyway.info().applied())
                 .allSatisfy(migration -> assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS))
-                .extracting(migration -> migration.getVersion().getVersion()).containsExactly("1", "2", "3", "4");
+                .extracting(migration -> migration.getVersion().getVersion()).containsExactly("1", "2", "3", "4", "5");
     }
 
     @Test
@@ -88,6 +88,49 @@ class SchemaMigrationTest {
         assertThat(old.queryForList("SELECT is_demo FROM clinics", Boolean.class)).containsExactly(false);
     }
 
+    @Test
+    void v5AddsTheAuditLogs() {
+        assertThat(columnsOf("audit_logs")).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "id", "NO",
+                "clinic_id", "NO",
+                "actor_user_id", "YES",
+                "actor_email", "YES",
+                "actor_role", "YES",
+                "action", "NO",
+                "entity_type", "NO",
+                "entity_id", "YES",
+                "metadata_json", "YES",
+                "created_at", "NO"));
+    }
+
+    @Test
+    void v5KeepsTheLogsOfADeletedUserButNotOfADeletedClinic() {
+        jdbc.update("DELETE FROM clinics");
+        try {
+            jdbc.update("INSERT INTO clinics (name, slug, contact_email) VALUES ('A', 'a', 'a@b.ca')");
+            jdbc.update("""
+                    INSERT INTO users (clinic_id, email, password_hash) SELECT id, 'a@b.ca', 'x' FROM clinics
+                    """);
+            jdbc.update("""
+                    INSERT INTO audit_logs (clinic_id, actor_user_id, actor_email, actor_role, action, entity_type)
+                    SELECT clinic_id, id, email, 'OWNER', 'SLOT_CREATED', 'SLOT' FROM users
+                    """);
+
+            jdbc.update("DELETE FROM users");
+
+            assertThat(jdbc.queryForMap("SELECT actor_user_id, actor_email, actor_role FROM audit_logs"))
+                    .containsEntry("actor_user_id", null)
+                    .containsEntry("actor_email", "a@b.ca")
+                    .containsEntry("actor_role", "OWNER");
+
+            jdbc.update("DELETE FROM clinics");
+
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs", Integer.class)).isZero();
+        } finally {
+            jdbc.update("DELETE FROM clinics");
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"stripe_customer_id", "stripe_subscription_id", "calendar_feed_token"})
     void externalIdentifiersAreUniqueButOptional(String column) {
@@ -138,11 +181,11 @@ class SchemaMigrationTest {
     }
 
     @Test
-    void createsTheSevenTables() {
+    void createsTheEightTables() {
         assertThat(jdbc.queryForList(
                 "SELECT LOWER(table_name) FROM information_schema.tables WHERE table_schema = SCHEMA()",
                 String.class))
                 .contains("clinics", "users", "services", "waitlist_entries", "slots", "slot_offers",
-                        "staff_invitations");
+                        "staff_invitations", "audit_logs");
     }
 }

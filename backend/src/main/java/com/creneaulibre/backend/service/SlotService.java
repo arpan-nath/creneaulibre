@@ -1,5 +1,7 @@
 package com.creneaulibre.backend.service;
 
+import com.creneaulibre.backend.domain.AuditAction;
+import com.creneaulibre.backend.domain.AuditEntityType;
 import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotStatus;
@@ -19,6 +21,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -36,11 +39,12 @@ public class SlotService {
     private final WaitlistEntryRepository entries;
     private final PublicLinks links;
     private final OfferCreator creator;
+    private final AuditService audit;
     private final Clock clock;
 
     public SlotService(ClinicRepository clinics, SlotRepository slots, ServiceRepository services,
             SlotOfferRepository offers, WaitlistEntryRepository entries, PublicLinks links,
-            OfferCreator creator, Clock clock) {
+            OfferCreator creator, AuditService audit, Clock clock) {
         this.clinics = clinics;
         this.slots = slots;
         this.services = services;
@@ -48,6 +52,7 @@ public class SlotService {
         this.entries = entries;
         this.links = links;
         this.creator = creator;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -75,13 +80,18 @@ public class SlotService {
     public SlotDto create(Long clinicId, CreateSlotRequest request) {
         var service = services.findByIdAndClinicId(request.serviceId(), clinicId)
                 .orElseThrow(ApiException::serviceNotFound);
-        return SlotDto.from(slots.save(new Slot(
+        Slot slot = slots.save(new Slot(
                 service.getClinic(),
                 service,
                 request.practitionerName(),
                 request.startsAt(),
                 request.endsAt(),
-                SlotStatus.BOOKED)));
+                SlotStatus.BOOKED));
+        audit.record(clinicId, AuditAction.SLOT_CREATED, AuditEntityType.SLOT, slot.getId(), Map.of(
+                "serviceId", service.getId(),
+                "startsAt", slot.getStartsAt(),
+                "practitionerName", slot.getPractitionerName()));
+        return SlotDto.from(slot);
     }
 
     /**
@@ -114,6 +124,8 @@ public class SlotService {
                 ? lockWaiting(clinicId, slot.getService().getId())
                 : List.of();
         creator.offer(slot, waiting, now);
+        audit.record(clinicId, AuditAction.SLOT_CANCELLED, AuditEntityType.SLOT, slotId,
+                Map.of("offersCreated", waiting.size()));
         return new CancelSlotResponse(SlotDto.from(slot), waiting.size());
     }
 

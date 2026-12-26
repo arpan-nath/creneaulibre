@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -34,5 +35,12 @@ public class ServiceController {
     @ResponseStatus(HttpStatus.CREATED)
     public ServiceDto create(@PathVariable Long clinicId, @Valid @RequestBody CreateServiceRequest request) {
         return services.create(clinicId, request);
+    }
+
+    /** Replaces the whole service, under the same rules as its creation. */
+    @PutMapping("/{serviceId}")
+    public ServiceDto update(@PathVariable Long clinicId, @PathVariable Long serviceId,
+            @Valid @RequestBody CreateServiceRequest request) {
+        return services.update(clinicId, serviceId, request);
     }
 }

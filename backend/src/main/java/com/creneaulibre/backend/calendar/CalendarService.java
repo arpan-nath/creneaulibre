@@ -1,5 +1,7 @@
 package com.creneaulibre.backend.calendar;
 
+import com.creneaulibre.backend.domain.AuditAction;
+import com.creneaulibre.backend.domain.AuditEntityType;
 import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.OfferStatus;
 import com.creneaulibre.backend.domain.Slot;
@@ -15,6 +17,7 @@ import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.repository.SlotRepository;
 import com.creneaulibre.backend.repository.SlotRepository.Appointment;
 import com.creneaulibre.backend.service.ApiException;
+import com.creneaulibre.backend.service.AuditService;
 import com.creneaulibre.backend.service.RandomTokens;
 import java.time.Clock;
 import java.time.Instant;
@@ -23,6 +26,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -44,16 +48,18 @@ public class CalendarService {
     private final ServiceRepository services;
     private final SlotRepository slots;
     private final SlotOfferRepository offers;
+    private final AuditService audit;
     private final Clock clock;
     private final String feedBaseUrl;
 
     public CalendarService(ClinicRepository clinics, ServiceRepository services, SlotRepository slots,
-            SlotOfferRepository offers, Clock clock,
+            SlotOfferRepository offers, AuditService audit, Clock clock,
             @Value("${app.api-public-base-url}") String apiBaseUrl) {
         this.clinics = clinics;
         this.services = services;
         this.slots = slots;
         this.offers = offers;
+        this.audit = audit;
         this.clock = clock;
         this.feedBaseUrl = apiBaseUrl.strip().replaceAll("/+$", "") + "/api/public/calendar/";
     }
@@ -141,6 +147,9 @@ public class CalendarService {
                     clinic, service, practitioner, event.startsAt(), event.endsAt(), SlotStatus.BOOKED));
         }
         List<SlotDto> imported = slots.saveAll(created).stream().map(SlotDto::from).toList();
+        // Without the practitioner: taken from the title of the event, it may be the name or the phone of a patient.
+        imported.forEach(slot -> audit.record(clinicId, AuditAction.SLOT_CREATED, AuditEntityType.SLOT, slot.id(),
+                Map.of("source", "ICS_IMPORT", "serviceId", service.getId(), "startsAt", slot.startsAt())));
         return new ImportIcsResponse(imported.size(), duplicates, past, imported);
     }
 

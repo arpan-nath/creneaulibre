@@ -1,7 +1,10 @@
 package com.creneaulibre.backend.service;
 
+import com.creneaulibre.backend.domain.AuditAction;
+import com.creneaulibre.backend.domain.AuditEntityType;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.WaitlistEntry;
+import com.creneaulibre.backend.domain.WaitlistStatus;
 import com.creneaulibre.backend.dto.CreateWaitlistEntryRequest;
 import com.creneaulibre.backend.dto.WaitlistEntryDto;
 import com.creneaulibre.backend.repository.ServiceRepository;
@@ -10,6 +13,7 @@ import com.creneaulibre.backend.repository.SlotRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import java.time.Clock;
 import java.util.List;
+import java.util.Map;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -27,15 +31,18 @@ public class WaitlistService {
     private final SlotRepository slots;
     private final SlotOfferRepository offers;
     private final WaitlistEntryRepository entries;
+    private final AuditService audit;
     private final Clock clock;
     private final TransactionTemplate readCommitted;
 
     public WaitlistService(ServiceRepository services, SlotRepository slots, SlotOfferRepository offers,
-            WaitlistEntryRepository entries, Clock clock, PlatformTransactionManager transactionManager) {
+            WaitlistEntryRepository entries, AuditService audit, Clock clock,
+            PlatformTransactionManager transactionManager) {
         this.services = services;
         this.slots = slots;
         this.offers = offers;
         this.entries = entries;
+        this.audit = audit;
         this.clock = clock;
         this.readCommitted = new TransactionTemplate(transactionManager);
         this.readCommitted.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -98,11 +105,15 @@ public class WaitlistService {
                     "Cette inscription a déjà été annulée ou a déjà obtenu un créneau.");
         }
         pending.forEach(SlotOffer::expire);
+        WaitlistStatus previousStatus = entry.getStatus();
         entry.cancel();
         // Offre créée avant l'obtention du verrou sur l'entrée : son créneau n'est pas verrouillé, il faut reprendre.
         if (!offers.findEntryIdsWithPendingOffer(List.of(entryId)).isEmpty()) {
             throw new ConcurrencyFailureException("Offre créée pendant l'annulation de l'inscription " + entryId);
         }
+        // In the transaction of this attempt: those that are retried leave no log.
+        audit.record(clinicId, AuditAction.WAITLIST_ENTRY_DELETED, AuditEntityType.WAITLIST_ENTRY, entryId,
+                Map.of("serviceId", entry.getService().getId(), "previousStatus", previousStatus));
         return WaitlistEntryDto.from(entry);
     }
 
