@@ -50,8 +50,8 @@ class SecurityConfig {
         return stateless(http)
                 .securityMatchers(matchers -> matchers
                         .requestMatchers(HttpMethod.GET, "/api/health")
-                        .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login", "/api/auth/logout",
-                                "/api/webhooks/stripe")
+                        .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/demo", "/api/auth/login",
+                                "/api/auth/logout", "/api/webhooks/stripe")
                         .requestMatchers("/api/public/**"))
                 .authorizeHttpRequests(requests -> requests.anyRequest().permitAll())
                 .build();

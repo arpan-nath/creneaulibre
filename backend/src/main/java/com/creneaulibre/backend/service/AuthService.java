@@ -25,21 +25,25 @@ public class AuthService {
 
     private static final String DEFAULT_SERVICE_NAME = "Consultation générale";
     private static final int DEFAULT_SERVICE_MINUTES = 30;
-    private static final Duration TRIAL_DURATION = Duration.ofDays(14);
+    static final Duration TRIAL_DURATION = Duration.ofDays(14);
+    private static final int DEMO_ATTEMPTS = 3;
+    private static final int DEMO_ID_LENGTH = 8;
 
     private final ClinicRepository clinics;
     private final UserRepository users;
     private final ServiceRepository services;
+    private final DemoClinicSeeder demoClinics;
     private final PasswordEncoder passwordEncoder;
     private final TokenService tokens;
     private final Clock clock;
     private final String unknownUserHash;
 
     public AuthService(ClinicRepository clinics, UserRepository users, ServiceRepository services,
-            PasswordEncoder passwordEncoder, TokenService tokens, Clock clock) {
+            DemoClinicSeeder demoClinics, PasswordEncoder passwordEncoder, TokenService tokens, Clock clock) {
         this.clinics = clinics;
         this.users = users;
         this.services = services;
+        this.demoClinics = demoClinics;
         this.passwordEncoder = passwordEncoder;
         this.tokens = tokens;
         this.clock = clock;
@@ -77,6 +81,22 @@ public class AuthService {
                 clinic, DEFAULT_SERVICE_NAME, DEFAULT_SERVICE_MINUTES));
 
         return openSession(owner);
+    }
+
+    /**
+     * Creates a demo clinic of its own for the visitor. Not transactional: each attempt is a transaction, since one
+     * that violated a UNIQUE constraint, because its random identifier is already taken, can only be rolled back.
+     */
+    public AuthResponse demo() {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return openSession(demoClinics.create(RandomTokens.next().substring(0, DEMO_ID_LENGTH)));
+            } catch (DataIntegrityViolationException e) {
+                if (attempt == DEMO_ATTEMPTS) {
+                    throw e;
+                }
+            }
+        }
     }
 
     public AuthResponse login(LoginRequest request) {
