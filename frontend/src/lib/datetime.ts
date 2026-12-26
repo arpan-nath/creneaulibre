@@ -149,3 +149,23 @@ export function torontoLocalToUtc(
   if (instants.length > 1) return { error: "ambiguous" };
   return { iso: new Date(instants[0]).toISOString().replace(".000Z", "Z") };
 }
+
+/**
+ * First instant of a day in Toronto, from the value of a date field
+ * ("2026-12-26"). null if the date is blank, partial or invalid.
+ */
+export function torontoDayStartUtc(date: string): IsoDateString | null {
+  const start = torontoLocalToUtc(`${date}T00:00`);
+  return "iso" in start ? new Date(start.iso).toISOString() : null;
+}
+
+/**
+ * Last millisecond of that day. It is read from the start of the next day,
+ * because a day lasts 23 or 25 hours when the clocks change.
+ */
+export function torontoDayEndUtc(date: string): IsoDateString | null {
+  if (!torontoDayStartUtc(date)) return null;
+  const nextDay = new Date(Date.parse(`${date}T00:00:00Z`) + DAY_MS);
+  const end = torontoDayStartUtc(nextDay.toISOString().slice(0, 10));
+  return end && new Date(Date.parse(end) - 1).toISOString();
+}
