@@ -13,7 +13,6 @@ import type {
 import { FormAlert, FormStatus, SelectField, TextField } from "../fields";
 import { primaryButton } from "../styles";
 import { ConfirmAction } from "./ConfirmAction";
-import { PublicWaitlistLink } from "./PublicWaitlistLink";
 import {
   Badge,
   CHANNELS,
@@ -187,9 +186,6 @@ export function WaitlistPanel({
       formTitle={d.addEntry}
       form={<WaitlistForm {...props} />}
     >
-      {session.clinicSlug && (
-        <PublicWaitlistLink clinicSlug={session.clinicSlug} />
-      )}
       <div
         ref={orphansRef}
         tabIndex={-1}
@@ -228,7 +224,7 @@ export function WaitlistPanel({
                     {entry.patientPhone}
                   </p>
                 )}
-                <p className="mt-2 text-sm text-stone-600">
+                <p className="mt-1 text-sm text-stone-600">
                   {fill(d.channelSummary, {
                     channel: d[CHANNELS[entry.notifyChannel]],
                   })}

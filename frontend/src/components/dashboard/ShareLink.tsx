@@ -89,18 +89,16 @@ export function ShareLink({
             className={secondaryButton}
           >
             {d.openLink}
-            <span aria-hidden="true" className="ml-1.5">
-              ↗
-            </span>
+            <span aria-hidden="true">↗</span>
           </a>
         )}
-        <p role="status" className="text-sm font-semibold text-emerald-800">
+        <p role="status" className="text-sm font-semibold text-emerald-800 sm:pl-1">
           {copy === "copied" && d.copied}
         </p>
       </div>
       <div role="alert">
         {typeof copy === "object" && (
-          <p className="mt-3 text-sm text-red-800">{d.copyFailed}</p>
+          <p className="mt-3 text-sm text-rose-800">{d.copyFailed}</p>
         )}
       </div>
       {typeof copy === "object" && (
@@ -111,10 +109,10 @@ export function ShareLink({
           <textarea
             id={linkId}
             readOnly
-            rows={5}
+            rows={3}
             value={copy.failedLink}
             onFocus={(event) => event.currentTarget.select()}
-            className="mt-1 block w-full min-w-0 resize-none rounded-lg border border-stone-500 bg-white p-2 text-base break-all"
+            className="mt-1 block w-full min-w-0 resize-none rounded-xl border border-stone-500 bg-white p-2 text-base break-all"
           />
         </>
       )}

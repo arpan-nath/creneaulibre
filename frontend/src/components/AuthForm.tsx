@@ -1,12 +1,13 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   useEffect,
   useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import type { Dictionary } from "@/i18n/dictionaries";
 import { useLanguage } from "@/i18n/LanguageProvider";
@@ -19,7 +20,15 @@ import {
 import { signIn, useSession } from "@/lib/session";
 import { EMAIL_PATTERN, MIN_PASSWORD_LENGTH } from "@/lib/validation";
 import { FormAlert, TextField } from "./fields";
-import { card, primaryButton } from "./styles";
+import {
+  card,
+  primaryButton,
+  segmentItem,
+  segmentTrack,
+  skeleton,
+  textLink,
+} from "./styles";
+import { useDemoLogin } from "./useDemoLogin";
 
 type Mode = "login" | "register";
 type Field = "clinicName" | "email" | "password";
@@ -65,11 +74,26 @@ function toMessageKey(error: unknown, mode: Mode): MessageKey {
   return "errorGeneric";
 }
 
+/**
+ * The mode lives in the URL, so that a link to ?mode=register always works,
+ * even when Next shows again a page it had kept mounted.
+ */
+function setMode(mode: Mode) {
+  // The visitor may have left while a request was running.
+  if (window.location.pathname !== "/login") return;
+  window.history.replaceState(
+    null,
+    "",
+    mode === "register" ? "/login?mode=register" : "/login",
+  );
+}
+
 export function AuthForm() {
   const { t } = useLanguage();
   const router = useRouter();
   const signedIn = useSession().status === "authenticated";
-  const [mode, setMode] = useState<Mode>("login");
+  const mode: Mode =
+    useSearchParams().get("mode") === "register" ? "register" : "login";
   const [values, setValues] = useState<Record<Field, string>>({
     clinicName: "",
     email: "",
@@ -77,7 +101,10 @@ export function AuthForm() {
   });
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<MessageKey | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  // Once signed in, the effect below opens the dashboard.
+  const demo = useDemoLogin();
+  const loading = submitting || demo.pending;
   const formRef = useRef<HTMLFormElement>(null);
   const submittingRef = useRef(false);
 
@@ -108,7 +135,7 @@ export function AuthForm() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submittingRef.current) return;
+    if (submittingRef.current || demo.pending) return;
 
     const errors = validate(mode, values);
     setFieldErrors(errors);
@@ -122,7 +149,7 @@ export function AuthForm() {
     }
 
     submittingRef.current = true;
-    setLoading(true);
+    setSubmitting(true);
     const credentials = {
       email: values.email.trim(),
       password: values.password,
@@ -140,7 +167,7 @@ export function AuthForm() {
       setFormError(toMessageKey(error, mode));
     } finally {
       submittingRef.current = false;
-      setLoading(false);
+      setSubmitting(false);
     }
   }
 
@@ -174,13 +201,20 @@ export function AuthForm() {
     };
   }
 
+  function startDemo() {
+    if (submittingRef.current) return;
+    setFieldErrors({});
+    setFormError(null);
+    void demo.start();
+  }
+
   if (signedIn) {
     return (
-      <div className="mx-auto max-w-md px-4 py-8 sm:py-14">
+      <AuthShell>
         <p role="status" className="font-medium text-stone-700">
           {t.auth.redirecting}
         </p>
-      </div>
+      </AuthShell>
     );
   }
 
@@ -189,14 +223,13 @@ export function AuthForm() {
   const loadingLabel = isLogin ? t.auth.loginLoading : t.auth.registerLoading;
 
   return (
-    <div className="mx-auto max-w-md px-4 py-8 sm:py-14">
-      <h1 className="mb-6 text-3xl font-bold tracking-tight">{t.auth.title}</h1>
+    <AuthShell>
       <div className={card}>
         <div
           role="tablist"
           aria-label={t.auth.modes}
           onKeyDown={handleTabKeys}
-          className="mb-6 grid grid-cols-2 rounded-lg bg-stone-100 p-1"
+          className={`${segmentTrack} mb-6 grid grid-cols-2`}
         >
           {MODES.map((tab) => (
             <button
@@ -209,7 +242,7 @@ export function AuthForm() {
               tabIndex={mode === tab ? 0 : -1}
               disabled={loading}
               onClick={() => changeMode(tab)}
-              className="min-h-11 rounded-md font-semibold text-stone-600 hover:text-stone-900 aria-selected:bg-white aria-selected:text-teal-800 aria-selected:shadow-sm"
+              className={`${segmentItem} aria-selected:bg-white aria-selected:text-teal-900 aria-selected:shadow-button`}
             >
               {tab === "login" ? t.auth.loginTab : t.auth.registerTab}
             </button>
@@ -251,11 +284,66 @@ export function AuthForm() {
               disabled={loading}
               className={`${primaryButton} w-full`}
             >
-              {loading ? loadingLabel : idleLabel}
+              {submitting ? loadingLabel : idleLabel}
             </button>
+            {!isLogin && (
+              <p className="text-center text-sm text-stone-600">
+                {t.auth.trialNote}
+              </p>
+            )}
           </form>
         </div>
+
+        <div className="mt-6 flex items-center gap-3 text-sm text-stone-600">
+          <span aria-hidden="true" className="h-px flex-1 bg-stone-200" />
+          {t.auth.or}
+          <span aria-hidden="true" className="h-px flex-1 bg-stone-200" />
+        </div>
+        <button
+          type="button"
+          disabled={loading}
+          onClick={startDemo}
+          className={`${textLink} mt-2 min-h-11 w-full disabled:cursor-not-allowed disabled:text-stone-600 disabled:no-underline`}
+        >
+          {demo.pending ? t.demo.starting : t.demo.loginCta}
+        </button>
+        <p role="status" className="sr-only">
+          {demo.pending && t.demo.starting}
+        </p>
+        <div className={demo.error ? "mt-3" : undefined}>
+          <FormAlert message={demo.error && t.demo[demo.error]} />
+        </div>
       </div>
+    </AuthShell>
+  );
+}
+
+function AuthShell({ children }: { children: ReactNode }) {
+  const { t } = useLanguage();
+  return (
+    <div className="mx-auto w-full max-w-md px-4 py-8 sm:py-14">
+      <h1 className="text-3xl font-bold tracking-tight">{t.auth.title}</h1>
+      <p className="mt-2 mb-6 text-stone-700">{t.auth.intro}</p>
+      {children}
     </div>
+  );
+}
+
+export function AuthLoading() {
+  const { t } = useLanguage();
+  return (
+    <AuthShell>
+      <div className={card}>
+        <p role="status" className="sr-only">
+          {t.auth.loading}
+        </p>
+        <div aria-hidden="true" className="space-y-6">
+          <div className={`${skeleton} h-13 w-full`} />
+          <div className={`${skeleton} h-12 w-full`} />
+          <div className={`${skeleton} h-12 w-full`} />
+          <div className={`${skeleton} h-12 w-full`} />
+        </div>
+      </div>
+    </AuthShell>
   );
 }

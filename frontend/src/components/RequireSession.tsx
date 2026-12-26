@@ -9,7 +9,7 @@ import {
   type AuthenticatedState,
 } from "@/lib/session";
 import { FormAlert } from "./fields";
-import { card, primaryButton } from "./styles";
+import { card, pageShell, primaryButton } from "./styles";
 
 interface RequireSessionProps {
   loadingLabel: string;
@@ -34,7 +34,7 @@ export function RequireSession({
   if (state.status === "authenticated") return children(state);
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:py-12">
+    <div className={pageShell}>
       {status === "error" ? (
         <div className={card}>
           <FormAlert message={t.auth.sessionUnavailable} />
@@ -63,9 +63,9 @@ export function LoadingCard({ label }: { label: string }) {
         aria-hidden="true"
         className="mt-6 space-y-4 motion-safe:animate-pulse"
       >
-        <div className="h-7 w-1/2 rounded bg-stone-200" />
-        <div className="h-16 w-full rounded-lg bg-stone-200" />
-        <div className="h-16 w-full rounded-lg bg-stone-200" />
+        <div className="h-7 w-1/2 rounded-lg bg-stone-200" />
+        <div className="h-16 w-full rounded-xl bg-stone-200" />
+        <div className="h-16 w-full rounded-xl bg-stone-200" />
       </div>
     </div>
   );

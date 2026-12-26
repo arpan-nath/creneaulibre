@@ -6,7 +6,7 @@ import type {
 } from "react";
 
 const control =
-  "min-h-12 w-full min-w-0 rounded-lg border border-stone-500 bg-white px-3 text-base aria-invalid:border-red-700 disabled:bg-stone-100";
+  "min-h-12 w-full min-w-0 rounded-xl border border-stone-500 bg-white px-3.5 text-base text-stone-900 transition-colors placeholder:text-stone-500 hover:border-stone-700 aria-invalid:border-rose-700 aria-invalid:bg-rose-50/40 read-only:cursor-default disabled:bg-stone-100";
 
 interface FieldProps {
   id: string;
@@ -44,14 +44,14 @@ function FieldLayout({
   const note = error ?? hint;
   return (
     <div className="min-w-0">
-      <label htmlFor={id} className="mb-1.5 block font-medium">
+      <label htmlFor={id} className="mb-1.5 block text-[0.9375rem] font-medium text-stone-800">
         {label}
       </label>
       {children}
       {note && (
         <p
           id={`${id}-note`}
-          className={`mt-1.5 text-sm ${error ? "text-red-700" : "text-stone-600"}`}
+          className={`mt-1.5 text-sm ${error ? "text-rose-700" : "text-stone-600"}`}
         >
           {note}
         </p>
@@ -149,7 +149,7 @@ export function FormAlert({ message }: { message: ReactNode }) {
   return (
     <div role="alert">
       {message && (
-        <p className="rounded-lg border border-red-200 bg-red-50 p-3 break-words text-red-800">
+        <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 break-words text-rose-800">
           {message}
         </p>
       )}
@@ -161,7 +161,7 @@ export function FormStatus({ message }: { message: ReactNode }) {
   return (
     <div role="status">
       {message && (
-        <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 break-words text-emerald-900">
+        <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 break-words text-emerald-900">
           {message}
         </p>
       )}

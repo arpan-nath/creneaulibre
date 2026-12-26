@@ -146,7 +146,7 @@ function ClinicCalendar({
             aria-labelledby="calendar-import-title"
             className={`min-w-0 ${card}`}
           >
-            <h2 id="calendar-import-title" className="text-xl font-bold">
+            <h2 id="calendar-import-title" className="text-xl font-semibold tracking-tight">
               {c.importTitle}
             </h2>
             <p className="mt-2 mb-5 text-stone-700">{c.importText}</p>
@@ -224,14 +224,14 @@ function FeedCard({
       aria-labelledby="calendar-feed-title"
       className={`min-w-0 ${card}`}
     >
-      <h2 id="calendar-feed-title" className="text-xl font-bold">
+      <h2 id="calendar-feed-title" className="text-xl font-semibold tracking-tight">
         {c.feedTitle}
       </h2>
       <p className="mt-2 text-stone-700">{c.feedText}</p>
       <dl className="mt-5 divide-y divide-stone-200 border-y border-stone-200">
         <div className="py-3">
           <dt className="text-stone-600">{c.feedUrl}</dt>
-          <dd className="mt-1 text-sm font-medium break-all">{feedUrl}</dd>
+          <dd className="mt-1.5 rounded-xl bg-stone-100 p-3 font-mono text-xs break-all">{feedUrl}</dd>
         </div>
         <div className="py-3">
           <dt className="text-stone-600">{c.timezone}</dt>
@@ -247,15 +247,15 @@ function FeedCard({
         label={c.feedUrl}
         canOpen={false}
       />
-      <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+      <p className="mt-4 rounded-xl border border-amber-300/80 bg-amber-50 p-3 text-sm text-amber-950">
         {c.feedPrivate}
       </p>
 
-      <h3 className="mt-6 mb-2 font-bold">{c.setupTitle}</h3>
+      <h3 className="mt-7 mb-2 font-semibold tracking-tight">{c.setupTitle}</h3>
       <div className="divide-y divide-stone-200 border-y border-stone-200">
         {GUIDES.map(({ title, steps, note }) => (
           <details key={title}>
-            <summary className="min-h-11 cursor-pointer py-2.5 font-semibold text-teal-800">
+            <summary className="min-h-11 cursor-pointer rounded-lg py-2.5 font-semibold text-teal-800 hover:text-teal-950">
               {c[title]}
             </summary>
             <ol className="list-decimal space-y-1 pb-3 pl-5 text-stone-700">
@@ -495,7 +495,7 @@ function ImportForm({
             {errors.content && (
               <p
                 id="import-content-error"
-                className="mt-1.5 text-sm text-red-700"
+                className="mt-1.5 text-sm text-rose-700"
               >
                 {c[errors.content]}
               </p>
@@ -549,18 +549,18 @@ function ImportSummary({ result }: { result: CalendarImportIcsResponse }) {
   ];
 
   return (
-    <div className="mt-5 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-emerald-950">
-      <h3 className="font-bold">{c.resultTitle}</h3>
+    <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-950">
+      <h3 className="font-semibold tracking-tight">{c.resultTitle}</h3>
       <p className="mt-1">
         {result.importedCount > 0 ? c.resultSome : c.resultNone}
       </p>
-      <dl className="mt-4 grid grid-cols-3 gap-2">
+      <dl className="mt-4 grid gap-2 sm:grid-cols-3">
         {counts.map(({ label, value }) => (
           <div
             key={label}
-            className="flex flex-col-reverse justify-end rounded-lg bg-white p-3"
+            className="flex items-center justify-between gap-3 rounded-xl bg-white p-3 sm:flex-col-reverse sm:items-start sm:justify-end"
           >
-            <dt className="mt-1 text-sm">{label}</dt>
+            <dt className="text-sm">{label}</dt>
             <dd className="text-2xl font-bold tabular-nums">{value}</dd>
           </div>
         ))}

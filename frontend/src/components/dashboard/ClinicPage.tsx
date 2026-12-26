@@ -12,7 +12,7 @@ import { isRateLimited } from "@/lib/api";
 import { expireSession, type Session } from "@/lib/session";
 import { FormAlert } from "../fields";
 import { LoadingCard } from "../RequireSession";
-import { card, primaryButton, secondaryButton } from "../styles";
+import { card, pageShell, primaryButton, secondaryButton } from "../styles";
 import { SubPageHeader, type SubPage } from "./DashboardNav";
 import { isAuthError, isForbidden } from "./shared";
 
@@ -117,7 +117,7 @@ export function ClinicPage<T>({
   const genericFailure = data ? t.nav.refreshFailed : loadFailed;
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:py-12">
+    <div className={pageShell}>
       <SubPageHeader page={page} title={title} session={session}>
         {data && (
           <button

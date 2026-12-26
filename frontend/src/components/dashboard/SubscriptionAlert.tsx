@@ -31,7 +31,7 @@ export function SubscriptionAlert({
   return (
     <div role="alert">
       {message && (
-        <div className="mb-6 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950 sm:flex sm:items-center sm:justify-between sm:gap-4">
+        <div className="mb-6 rounded-2xl border border-amber-300/80 bg-amber-50 p-4 text-amber-950 sm:flex sm:items-center sm:justify-between sm:gap-4">
           <p>{d[message]}</p>
           <Link
             href="/dashboard/billing"

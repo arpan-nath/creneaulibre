@@ -1,8 +1,18 @@
 @import "tailwindcss";
 
 @theme {
+  /* System fonts only: the Docker build must work offline. */
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
+
+  --color-canvas: #faf9f6;
+
+  /* Warm shadows, tinted like the stone palette rather than pure black. */
+  --shadow-button: 0 1px 2px rgb(41 37 36 / 0.08);
+  --shadow-card: 0 1px 2px rgb(41 37 36 / 0.04),
+    0 6px 20px -8px rgb(41 37 36 / 0.1);
+  --shadow-lifted: 0 2px 4px rgb(41 37 36 / 0.04),
+    0 24px 48px -20px rgb(41 37 36 / 0.22);
 }
 
 :root {
@@ -10,6 +20,17 @@
 }
 
 @layer base {
+  html {
+    scroll-padding-top: 1.5rem;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+
   :focus-visible {
     outline: 3px solid var(--color-teal-600);
     outline-offset: 2px;
@@ -17,5 +38,34 @@
 
   button:not(:disabled) {
     cursor: pointer;
+  }
+
+  ::selection {
+    background: var(--color-teal-200);
+  }
+}
+
+/*
+ * Counter poster (/dashboard). A named page removes the margins, and with them
+ * the browser's own header and footer, without affecting other printouts.
+ */
+@page counter-poster {
+  size: letter portrait;
+  margin: 0;
+}
+
+@media print {
+  html,
+  body {
+    background: #fff;
+  }
+
+  .counter-poster {
+    page: counter-poster;
+    /* Slightly under 11in, so that rounding never adds a blank page. */
+    height: 10.9in;
+    break-inside: avoid;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
 }

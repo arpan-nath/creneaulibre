@@ -8,12 +8,15 @@ import type { UserRole } from "@/types/api";
 import { Badge } from "./shared";
 
 const PAGES = [
+  { id: "overview", href: "/dashboard" },
   { id: "team", href: "/dashboard/team" },
   { id: "calendar", href: "/dashboard/calendar" },
   { id: "billing", href: "/dashboard/billing" },
 ] as const;
 
-export type SubPage = (typeof PAGES)[number]["id"];
+type Page = (typeof PAGES)[number]["id"];
+
+export type SubPage = Exclude<Page, "overview">;
 
 export function RoleBadge({ role }: { role: UserRole }) {
   const { t } = useLanguage();
@@ -29,18 +32,18 @@ export function RoleBadge({ role }: { role: UserRole }) {
   );
 }
 
-/** Links to the dashboard sub-pages, the same on every page. */
-export function DashboardNav({ current }: { current?: SubPage }) {
+/** Links to the pages of the clinic, the same on every one of them. */
+export function DashboardNav({ current = "overview" }: { current?: Page }) {
   const { t } = useLanguage();
   return (
-    <nav aria-label={t.nav.label} className="mb-6">
-      <ul className="grid grid-cols-3 gap-2 sm:flex">
+    <nav aria-label={t.nav.label} className="mb-6 border-b border-stone-200 sm:mb-8">
+      <ul className="-mb-px grid grid-cols-4 sm:flex sm:gap-2">
         {PAGES.map(({ id, href }) => (
           <li key={id}>
             <Link
               href={href}
               aria-current={id === current ? "page" : undefined}
-              className="flex min-h-11 items-center justify-center rounded-lg border border-stone-400 bg-white px-1 py-2 text-center text-sm font-semibold text-stone-800 hover:bg-stone-100 aria-[current=page]:border-teal-800 aria-[current=page]:bg-teal-50 aria-[current=page]:text-teal-900 sm:px-4"
+              className="flex min-h-12 items-center justify-center rounded-t-lg border-b-2 border-transparent px-0.5 py-2 text-center text-[0.8125rem] font-semibold text-stone-600 transition-colors hover:border-stone-400 hover:text-stone-900 aria-[current=page]:border-teal-800 aria-[current=page]:text-teal-900 sm:px-4 sm:text-base"
             >
               {t.nav[id]}
             </Link>
@@ -51,7 +54,7 @@ export function DashboardNav({ current }: { current?: SubPage }) {
   );
 }
 
-/** Top of a dashboard sub-page: way back, title, role and navigation. */
+/** Top of a dashboard sub-page: title, clinic, role and navigation. */
 export function SubPageHeader({
   page,
   title,
@@ -64,19 +67,12 @@ export function SubPageHeader({
   /** Page-level action, such as a refresh button. */
   children?: ReactNode;
 }) {
-  const { t } = useLanguage();
   return (
     <>
-      <Link
-        href="/dashboard"
-        className="inline-flex min-h-11 items-center font-semibold text-teal-800 underline underline-offset-4"
-      >
-        {t.nav.back}
-      </Link>
-      <div className="mt-2 mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-3xl font-bold tracking-tight">{title}</h1>
-          <p className="mt-1 break-words text-stone-700">
+          <p className="mt-1.5 text-lg font-medium break-words text-stone-800">
             {session.clinicName} <RoleBadge role={session.role} />
           </p>
         </div>

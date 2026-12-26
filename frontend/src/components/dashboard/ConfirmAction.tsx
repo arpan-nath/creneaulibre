@@ -92,7 +92,7 @@ export function ConfirmAction({
       role="group"
       aria-labelledby={questionId}
       onKeyDown={handleKeyDown}
-      className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3"
+      className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3"
     >
       <p id={questionId} className="font-medium break-words text-stone-900">
         {question}
