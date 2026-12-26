@@ -4,11 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
+import java.sql.ResultSet;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationState;
@@ -17,6 +21,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
@@ -34,7 +39,7 @@ class SchemaMigrationTest {
     void appliesTheMigrationsInOrder() {
         assertThat(flyway.info().applied())
                 .allSatisfy(migration -> assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS))
-                .extracting(migration -> migration.getVersion().getVersion()).containsExactly("1", "2", "3", "4");
+                .extracting(migration -> migration.getVersion().getVersion()).containsExactly("1", "2", "3", "4", "5");
     }
 
     @Test
@@ -88,6 +93,58 @@ class SchemaMigrationTest {
         assertThat(old.queryForList("SELECT is_demo FROM clinics", Boolean.class)).containsExactly(false);
     }
 
+    @Test
+    void v5AddsTheAuditLogs() {
+        assertThat(columnsOf("audit_logs")).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "id", "NO",
+                "clinic_id", "NO",
+                "actor_user_id", "YES",
+                "actor_email", "YES",
+                "actor_role", "YES",
+                "action", "NO",
+                "entity_type", "NO",
+                "entity_id", "YES",
+                "metadata_json", "YES",
+                "created_at", "NO"));
+    }
+
+    /** The id is last, as in the sort of the API, so that a page can be read in the order of the index. */
+    @Test
+    void v5IndexesTheAuditLogsInTheOrderOfTheirPages() {
+        assertThat(indexColumnsOf("audit_logs"))
+                .containsEntry("idx_audit_logs_clinic_created", List.of("clinic_id", "created_at", "id"))
+                .containsEntry("idx_audit_logs_clinic_action", List.of("clinic_id", "action", "created_at", "id"))
+                .containsEntry("idx_audit_logs_clinic_entity", List.of("clinic_id", "entity_type", "entity_id"));
+    }
+
+    @Test
+    void v5KeepsTheLogsOfADeletedUserButNotOfADeletedClinic() {
+        jdbc.update("DELETE FROM clinics");
+        try {
+            jdbc.update("INSERT INTO clinics (name, slug, contact_email) VALUES ('A', 'a', 'a@b.ca')");
+            jdbc.update("""
+                    INSERT INTO users (clinic_id, email, password_hash) SELECT id, 'a@b.ca', 'x' FROM clinics
+                    """);
+            jdbc.update("""
+                    INSERT INTO audit_logs (clinic_id, actor_user_id, actor_email, actor_role, action, entity_type)
+                    SELECT clinic_id, id, email, 'OWNER', 'SLOT_CREATED', 'SLOT' FROM users
+                    """);
+
+            jdbc.update("DELETE FROM users");
+
+            assertThat(jdbc.queryForMap("SELECT actor_user_id, actor_email, actor_role FROM audit_logs"))
+                    .containsEntry("actor_user_id", null)
+                    .containsEntry("actor_email", "a@b.ca")
+                    .containsEntry("actor_role", "OWNER");
+
+            jdbc.update("DELETE FROM clinics");
+
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs", Integer.class)).isZero();
+        } finally {
+            jdbc.update("DELETE FROM clinics");
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"stripe_customer_id", "stripe_subscription_id", "calendar_feed_token"})
     void externalIdentifiersAreUniqueButOptional(String column) {
@@ -137,12 +194,31 @@ class SchemaMigrationTest {
                 }, table);
     }
 
+    /** Index name to its columns, in order. From the JDBC metadata, which H2 and MySQL both provide. */
+    private Map<String, List<String>> indexColumnsOf(String table) {
+        return jdbc.execute((ConnectionCallback<Map<String, List<String>>>) connection -> {
+            Map<String, List<String>> indexes = new HashMap<>();
+            // Sorted by index name, then by position in the index.
+            try (ResultSet rs = connection.getMetaData()
+                    .getIndexInfo(connection.getCatalog(), connection.getSchema(), table, false, true)) {
+                while (rs.next()) {
+                    String column = rs.getString("COLUMN_NAME");
+                    if (column != null) {
+                        indexes.computeIfAbsent(rs.getString("INDEX_NAME").toLowerCase(Locale.ROOT),
+                                name -> new ArrayList<>()).add(column.toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+            return indexes;
+        });
+    }
+
     @Test
-    void createsTheSevenTables() {
+    void createsTheEightTables() {
         assertThat(jdbc.queryForList(
                 "SELECT LOWER(table_name) FROM information_schema.tables WHERE table_schema = SCHEMA()",
                 String.class))
                 .contains("clinics", "users", "services", "waitlist_entries", "slots", "slot_offers",
-                        "staff_invitations");
+                        "staff_invitations", "audit_logs");
     }
 }

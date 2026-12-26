@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @IntegrationTest
@@ -62,6 +63,9 @@ class WaitlistCancelConcurrencyTest {
 
     @Autowired
     private WaitlistEntryRepository entries;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     private ExecutorService pool;
 
@@ -107,6 +111,7 @@ class WaitlistCancelConcurrencyTest {
             assertThat(finalSlot.getClaimedByEntry().getId()).isEqualTo(entryId);
             assertThat(statusOf(entryId)).isEqualTo(WaitlistStatus.CLAIMED);
             assertThat(statusOf(offer)).isEqualTo(OfferStatus.CLAIMED);
+            assertThat(countDeletionLogs()).isZero();
         } else {
             assertThat(claimOutcome).isEqualTo(Reason.OFFER_EXPIRED.name());
             assertThat(cancelOutcome).isEqualTo(OK);
@@ -115,6 +120,7 @@ class WaitlistCancelConcurrencyTest {
             assertThat(statusOf(entryId)).isEqualTo(WaitlistStatus.CANCELLED);
             assertThat(statusOf(offer)).isEqualTo(OfferStatus.EXPIRED);
             assertThat(statusOf(elsewhere)).isEqualTo(OfferStatus.EXPIRED);
+            assertThat(countDeletionLogs()).isEqualTo(1);
         }
     }
 
@@ -137,6 +143,13 @@ class WaitlistCancelConcurrencyTest {
         assertThat(cancel.get(30, TimeUnit.SECONDS)).isEqualTo(OK);
         assertThat(statusOf(entry.getId())).isEqualTo(WaitlistStatus.CANCELLED);
         assertThat(offers.findAll()).extracting(SlotOffer::getStatus).containsExactly(OfferStatus.EXPIRED);
+        // Whatever the number of attempts.
+        assertThat(countDeletionLogs()).isEqualTo(1);
+    }
+
+    private int countDeletionLogs() {
+        return jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_logs WHERE action = 'WAITLIST_ENTRY_DELETED'", Integer.class);
     }
 
     private static Callable<String> together(CyclicBarrier start, Callable<?> task) {

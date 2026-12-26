@@ -32,6 +32,7 @@ public class DemoClinicCleanupService {
             "DELETE FROM waitlist_entries WHERE clinic_id = ?",
             "DELETE FROM services WHERE clinic_id = ?",
             "DELETE FROM staff_invitations WHERE clinic_id = ?",
+            "DELETE FROM audit_logs WHERE clinic_id = ?",
             "DELETE FROM users WHERE clinic_id = ?",
             "DELETE FROM clinics WHERE id = ?");
 

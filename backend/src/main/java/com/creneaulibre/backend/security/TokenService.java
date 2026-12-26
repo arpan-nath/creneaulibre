@@ -6,6 +6,7 @@ import java.time.Instant;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
@@ -38,6 +39,11 @@ public class TokenService {
 
     static String authority(UserRole role) {
         return "ROLE_" + role.name();
+    }
+
+    /** Clinic of a verified token, whose claims were checked by {@link CurrentUserJwtConverter}. */
+    public static Long clinicId(Jwt jwt) {
+        return jwt.getClaim(CLINIC_ID_CLAIM);
     }
 
     public String issue(Long userId, Long clinicId, UserRole role) {

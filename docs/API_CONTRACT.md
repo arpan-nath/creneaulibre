@@ -4,7 +4,7 @@ Local base URL: `http://localhost:8080/api`
 Public frontend URL (for `claimUrl`, `inviteUrl`, and Stripe redirects): `http://localhost:3000` by default (configurable via `APP_PUBLIC_BASE_URL`).
 Public API base URL (for subscribable `.ics` calendar feeds): `http://localhost:8080` by default (configurable via `APP_API_PUBLIC_BASE_URL`).
 Format: JSON (`Content-Type: application/json`), ISO-8601 UTC timestamps (`2027-01-15T14:30:00Z`).
-CORS: allows `http://localhost:3000` by default with `allowCredentials: true` (explicit origins via `CORS_ALLOWED_ORIGINS`, never `*`) and methods `GET`, `POST`, `DELETE`, `OPTIONS`.
+CORS: allows `http://localhost:3000` by default with `allowCredentials: true` (explicit origins via `CORS_ALLOWED_ORIGINS`, never `*`) and methods `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
 
 ## Standard Error Format
 All domain and technical errors return:
@@ -15,7 +15,8 @@ Standard codes:
 - `401`: `UNAUTHORIZED`, `INVALID_CREDENTIALS`
 - `402`: `SUBSCRIPTION_REQUIRED`
 - `403`: `FORBIDDEN`
-- `404`: `NOT_FOUND`, `OFFER_NOT_FOUND`
+- `404`: `NOT_FOUND`, `OFFER_NOT_FOUND`, `SERVICE_NOT_FOUND`
+- `405`: `METHOD_NOT_ALLOWED`
 - `409`: `CONFLICT`, `EMAIL_ALREADY_EXISTS`, `CLINIC_SLUG_EXISTS`, `SLOT_ALREADY_CLAIMED`, `WAITLIST_ENTRY_INELIGIBLE`, `WAITLIST_ALREADY_JOINED`, `SLOT_NOT_BOOKED`, `SUBSCRIPTION_ALREADY_ACTIVE`, `INVITATION_ALREADY_PENDING`, `INVITATION_ALREADY_USED`
 - `410`: `OFFER_EXPIRED`, `INVITATION_EXPIRED`
 - `429`: `TOO_MANY_REQUESTS` (with `Retry-After` header in seconds)
@@ -31,7 +32,7 @@ Protected endpoints accept authentication via **either**:
 1. `Authorization: Bearer <jwt>` header (priority when present), or
 2. `creneaulibre_session` `HttpOnly` cookie (`SameSite=Lax`, `Path=/api`, `Max-Age=86400`, `Secure` outside `dev`/`test` or when `APP_COOKIE_SECURE=true`).
 
-Roles: `OWNER` (full access) and `STAFF` (day-to-day slots, waitlist, services, and calendar import/view; cannot mutate billing, manage team, or rotate calendar feed tokens -> `403 FORBIDDEN`).
+Roles: `OWNER` (full access) and `STAFF` (day-to-day slots, waitlist, services, and calendar import/view; cannot mutate billing, manage team, rotate calendar feed tokens, or read the audit log -> `403 FORBIDDEN`).
 
 Every protected request validates the JWT's `(userId, clinicId)` pair against the database and applies the **current role stored in the database** (the JWT `role` claim is ignored). A token whose user no longer exists, or no longer belongs to that clinic, is rejected with `401 UNAUTHORIZED`, so removing a `STAFF` user (`DELETE /api/clinics/{clinicId}/staff/{userId}`) revokes their sessions immediately. Tokens issued before v1.5 without a `role` claim remain valid and receive the role from the database.
 
@@ -55,9 +56,15 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
 
 ## 3. Services (protected, `OWNER` & `STAFF`)
 `ServiceDto`:
-`{ "id": 1, "clinicId": 1, "name": "Dental cleaning", "durationMinutes": 30 }`
+`{ "id": 1, "clinicId": 1, "name": "Dental cleaning", "durationMinutes": 30, "priceCents": 12500 }` (`priceCents` is `null` when the price is not known)
 - `GET /api/clinics/{clinicId}/services` -> `200 OK` `ServiceDto[]`
-- `POST /api/clinics/{clinicId}/services` -> Body `{ "name": "...", "durationMinutes": 30 }` -> `201 Created` `ServiceDto`
+- `POST /api/clinics/{clinicId}/services` -> Body `{ "name": "...", "durationMinutes": 30, "priceCents": 12500 }` -> `201 Created` `ServiceDto`
+  - Validation (`400 VALIDATION_ERROR` otherwise): `name` required, max 120 characters; `durationMinutes` required, 1 to 1440; `priceCents` optional (nullable), 0 to 10,000,000.
+- `PUT /api/clinics/{clinicId}/services/{serviceId}`
+  - Full replacement of the service: same body and validation as creation. An omitted or `null` `priceCents` removes the price.
+  - `200 OK` -> `ServiceDto`
+  - `403 FORBIDDEN` on foreign `{clinicId}`; `404 SERVICE_NOT_FOUND` if `{serviceId}` does not exist or belongs to another clinic.
+  - Audit log (see section 12): `SERVICE_UPDATED` if `name` or `durationMinutes` changed, `SERVICE_PRICE_CHANGED` if `priceCents` changed, both if both changed, nothing if the service is unchanged.
 
 ## 4. Slots & Generated Offers (protected, `OWNER` & `STAFF`)
 `SlotDto`:
@@ -152,3 +159,25 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
   - Parses `VEVENT` blocks (`DTSTART`, `DTEND` supporting UTC `Z`, `TZID=...`, and floating local timestamps in the clinic's timezone), creates `BOOKED` slots for valid future events (`endsAt > startsAt > now`), skipping exact duplicates (same clinic + service + practitioner + `startsAt` + `endsAt`) and past events.
   - `200 OK` -> `{ "importedCount": 4, "skippedDuplicates": 1, "skippedPast": 2, "slots": SlotDto[] }`
   - `400 VALIDATION_ERROR` if `icsContent` is empty, exceeds 256 KB, or is not a valid `VCALENDAR`; `404 NOT_FOUND` if `serviceId` does not belong to `{clinicId}`.
+
+## 12. Audit Log (protected, `OWNER` only)
+`AuditLogDto`:
+`{ "id": 42, "action": "SERVICE_PRICE_CHANGED", "entityType": "SERVICE", "entityId": 1, "actorUserId": 1, "actorEmail": "admin@rosemont.ca", "actorRole": "OWNER" | "STAFF", "metadata": { "oldPriceCents": 10000, "newPriceCents": 12500, "serviceName": "Dental cleaning" }, "createdAt": "2027-01-15T12:00:00Z" }`
+- `GET /api/v1/audit-logs?action=SLOT_CREATED&entityType=SLOT&from=...&to=...&page=0&size=25` (all query params optional)
+  - Always scoped to the clinic of the token: there is no `{clinicId}` in the path.
+  - `action`, `entityType`: exact match; an unknown value returns an empty page.
+  - `from`, `to`: ISO-8601 UTC instants (`2027-01-15T14:30:00Z`), both inclusive, compared with `createdAt`.
+  - `page`: zero-based, default `0`. `size`: default `25`, max `100`; larger values are capped to `100`, and the response returns the applied `size`.
+  - `200 OK` -> `{ "items": AuditLogDto[], "page": 0, "size": 25, "totalElements": 1, "totalPages": 1 }`, newest first (descending `createdAt`, then descending `id`).
+  - `400 BAD_REQUEST` if `from` or `to` is not a valid instant, `page` is negative, too large or not an integer, or `size` is less than 1 or not an integer; `401 UNAUTHORIZED` without a valid session; `403 FORBIDDEN` for `STAFF`.
+- Recorded actions, by `entityType`:
+  - `SLOT`: `SLOT_CREATED` (including each slot imported from an `.ics` file), `SLOT_CANCELLED`
+  - `STAFF_INVITATION`: `STAFF_INVITED`, `STAFF_INVITATION_REVOKED`, `STAFF_INVITATION_ACCEPTED`
+  - `USER`: `STAFF_REMOVED`
+  - `SERVICE`: `SERVICE_CREATED`, `SERVICE_UPDATED`, `SERVICE_PRICE_CHANGED`
+  - `WAITLIST_ENTRY`: `WAITLIST_ENTRY_DELETED` (entry cancelled by the clinic, see section 5)
+- `metadata` depends on the action, and is `null` when there is none. It never contains secrets (passwords, tokens, invitation links) or patient data. For service updates:
+  - `SERVICE_UPDATED`: `serviceName` (current name) and only the changed pairs among `oldName`/`newName` and `oldDurationMinutes`/`newDurationMinutes`; never the price.
+  - `SERVICE_PRICE_CHANGED`: `oldPriceCents`, `newPriceCents` (`null` for no price) and `serviceName`.
+- The three `actor*` fields are `null` when nobody was signed in. `actorUserId` also becomes `null` once the user is removed; `actorEmail` and `actorRole` are kept.
+- **Append-only**: logs are written in the same transaction as the operation they describe, and no route can create, change or delete one. For an `OWNER`, `POST`, `PUT`, `PATCH` and `DELETE` on `/api/v1/audit-logs` return `405 METHOD_NOT_ALLOWED`.

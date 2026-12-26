@@ -1,5 +1,7 @@
 package com.creneaulibre.backend.service;
 
+import com.creneaulibre.backend.domain.AuditAction;
+import com.creneaulibre.backend.domain.AuditEntityType;
 import com.creneaulibre.backend.domain.StaffInvitation;
 import com.creneaulibre.backend.domain.User;
 import com.creneaulibre.backend.dto.AcceptInvitationRequest;
@@ -10,6 +12,7 @@ import com.creneaulibre.backend.repository.UserRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Map;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -25,14 +28,16 @@ public class PublicInvitationService {
     private final UserRepository users;
     private final PasswordEncoder passwordEncoder;
     private final AuthService auth;
+    private final AuditService audit;
     private final Clock clock;
 
     public PublicInvitationService(StaffInvitationRepository invitations, UserRepository users,
-            PasswordEncoder passwordEncoder, AuthService auth, Clock clock) {
+            PasswordEncoder passwordEncoder, AuthService auth, AuditService audit, Clock clock) {
         this.invitations = invitations;
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.auth = auth;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -73,6 +78,9 @@ public class PublicInvitationService {
             throw ApiException.emailAlreadyExists();
         }
         invitation.accept(now);
+        // The request is public: its author is the new member.
+        audit.recordAs(member, invitation.getClinic().getId(), AuditAction.STAFF_INVITATION_ACCEPTED,
+                AuditEntityType.STAFF_INVITATION, invitation.getId(), Map.of());
         return auth.openSession(member);
     }
 

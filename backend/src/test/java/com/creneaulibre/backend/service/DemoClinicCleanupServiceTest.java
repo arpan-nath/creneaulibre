@@ -56,7 +56,7 @@ class DemoClinicCleanupServiceTest {
 
         // Counted without any filter: nothing may be left behind, even detached from its clinic.
         for (String table : List.of("clinics", "users", "staff_invitations", "services", "waitlist_entries", "slots",
-                "slot_offers")) {
+                "slot_offers", "audit_logs")) {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class)).as(table).isZero();
         }
         assertThat(clinics.findById(old)).isEmpty();
@@ -89,18 +89,23 @@ class DemoClinicCleanupServiceTest {
         assertThat(clinics.count()).isEqualTo(1);
     }
 
-    /** The demo data (including claimed slots, which refer to their patient), and an invitation. */
+    /** The demo data (including claimed slots, which refer to their patient), an invitation, and a log of its owner. */
     private long clinic(String id, String createdAt, boolean demo) {
         long clinicId = seeder.create(id).getClinic().getId();
         jdbc.update("UPDATE clinics SET created_at = ?, is_demo = ? WHERE id = ?", createdAt, demo, clinicId);
         jdbc.update("INSERT INTO staff_invitations (clinic_id, email, token, expires_at) VALUES (?, ?, ?, ?)",
                 clinicId, "staff@example.com", TestData.newToken(), "2027-01-20 12:00:00");
+        jdbc.update("""
+                INSERT INTO audit_logs (clinic_id, actor_user_id, actor_email, actor_role, action, entity_type)
+                SELECT clinic_id, id, email, 'OWNER', 'SLOT_CREATED', 'SLOT' FROM users WHERE clinic_id = ?
+                """, clinicId);
         return clinicId;
     }
 
     private Map<String, Integer> rowsOf(long clinicId) {
         Map<String, Integer> rows = new LinkedHashMap<>();
-        for (String table : List.of("users", "staff_invitations", "services", "waitlist_entries", "slots")) {
+        for (String table : List.of("users", "staff_invitations", "services", "waitlist_entries", "slots",
+                "audit_logs")) {
             rows.put(table, jdbc.queryForObject(
                     "SELECT COUNT(*) FROM " + table + " WHERE clinic_id = ?", Integer.class, clinicId));
         }
