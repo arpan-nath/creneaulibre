@@ -72,6 +72,7 @@ public class DemoClinicSeeder {
         String email = slug + EMAIL_DOMAIN;
 
         Clinic clinic = new Clinic(CLINIC_NAME, slug, email);
+        clinic.setDemo(true);
         clinic.setCalendarFeedToken(RandomTokens.next());
         clinic.startTrial(now.plus(AuthService.TRIAL_DURATION));
         clinic = clinics.saveAndFlush(clinic);

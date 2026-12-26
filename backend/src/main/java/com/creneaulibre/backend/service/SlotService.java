@@ -99,6 +99,8 @@ public class SlotService {
      * Frees a booked slot and creates one offer per patient waiting for the same service. Reserved to clinics with a
      * subscription or a running trial, which is checked first, whatever the slot.
      *
+     * <p>A demo clinic gets the same offers, but nothing is sent to the patients.
+     *
      * <p>The lock on the slot serializes concurrent cancellations: the second one finds it already OPEN.
      * Same locking order (slot, then entries) and same isolation as {@link SlotClaimService}.
      */
@@ -127,6 +129,11 @@ public class SlotService {
             SlotOffer offer = offers.save(new SlotOffer(
                     slot, entry, RandomTokens.next(), OfferStatus.PENDING, now.plus(OFFER_VALIDITY), now));
             entry.markNotified();
+            if (clinic.isDemo()) {
+                // Anyone can open a demo and enter any contact details: no message is even built.
+                log.info("Demo clinic {}: skipping external notification for offer {}", clinicId, offer.getId());
+                continue;
+            }
             List<OfferNotification> messages =
                     OfferNotification.forOffer(offer, links.claimUrl(offer.getToken()));
             if (messages.isEmpty()) {

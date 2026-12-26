@@ -2,6 +2,7 @@ package com.creneaulibre.backend.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -19,7 +20,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.task.SyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.core.task.TaskRejectedException;
@@ -28,6 +32,7 @@ import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** Envois déclenchés par l'annulation d'un créneau, avec un expéditeur espion. */
+@ExtendWith(OutputCaptureExtension.class)
 class CancelNotificationTest extends ApiTestSupport {
 
     private static final List<OfferNotification> SENT = new CopyOnWriteArrayList<>();
@@ -177,6 +182,36 @@ class CancelNotificationTest extends ApiTestSupport {
         } finally {
             pool.shutdown();
         }
+    }
+
+    /** An anonymous visitor must not trigger any paid SMS or email, but the rest of the demo stays functional. */
+    @Test
+    void aDemoClinicCreatesOffersWithoutSendingAnything(CapturedOutput output) throws Exception {
+        clinic = demo();
+        slot = createdId(postAs(clinic.token(), clinic.path("/slots"), slotBody(clinic.serviceId(),
+                "2027-01-15T14:30:00Z", "2027-01-15T15:00:00Z")));
+        addPatient("Luc", "\"luc@example.com\"", "\"+15145550003\"", "BOTH");
+
+        // Two patients of the demo data are waiting for the same service.
+        cancelIsOk(3);
+
+        assertThat(SENT).isEmpty();
+        assertThat(jdbc.queryForList("SELECT status FROM slot_offers WHERE slot_id = ?", String.class, slot))
+                .containsExactly("PENDING", "PENDING", "PENDING");
+        assertThat(jdbc.queryForList("""
+                SELECT e.status FROM waitlist_entries e JOIN slot_offers o ON o.waitlist_entry_id = e.id
+                WHERE o.slot_id = ?
+                """, String.class, slot)).containsExactly("NOTIFIED", "NOTIFIED", "NOTIFIED");
+        assertThat(output).contains("Demo clinic " + clinic.clinicId() + ": skipping external notification for offer")
+                .doesNotContain("luc@example.com", "+15145550003", "Luc", "courriel.example", tokenOf("Luc"));
+
+        getAs(clinic.token(), clinic.path("/slots/" + slot + "/offers")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[*].claimUrl", hasItem("http://localhost:3000/claim/" + tokenOf("Luc"))));
+        postAs(null, "/api/public/offers/" + tokenOf("Luc") + "/claim", null).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT status FROM slots WHERE id = ?", String.class, slot))
+                .isEqualTo("CLAIMED");
+        assertThat(SENT).isEmpty();
     }
 
     private void cancelIsOk(int offers) throws Exception {

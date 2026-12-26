@@ -65,6 +65,15 @@ class DemoApiTest extends ApiTestSupport {
     }
 
     @Test
+    void onlyTheClinicsOfTheDemoEndpointAreFlagged() throws Exception {
+        Session demo = demo();
+        Session normal = register("Clinique Rosemont", "admin@rosemont.ca");
+
+        assertThat(isDemo(demo)).isTrue();
+        assertThat(isDemo(normal)).isFalse();
+    }
+
+    @Test
     void acceptsAnEmptyJsonBody() throws Exception {
         postAs(null, DEMO, "{}").andExpect(status().isCreated());
         postAs(null, DEMO, "").andExpect(status().isCreated());
@@ -149,12 +158,8 @@ class DemoApiTest extends ApiTestSupport {
         }
     }
 
-    private Session demo() throws Exception {
-        JsonNode auth = read(postAs(null, DEMO, null).andExpect(status().isCreated()));
-        long clinicId = auth.get("clinicId").asLong();
-        String token = auth.get("token").asText();
-        long serviceId = read(getAs(token, "/api/clinics/" + clinicId + "/services")).get(0).get("id").asLong();
-        return new Session(token, clinicId, serviceId);
+    private Boolean isDemo(Session session) {
+        return jdbc.queryForObject("SELECT is_demo FROM clinics WHERE id = ?", Boolean.class, session.clinicId());
     }
 
     private static List<Long> ids(JsonNode items) {

@@ -70,16 +70,16 @@ public class BillingService {
      * Not transactional: no database connection is held during the call to Stripe. Nothing is stored either, the
      * subscription is recorded by {@link StripeWebhookService} once paid.
      *
-     * <p>Errors, in order: 400 for an invalid plan (checked by the controller), 503 if Stripe is not completely
-     * configured, then 409 if the clinic is already subscribed. The 409 refers to the Portal, so it only makes sense
-     * once Stripe is known to be configured; and it comes before any call to Stripe.
+     * <p>Errors, in order: 400 for an invalid plan (checked by the controller), 403 for a demo clinic, 503 if
+     * Stripe is not completely configured, then 409 if the clinic is already subscribed. The 409 refers to the Portal,
+     * so it only makes sense once Stripe is known to be configured; and it comes before any call to Stripe.
      */
     public CheckoutResponse checkout(Long clinicId, SubscriptionPlan plan) {
+        Clinic clinic = findBillable(clinicId);
         String priceId = stripe.priceIdOf(plan);
         if (!stripe.isComplete() || priceId.isEmpty()) {
             throw notConfigured();
         }
-        Clinic clinic = find(clinicId);
         // A second subscription would be billed in addition to the first. A canceled one can be replaced.
         if (clinic.hasRunningSubscription()) {
             throw new ApiException(HttpStatus.CONFLICT, "SUBSCRIPTION_ALREADY_ACTIVE",
@@ -107,10 +107,10 @@ public class BillingService {
     }
 
     public PortalResponse portal(Long clinicId) {
+        Clinic clinic = findBillable(clinicId);
         if (!stripe.hasSecretKey()) {
             throw notConfigured();
         }
-        Clinic clinic = find(clinicId);
         if (!clinic.hasStripeCustomer()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "BAD_REQUEST",
                     "Aucun abonnement à gérer : choisissez d'abord un forfait.");
@@ -124,6 +124,17 @@ public class BillingService {
     static ApiException notConfigured() {
         return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "BILLING_NOT_CONFIGURED",
                 "La facturation n'est pas configurée.");
+    }
+
+    /** Refuses a demo clinic, before looking at the configuration so that the answer does not depend on it. */
+    private Clinic findBillable(Long clinicId) {
+        Clinic clinic = find(clinicId);
+        if (clinic.isDemo()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN",
+                    "La facturation Stripe n'est pas disponible sur un compte de démonstration. "
+                            + "Créez un compte clinique pour activer un abonnement.");
+        }
+        return clinic;
     }
 
     private Clinic find(Long clinicId) {

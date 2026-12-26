@@ -257,6 +257,21 @@ class BillingApiTest extends StripeApiTestSupport {
         assertThat(output).contains("Stripe").doesNotContain(SECRET_KEY, "refus pour");
     }
 
+    /** Even with a Stripe customer, which a demo clinic never has: the refusal comes before any other check. */
+    @Test
+    void aDemoClinicHasNeitherCheckoutNorPortal() throws Exception {
+        clinic = demo();
+        setStripeIds("cus_1", "sub_1");
+        setSubscription("SOLO", "ACTIVE");
+
+        checkout("{\"plan\": \"SOLO\"}").andExpect(error(403, "FORBIDDEN"))
+                .andExpect(jsonPath("$.message").value(DEMO_BILLING_MESSAGE));
+        portal().andExpect(error(403, "FORBIDDEN")).andExpect(jsonPath("$.message").value(DEMO_BILLING_MESSAGE));
+
+        assertThat(CALLS).isEmpty();
+        billing().andExpect(status().isOk());
+    }
+
     private void setPrice(Session session, int priceCents) {
         jdbc.update("UPDATE services SET price_cents = ? WHERE id = ?", priceCents, session.serviceId());
     }

@@ -59,6 +59,10 @@ public class Clinic {
     @Column(unique = true, length = 64)
     private String calendarFeedToken;
 
+    /** Public demo, opened by an anonymous visitor: must never trigger an external send nor a payment. */
+    @Column(name = "is_demo", nullable = false)
+    private boolean demo;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -178,6 +182,14 @@ public class Clinic {
 
     public void setCalendarFeedToken(String calendarFeedToken) {
         this.calendarFeedToken = calendarFeedToken;
+    }
+
+    public boolean isDemo() {
+        return demo;
+    }
+
+    public void setDemo(boolean demo) {
+        this.demo = demo;
     }
 
     public Instant getCreatedAt() {

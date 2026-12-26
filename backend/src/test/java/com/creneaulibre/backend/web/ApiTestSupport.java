@@ -28,6 +28,10 @@ abstract class ApiTestSupport {
 
     static final String PASSWORD = "motdepasse-solide";
 
+    static final String DEMO_BILLING_MESSAGE =
+            "La facturation Stripe n'est pas disponible sur un compte de démonstration. "
+            + "Créez un compte clinique pour activer un abonnement.";
+
     /** Clinique inscrite par l'API, avec son jeton et son service par défaut. */
     record Session(String token, long clinicId, long serviceId) {
         String path(String suffix) {
@@ -59,6 +63,15 @@ abstract class ApiTestSupport {
         JsonNode services = read(getAs(token, "/api/clinics/" + clinicId + "/services").andExpect(status().isOk()));
         assertThat(services).hasSize(1);
         return new Session(token, clinicId, services.get(0).get("id").asLong());
+    }
+
+    /** Opens a public demo; the session refers to its first service. */
+    Session demo() throws Exception {
+        JsonNode auth = read(postAs(null, "/api/auth/demo", null).andExpect(status().isCreated()));
+        long clinicId = auth.get("clinicId").asLong();
+        String token = auth.get("token").asText();
+        long serviceId = read(getAs(token, "/api/clinics/" + clinicId + "/services")).get(0).get("id").asLong();
+        return new Session(token, clinicId, serviceId);
     }
 
     /** Accepts an invitation of the owner, and returns the session of the new STAFF user in the same clinic. */

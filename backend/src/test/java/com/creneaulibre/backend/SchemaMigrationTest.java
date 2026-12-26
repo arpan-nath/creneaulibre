@@ -70,6 +70,24 @@ class SchemaMigrationTest {
         assertThat(columnsOf("services")).containsEntry("price_cents", "YES");
     }
 
+    @Test
+    void v4AddsTheMandatoryDemoFlag() {
+        assertThat(columnsOf("clinics")).containsEntry("is_demo", "NO");
+    }
+
+    @Test
+    void v4DoesNotTurnExistingClinicsIntoDemos() {
+        String url = "jdbc:h2:mem:migration-demo;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;"
+                + "DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
+        JdbcTemplate old = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
+        Flyway.configure().dataSource(url, "sa", "").target("3").load().migrate();
+        old.update("INSERT INTO clinics (name, slug, contact_email) VALUES ('A', 'a', 'a@b.ca')");
+
+        Flyway.configure().dataSource(url, "sa", "").load().migrate();
+
+        assertThat(old.queryForList("SELECT is_demo FROM clinics", Boolean.class)).containsExactly(false);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"stripe_customer_id", "stripe_subscription_id", "calendar_feed_token"})
     void externalIdentifiersAreUniqueButOptional(String column) {
