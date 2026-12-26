@@ -13,7 +13,7 @@ CREATE TABLE audit_logs (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_audit_logs_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
   CONSTRAINT fk_audit_logs_actor FOREIGN KEY (actor_user_id) REFERENCES users(id) ON DELETE SET NULL,
-  INDEX idx_audit_logs_clinic_created (clinic_id, created_at DESC),
-  INDEX idx_audit_logs_clinic_action (clinic_id, action, created_at DESC),
+  INDEX idx_audit_logs_clinic_created (clinic_id, created_at DESC, id DESC),
+  INDEX idx_audit_logs_clinic_action (clinic_id, action, created_at DESC, id DESC),
   INDEX idx_audit_logs_clinic_entity (clinic_id, entity_type, entity_id)
 );

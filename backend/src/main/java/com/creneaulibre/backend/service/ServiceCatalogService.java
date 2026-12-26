@@ -51,20 +51,21 @@ public class ServiceCatalogService {
 
     /**
      * Replaces the name, the duration and the price; a missing price removes it. The lock gives the audit log the exact
-     * previous values, even with simultaneous updates.
+     * previous values, even with simultaneous updates. A price change has its own log, SERVICE_PRICE_CHANGED; the other
+     * fields share SERVICE_UPDATED. Each is recorded only if something changed.
      */
     @Transactional
     public ServiceDto update(Long clinicId, Long serviceId, CreateServiceRequest request) {
         var service = services.findByIdAndClinicIdForUpdate(serviceId, clinicId)
                 .orElseThrow(ApiException::serviceNotFound);
-        Map<String, Object> price = new LinkedHashMap<>();
-        putChange(price, "PriceCents", service.getPriceCents(), request.priceCents());
         Map<String, Object> changes = new LinkedHashMap<>();
         putChange(changes, "Name", service.getName(), request.name());
         putChange(changes, "DurationMinutes", service.getDurationMinutes(), request.durationMinutes());
-        changes.putAll(price);
+        Map<String, Object> price = new LinkedHashMap<>();
+        putChange(price, "PriceCents", service.getPriceCents(), request.priceCents());
+
+        service.update(request.name(), request.durationMinutes(), request.priceCents());
         if (!changes.isEmpty()) {
-            service.update(request.name(), request.durationMinutes(), request.priceCents());
             changes.put("serviceName", service.getName());
             audit.record(clinicId, AuditAction.SERVICE_UPDATED, AuditEntityType.SERVICE, serviceId, changes);
         }

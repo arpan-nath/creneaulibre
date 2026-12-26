@@ -55,7 +55,7 @@ class AuditRecordingApiTest extends ApiTestSupport {
     }
 
     @Test
-    void recordsAPriceChange() throws Exception {
+    void recordsOnlyThePriceChangeWhenOnlyThePriceChanges() throws Exception {
         long id = createService("Nettoyage", 30, 10_000);
         forgetLogs();
 
@@ -67,14 +67,43 @@ class AuditRecordingApiTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.durationMinutes").value(30))
                 .andExpect(jsonPath("$.priceCents").value(12_500));
 
+        JsonNode log = onlyLog();
+        assertLog(log, "SERVICE_PRICE_CHANGED", "SERVICE", id, """
+                {"oldPriceCents": 10000, "newPriceCents": 12500, "serviceName": "Nettoyage"}""");
+        assertActor(log, OWNER, "OWNER");
+    }
+
+    @Test
+    void recordsBothTheUpdateAndThePriceChange() throws Exception {
+        long id = createService("Nettoyage", 30, 10_000);
+        forgetLogs();
+
+        update(owner, id, "Détartrage", 45, 12_500).andExpect(status().isOk());
+
         JsonNode logs = logs();
         assertThat(logs).hasSize(2);
         assertLog(logs.get(0), "SERVICE_PRICE_CHANGED", "SERVICE", id, """
-                {"oldPriceCents": 10000, "newPriceCents": 12500, "serviceName": "Nettoyage"}""");
+                {"oldPriceCents": 10000, "newPriceCents": 12500, "serviceName": "Détartrage"}""");
         assertLog(logs.get(1), "SERVICE_UPDATED", "SERVICE", id, """
-                {"serviceName": "Nettoyage", "oldPriceCents": 10000, "newPriceCents": 12500}""");
+                {"serviceName": "Détartrage", "oldName": "Nettoyage", "newName": "Détartrage",
+                 "oldDurationMinutes": 30, "newDurationMinutes": 45}""");
         assertActor(logs.get(0), OWNER, "OWNER");
         assertActor(logs.get(1), OWNER, "OWNER");
+    }
+
+    @Test
+    void recordsOnlyTheFieldsThatChanged() throws Exception {
+        long id = createService("Nettoyage", 30, 10_000);
+        forgetLogs();
+
+        update(owner, id, "Détartrage", 30, 10_000).andExpect(status().isOk());
+        assertLog(onlyLog(), "SERVICE_UPDATED", "SERVICE", id, """
+                {"serviceName": "Détartrage", "oldName": "Nettoyage", "newName": "Détartrage"}""");
+        forgetLogs();
+
+        update(owner, id, "Détartrage", 45, 10_000).andExpect(status().isOk());
+        assertLog(onlyLog(), "SERVICE_UPDATED", "SERVICE", id, """
+                {"serviceName": "Détartrage", "oldDurationMinutes": 30, "newDurationMinutes": 45}""");
     }
 
     @Test
@@ -83,14 +112,14 @@ class AuditRecordingApiTest extends ApiTestSupport {
         forgetLogs();
 
         update(owner, id, "Nettoyage", 30, 0).andExpect(status().isOk());
-        assertLog(logs().get(0), "SERVICE_PRICE_CHANGED", "SERVICE", id, """
+        assertLog(onlyLog(), "SERVICE_PRICE_CHANGED", "SERVICE", id, """
                 {"oldPriceCents": null, "newPriceCents": 0, "serviceName": "Nettoyage"}""");
         forgetLogs();
 
         // A PUT replaces the whole service: without a price, it no longer has one.
         send(put(owner.path("/services/" + id)), owner.token(), "{\"name\": \"Nettoyage\", \"durationMinutes\": 30}")
                 .andExpect(status().isOk());
-        assertLog(logs().get(0), "SERVICE_PRICE_CHANGED", "SERVICE", id, """
+        assertLog(onlyLog(), "SERVICE_PRICE_CHANGED", "SERVICE", id, """
                 {"oldPriceCents": 0, "newPriceCents": null, "serviceName": "Nettoyage"}""");
     }
 

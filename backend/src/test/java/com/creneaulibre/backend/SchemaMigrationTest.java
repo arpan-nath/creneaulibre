@@ -4,11 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
+import java.sql.ResultSet;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationState;
@@ -17,6 +21,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
@@ -103,6 +108,15 @@ class SchemaMigrationTest {
                 "created_at", "NO"));
     }
 
+    /** The id is last, as in the sort of the API, so that a page can be read in the order of the index. */
+    @Test
+    void v5IndexesTheAuditLogsInTheOrderOfTheirPages() {
+        assertThat(indexColumnsOf("audit_logs"))
+                .containsEntry("idx_audit_logs_clinic_created", List.of("clinic_id", "created_at", "id"))
+                .containsEntry("idx_audit_logs_clinic_action", List.of("clinic_id", "action", "created_at", "id"))
+                .containsEntry("idx_audit_logs_clinic_entity", List.of("clinic_id", "entity_type", "entity_id"));
+    }
+
     @Test
     void v5KeepsTheLogsOfADeletedUserButNotOfADeletedClinic() {
         jdbc.update("DELETE FROM clinics");
@@ -178,6 +192,25 @@ class SchemaMigrationTest {
                     }
                     return columns;
                 }, table);
+    }
+
+    /** Index name to its columns, in order. From the JDBC metadata, which H2 and MySQL both provide. */
+    private Map<String, List<String>> indexColumnsOf(String table) {
+        return jdbc.execute((ConnectionCallback<Map<String, List<String>>>) connection -> {
+            Map<String, List<String>> indexes = new HashMap<>();
+            // Sorted by index name, then by position in the index.
+            try (ResultSet rs = connection.getMetaData()
+                    .getIndexInfo(connection.getCatalog(), connection.getSchema(), table, false, true)) {
+                while (rs.next()) {
+                    String column = rs.getString("COLUMN_NAME");
+                    if (column != null) {
+                        indexes.computeIfAbsent(rs.getString("INDEX_NAME").toLowerCase(Locale.ROOT),
+                                name -> new ArrayList<>()).add(column.toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+            return indexes;
+        });
     }
 
     @Test
