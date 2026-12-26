@@ -249,6 +249,10 @@ export function SlotsPanel({
         <FormAlert message={cancelError && d[cancelError]} />
       </div>
 
+      {slots.length > 0 && (
+        <p className={`${infoBox} mb-4`}>{d.cascadeNote}</p>
+      )}
+
       {visible.length === 0 ? (
         <p className={emptyList}>
           {slots.length === 0 ? d.slotsEmpty : d.slotsEmptyFilter}

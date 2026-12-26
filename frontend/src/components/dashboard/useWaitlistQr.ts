@@ -4,9 +4,12 @@ import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { useOrigin } from "./ShareLink";
 
-/** Quiet zone and colours shared by the screen, the poster and the files. */
+/**
+ * Quiet zone and colours shared by the screen, the poster and the files. The QR
+ * code standard asks for a quiet zone of 4 modules.
+ */
 const QR_OPTIONS = {
-  margin: 2,
+  margin: 4,
   color: { dark: "#1c1917", light: "#ffffff" },
 };
 const PNG_WIDTH = 1024;

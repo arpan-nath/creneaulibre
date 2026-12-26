@@ -5,17 +5,28 @@ import { useLanguage } from "@/i18n/LanguageProvider";
 import {
   ApiError,
   claimOffer,
+  getOfferCalendarIcsUrl,
   getPublicOffer,
   isRateLimited,
 } from "@/lib/api";
+import { googleCalendarUrl } from "@/lib/calendar";
 import {
   formatDate,
   formatDateTime,
+  formatDuration,
   formatTimeRange,
 } from "@/lib/datetime";
+import { useRemainingSeconds } from "@/lib/useRemainingSeconds";
 import type { ClaimOfferResponse, PublicOfferResponse } from "@/types/api";
+import { fill } from "./dashboard/shared";
 import { StatusPanel } from "./StatusPanel";
-import { card, narrowShell, noticeBox, primaryButton } from "./styles";
+import {
+  card,
+  narrowShell,
+  noticeBox,
+  primaryButton,
+  textLink,
+} from "./styles";
 
 type ClaimState =
   | { kind: "loading" }
@@ -98,6 +109,11 @@ export function ClaimOffer({ token }: { token: string }) {
   const [attempt, setAttempt] = useState(0);
   /** Verrou synchrone : deux clics peuvent précéder le rendu suivant. */
   const claimStartedRef = useRef(false);
+  const remaining = useRemainingSeconds(
+    state.kind === "ready" || state.kind === "claiming"
+      ? state.offer.expiresAt
+      : null,
+  );
 
   useEffect(() => {
     // Next peut masquer puis réafficher la page en relançant les effets : ne
@@ -186,14 +202,20 @@ export function ClaimOffer({ token }: { token: string }) {
     void reconcile(offer);
   }
 
-  switch (state.kind) {
+  // Expiry is derived, never stored: only an offer waiting for an answer can
+  // run out. A claim or a check in flight ("claiming") decides its own outcome,
+  // and if it leads back to "ready" too late, the offer shows as expired.
+  const view: ClaimState =
+    state.kind === "ready" && remaining === 0 ? { kind: "expired" } : state;
+
+  switch (view.kind) {
     case "loading":
       return <ClaimLoading />;
 
     case "ready":
     case "claiming": {
-      const { offer } = state;
-      const claiming = state.kind === "claiming";
+      const { offer } = view;
+      const claiming = view.kind === "claiming";
       return (
         <ClaimCard>
           <p className="font-semibold break-words text-teal-800">
@@ -203,11 +225,11 @@ export function ClaimOffer({ token }: { token: string }) {
             {t.claim.title}
           </h1>
           <p className="mt-2 text-stone-700">{t.claim.intro}</p>
-          <OfferDetails offer={offer} showExpiry />
+          <OfferDetails offer={offer} showExpiry remaining={remaining} />
           <div role="alert">
-            {state.kind === "ready" && state.notice && (
+            {view.kind === "ready" && view.notice && (
               <p className="mt-6 rounded-xl border border-rose-200 bg-rose-50 p-3 text-rose-800">
-                {t.claim[state.notice]}
+                {t.claim[view.notice]}
               </p>
             )}
           </div>
@@ -226,7 +248,10 @@ export function ClaimOffer({ token }: { token: string }) {
       );
     }
 
-    case "confirmed":
+    case "confirmed": {
+      const offer = view.claim
+        ? { ...view.offer, ...pickClaim(view.claim) }
+        : view.offer;
       return (
         <ClaimCard>
           <StatusPanel
@@ -234,16 +259,12 @@ export function ClaimOffer({ token }: { token: string }) {
             title={t.claim.confirmedTitle}
             text={t.claim.confirmedText}
           >
-            <OfferDetails
-              offer={
-                state.claim
-                  ? { ...state.offer, ...pickClaim(state.claim) }
-                  : state.offer
-              }
-            />
+            <OfferDetails offer={offer} />
+            <CalendarActions token={token} offer={offer} />
           </StatusPanel>
         </ClaimCard>
       );
+    }
 
     case "taken":
       return (
@@ -297,20 +318,20 @@ export function ClaimOffer({ token }: { token: string }) {
             tone="error"
             title={t.claim.errorTitle}
             text={
-              state.rateLimited
+              view.rateLimited
                 ? t.claim.errorRateLimited
-                : state.kind === "loadError"
+                : view.kind === "loadError"
                   ? t.claim.errorLoadText
                   : t.claim.errorClaimText
             }
           >
-            {state.kind === "claimError" && (
-              <OfferDetails offer={state.offer} showExpiry />
+            {view.kind === "claimError" && (
+              <OfferDetails offer={view.offer} showExpiry />
             )}
             <button
               type="button"
               onClick={() =>
-                state.kind === "loadError" ? retryLoad() : retryClaim(state.offer)
+                view.kind === "loadError" ? retryLoad() : retryClaim(view.offer)
               }
               className={`${primaryButton} mt-6 w-full`}
             >
@@ -356,12 +377,59 @@ export function ClaimLoading() {
   );
 }
 
+function CalendarActions({
+  token,
+  offer,
+}: {
+  token: string;
+  offer: PublicOfferResponse;
+}) {
+  const { t } = useLanguage();
+  const names = {
+    service: offer.serviceName,
+    clinic: offer.clinicName,
+    practitioner: offer.practitionerName,
+  };
+  const googleUrl = googleCalendarUrl({
+    title: fill(t.claim.calendarTitle, names),
+    details: fill(t.claim.calendarDetails, names),
+    startsAt: offer.startsAt,
+    endsAt: offer.endsAt,
+  });
+
+  return (
+    <div className="mt-6 text-center">
+      <a
+        href={getOfferCalendarIcsUrl(token)}
+        download
+        className={`${primaryButton} w-full`}
+      >
+        {t.claim.addToCalendar}
+      </a>
+      {googleUrl && (
+        <a
+          href={googleUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`${textLink} mt-2 inline-flex min-h-11 items-center text-sm`}
+        >
+          {t.claim.openGoogleCalendar}
+          <span className="sr-only"> ({t.claim.newTab})</span>
+        </a>
+      )}
+    </div>
+  );
+}
+
 function OfferDetails({
   offer,
   showExpiry = false,
+  remaining = null,
 }: {
   offer: PublicOfferResponse;
   showExpiry?: boolean;
+  /** Seconds left. No countdown when it is unknown or over. */
+  remaining?: number | null;
 }) {
   const { t, lang } = useLanguage();
   const rows = [
@@ -392,10 +460,25 @@ function OfferDetails({
         ))}
       </dl>
       {showExpiry && (
-        <p className={`${noticeBox} mt-4 tabular-nums`}>
-          {t.claim.expires}{" "}
-          <strong>{formatDateTime(offer.expiresAt, lang)}</strong>
-        </p>
+        <div className={`${noticeBox} mt-4 tabular-nums`}>
+          <p>
+            {t.claim.expires}{" "}
+            <strong>{formatDateTime(offer.expiresAt, lang)}</strong>
+          </p>
+          {remaining !== null && remaining > 0 && (
+            // Silent on purpose: once the offer runs out, the expired panel
+            // takes the focus and is announced.
+            <p
+              role="timer"
+              aria-live="off"
+              aria-label={t.claim.countdownLabel}
+              className="mt-1 text-base"
+            >
+              {t.claim.countdown}{" "}
+              <strong>{formatDuration(remaining)}</strong>
+            </p>
+          )}
+        </div>
       )}
     </>
   );
