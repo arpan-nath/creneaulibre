@@ -38,6 +38,17 @@ class BillingNotConfiguredApiTest extends ApiTestSupport {
                 .andExpect(error(503, "BILLING_NOT_CONFIGURED"));
     }
 
+    /** Same answer as with Stripe configured. */
+    @Test
+    void aDemoClinicIsRefusedWhateverTheConfiguration() throws Exception {
+        Session demo = demo();
+
+        postAs(demo.token(), demo.path("/billing/checkout"), "{\"plan\": \"SOLO\"}")
+                .andExpect(error(403, "FORBIDDEN")).andExpect(jsonPath("$.message").value(DEMO_BILLING_MESSAGE));
+        postAs(demo.token(), demo.path("/billing/portal"), null)
+                .andExpect(error(403, "FORBIDDEN")).andExpect(jsonPath("$.message").value(DEMO_BILLING_MESSAGE));
+    }
+
     @Test
     void theWebhookIsUnavailable() throws Exception {
         mockMvc.perform(post("/api/webhooks/stripe").content("{}").header("Stripe-Signature", "t=1,v1=00"))

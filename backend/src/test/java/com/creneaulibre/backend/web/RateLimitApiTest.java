@@ -37,6 +37,7 @@ class RateLimitApiTest extends ApiTestSupport {
             "/api/public/clinics/inconnue/waitlist, 10, 400",
             "/api/auth/login,                       15, 400",
             "/api/auth/register,                    15, 400",
+            "/api/auth/demo,                        15, 201",
             "/api/public/invitations/inconnue/accept, 15, 400",
             "/api/public/offers/inconnu/claim,      20, 404"})
     void refusesRequestsBeyondTheLimitOfOneAddress(String path, int limit, int normalStatus) throws Exception {
@@ -76,6 +77,7 @@ class RateLimitApiTest extends ApiTestSupport {
             call("/api/auth/logout", IP).andExpect(status().isNoContent());
         }
         call("/api/auth/register", IP).andExpect(status().isBadRequest());
+        call("/api/auth/demo", IP).andExpect(status().isCreated());
     }
 
     /** Otherwise an attacker would get a fresh allowance by inventing an address for each request. */

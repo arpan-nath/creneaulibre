@@ -36,6 +36,12 @@ public class AuthController {
         return withSession(HttpStatus.CREATED, auth.register(request));
     }
 
+    /** Opens a session in a new demo clinic. Any body is ignored. */
+    @PostMapping("/demo")
+    public ResponseEntity<AuthResponse> demo() {
+        return withSession(HttpStatus.CREATED, auth.demo());
+    }
+
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
         return withSession(HttpStatus.OK, auth.login(request));

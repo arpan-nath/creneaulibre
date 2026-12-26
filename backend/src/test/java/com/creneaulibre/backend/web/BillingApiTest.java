@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.creneaulibre.backend.domain.OfferStatus;
+import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.SlotStatus;
 import com.creneaulibre.backend.domain.WaitlistStatus;
@@ -34,7 +35,8 @@ class BillingApiTest extends StripeApiTestSupport {
         billing().andExpect(status().isOk()).andExpect(content().json("""
                 {"plan": "TRIAL", "status": "TRIALING", "trialEndsAt": "2027-01-29T12:00:00Z",
                  "currentPeriodEnd": null, "stripeConfigured": true, "hasCustomer": false,
-                 "activeWaitlistCount": 0, "filledSlotsThisMonth": 0}
+                 "activeWaitlistCount": 0, "filledSlotsThisMonth": 0,
+                 "savedRevenueCentsThisMonth": 0}
                 """, JsonCompareMode.STRICT));
     }
 
@@ -70,9 +72,11 @@ class BillingApiTest extends StripeApiTestSupport {
             "2027-01-31T23:59:59Z, 1",
             "2027-02-01T00:00:00Z, 0"})
     void countsTheSlotsClaimedDuringTheCurrentMonth(Instant claimedAt, int expected) throws Exception {
+        setPrice(clinic, 12_500);
         claimedSlot(clinic, claimedAt);
 
-        billing().andExpect(jsonPath("$.filledSlotsThisMonth").value(expected));
+        billing().andExpect(jsonPath("$.filledSlotsThisMonth").value(expected))
+                .andExpect(jsonPath("$.savedRevenueCentsThisMonth").value(expected * 12_500));
     }
 
     @Test
@@ -84,6 +88,60 @@ class BillingApiTest extends StripeApiTestSupport {
                 OfferStatus.PENDING, NOW.plusSeconds(60));
 
         billing().andExpect(jsonPath("$.filledSlotsThisMonth").value(2));
+    }
+
+    @Test
+    void sumsThePricesOfTheFilledSlotsOfTheClinic() throws Exception {
+        Session other = register("Clinique Laurier", "admin@laurier.ca");
+        setPrice(clinic, 12_500);
+        setPrice(other, 70_000);
+        long free = createdId(postAs(clinic.token(), clinic.path("/services"),
+                "{\"name\": \"Suivi\", \"durationMinutes\": 30}"));
+        long whitening = createdId(postAs(clinic.token(), clinic.path("/services"),
+                "{\"name\": \"Blanchiment\", \"durationMinutes\": 45, \"priceCents\": 18000}"));
+        claimedSlot(clinic, NOW);
+        claimedSlot(clinic, NOW);
+        claimedSlot(new Session(clinic.token(), clinic.clinicId(), whitening), NOW);
+        claimedSlot(new Session(clinic.token(), clinic.clinicId(), free), NOW);
+        claimedSlot(other, NOW);
+
+        billing().andExpect(jsonPath("$.filledSlotsThisMonth").value(4))
+                .andExpect(jsonPath("$.savedRevenueCentsThisMonth").value(43_000));
+    }
+
+    @Test
+    void aServiceWithoutPriceSavesNothing() throws Exception {
+        claimedSlot(clinic, NOW);
+
+        billing().andExpect(jsonPath("$.filledSlotsThisMonth").value(1))
+                .andExpect(jsonPath("$.savedRevenueCentsThisMonth").value(0));
+    }
+
+    /** Neither the losing offers nor a second claimed offer, which only corrupt data could contain, count twice. */
+    @Test
+    void aSlotWithSeveralOffersIsSummedOnce() throws Exception {
+        setPrice(clinic, 12_500);
+        Slot slot = claimedSlot(clinic, NOW);
+        claimedOffer(slot, NOW);
+        data.offer(slot, "Paul", OfferStatus.SUPERSEDED, NOW);
+
+        billing().andExpect(jsonPath("$.filledSlotsThisMonth").value(1))
+                .andExpect(jsonPath("$.savedRevenueCentsThisMonth").value(12_500));
+    }
+
+    /** Both the slot and the offer must be CLAIMED, as for the number of slots. */
+    @ParameterizedTest
+    @CsvSource({
+            "BOOKED, CLAIMED", "OPEN, CLAIMED", "EXPIRED, CLAIMED",
+            "CLAIMED, PENDING", "CLAIMED, EXPIRED", "CLAIMED, SUPERSEDED"})
+    void ignoresTheOtherStatuses(SlotStatus slotStatus, OfferStatus offerStatus) throws Exception {
+        setPrice(clinic, 12_500);
+        claimedSlot(clinic, NOW);
+        jdbc.update("UPDATE slots SET status = ?", slotStatus.name());
+        jdbc.update("UPDATE slot_offers SET status = ?", offerStatus.name());
+
+        billing().andExpect(jsonPath("$.filledSlotsThisMonth").value(0))
+                .andExpect(jsonPath("$.savedRevenueCentsThisMonth").value(0));
     }
 
     @Test
@@ -199,9 +257,33 @@ class BillingApiTest extends StripeApiTestSupport {
         assertThat(output).contains("Stripe").doesNotContain(SECRET_KEY, "refus pour");
     }
 
-    private void claimedSlot(Session session, Instant claimedAt) {
-        SlotOffer offer = data.offer(data.slotOf(session.clinicId(), session.serviceId(), SlotStatus.CLAIMED),
-                "Marie", OfferStatus.CLAIMED, NOW);
+    /** Even with a Stripe customer, which a demo clinic never has: the refusal comes before any other check. */
+    @Test
+    void aDemoClinicHasNeitherCheckoutNorPortal() throws Exception {
+        clinic = demo();
+        setStripeIds("cus_1", "sub_1");
+        setSubscription("SOLO", "ACTIVE");
+
+        checkout("{\"plan\": \"SOLO\"}").andExpect(error(403, "FORBIDDEN"))
+                .andExpect(jsonPath("$.message").value(DEMO_BILLING_MESSAGE));
+        portal().andExpect(error(403, "FORBIDDEN")).andExpect(jsonPath("$.message").value(DEMO_BILLING_MESSAGE));
+
+        assertThat(CALLS).isEmpty();
+        billing().andExpect(status().isOk());
+    }
+
+    private void setPrice(Session session, int priceCents) {
+        jdbc.update("UPDATE services SET price_cents = ? WHERE id = ?", priceCents, session.serviceId());
+    }
+
+    private Slot claimedSlot(Session session, Instant claimedAt) {
+        Slot slot = data.slotOf(session.clinicId(), session.serviceId(), SlotStatus.CLAIMED);
+        claimedOffer(slot, claimedAt);
+        return slot;
+    }
+
+    private void claimedOffer(Slot slot, Instant claimedAt) {
+        SlotOffer offer = data.offer(slot, "Marie", OfferStatus.CLAIMED, NOW);
         jdbc.update("UPDATE slot_offers SET claimed_at = ? WHERE id = ?",
                 LocalDateTime.ofInstant(claimedAt, ZoneOffset.UTC), offer.getId());
     }

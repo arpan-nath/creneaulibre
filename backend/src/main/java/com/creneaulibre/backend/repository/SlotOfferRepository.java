@@ -78,4 +78,17 @@ public interface SlotOfferRepository extends JpaRepository<SlotOffer, Long> {
                 and o.status = OfferStatus.CLAIMED and o.claimedAt >= :start and o.claimedAt < :end
             """)
     long countSlotsClaimedBetween(Long clinicId, Instant start, Instant end);
+
+    /**
+     * Total price, in cents, of exactly the slots counted by {@link #countSlotsClaimedBetween}; a service without a
+     * price counts as 0. No join to the offers here: a slot with several of them would be summed several times.
+     */
+    @Query("""
+            select coalesce(sum(coalesce(v.priceCents, 0)), 0L) from Slot s join s.service v
+            where s.clinic.id = :clinicId and s.status = SlotStatus.CLAIMED and exists (
+                select 1 from SlotOffer o
+                where o.slot = s and o.status = OfferStatus.CLAIMED
+                    and o.claimedAt >= :start and o.claimedAt < :end)
+            """)
+    long sumPriceCentsOfSlotsClaimedBetween(Long clinicId, Instant start, Instant end);
 }
