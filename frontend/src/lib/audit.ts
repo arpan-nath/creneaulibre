@@ -7,16 +7,16 @@ export const AUDIT_PAGE_SIZE = 25;
 /** Shown instead of a missing value. */
 const NONE = "—";
 
-/** Order of the action filter. */
+/**
+ * Order of the action filter. Only the actions the backend emits: the others
+ * still have a label and a tone, in case the log contains one.
+ */
 export const AUDIT_ACTIONS = [
   "SLOT_CREATED",
-  "SLOT_UPDATED",
   "SLOT_CANCELLED",
-  "SLOT_DELETED",
   "SERVICE_CREATED",
   "SERVICE_UPDATED",
   "SERVICE_PRICE_CHANGED",
-  "SERVICE_DELETED",
   "STAFF_INVITED",
   "STAFF_INVITATION_ACCEPTED",
   "STAFF_INVITATION_REVOKED",
@@ -99,7 +99,11 @@ export function formatAuditPrice(cents: unknown, lang: Lang): string {
   }).format(cents / 100);
 }
 
-type FormatValue = (value: unknown, lang: Lang) => string | null;
+type FormatValue = (
+  value: unknown,
+  lang: Lang,
+  entityType?: string,
+) => string | null;
 
 const asText: FormatValue = (value) =>
   typeof value === "string" ? value.trim() || null : null;
@@ -109,11 +113,15 @@ const asDateTime: FormatValue = (value, lang) => {
   return iso && formatDateTime(iso, lang);
 };
 
-const asStatus: FormatValue = (value, lang) => {
+const asStatus: FormatValue = (value, lang, entityType) => {
   const status = asText(value, lang);
-  return (
-    status && (lookup(dictionaries[lang].audit.statuses, status) ?? status)
-  );
+  if (!status) return null;
+  const { statuses, waitlistStatuses } = dictionaries[lang].audit;
+  const labels: Record<string, string> =
+    entityType === "WAITLIST_ENTRY"
+      ? { ...statuses, ...waitlistStatuses }
+      : statuses;
+  return lookup(labels, status) ?? status;
 };
 
 const asRole: FormatValue = (value, lang) => {
@@ -200,7 +208,11 @@ function formatServiceUpdate(
 
 /** One-line summary of what an event changed, "—" if there is nothing to say. */
 export function formatAuditDetails(
-  { action, metadata }: Pick<AuditLogItem, "action" | "metadata">,
+  {
+    action,
+    entityType,
+    metadata,
+  }: Pick<AuditLogItem, "action" | "entityType" | "metadata">,
   lang: Lang,
 ): string {
   if (!metadata) return NONE;
@@ -222,7 +234,9 @@ export function formatAuditDetails(
     if (update.length > 0) return update.join(" · ");
   }
 
-  const details = DETAILS.map(([key, format]) => format(metadata[key], lang));
+  const details = DETAILS.map(([key, format]) =>
+    format(metadata[key], lang, entityType),
+  );
   // The same value can come under two keys, such as email and invitedEmail.
   return [...new Set(details.filter(Boolean))].join(" · ") || NONE;
 }

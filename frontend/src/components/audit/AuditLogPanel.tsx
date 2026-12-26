@@ -71,10 +71,16 @@ function RestrictedAccess() {
 }
 
 /** Outcome of the last read that ended, with the request it answers. */
-type Outcome = { request: string } & (
-  | { data: AuditLogPageResponse }
-  | { error: "forbidden" | "rateLimited" | "unknown" }
-);
+interface Outcome {
+  request: string;
+  error: "forbidden" | "rateLimited" | "unknown" | null;
+}
+
+/** Last page that was read, with the filters it answers. */
+interface Success {
+  filterKey: string;
+  data: AuditLogPageResponse;
+}
 
 function OwnerAuditLog({ epoch }: { epoch: number }) {
   const { t } = useLanguage();
@@ -85,6 +91,8 @@ function OwnerAuditLog({ epoch }: { epoch: number }) {
   /** Changes to read the same page again. */
   const [version, setVersion] = useState(0);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  /** Kept when a later read fails. */
+  const [success, setSuccess] = useState<Success | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
 
   const params = toAuditLogParams(filters, page);
@@ -93,6 +101,7 @@ function OwnerAuditLog({ epoch }: { epoch: number }) {
   );
   // As text, so that a render or a half-typed date does not start a new read.
   const query = JSON.stringify(params);
+  const filterKey = JSON.stringify(toAuditLogParams(filters, 0));
   const request = `${version} ${query}`;
   const loading = outcome?.request !== request;
 
@@ -102,7 +111,9 @@ function OwnerAuditLog({ epoch }: { epoch: number }) {
     const { signal } = controller;
     getAuditLogs(JSON.parse(query), signal).then(
       (data) => {
-        if (!signal.aborted) setOutcome({ request, data });
+        if (signal.aborted) return;
+        setSuccess({ filterKey, data });
+        setOutcome({ request, error: null });
       },
       (cause: unknown) => {
         if (signal.aborted) return;
@@ -123,12 +134,18 @@ function OwnerAuditLog({ epoch }: { epoch: number }) {
       },
     );
     return () => controller.abort();
-  }, [query, request, rangeInvalid, epoch]);
+  }, [query, filterKey, request, rangeInvalid, epoch]);
 
-  const error = outcome && "error" in outcome ? outcome.error : null;
-  if (error === "forbidden") return <RestrictedAccess />;
+  if (outcome?.error === "forbidden") return <RestrictedAccess />;
 
-  const data = outcome && "data" in outcome ? outcome.data : null;
+  const error = loading ? null : outcome.error;
+  // After a failure, events that do not match the filters would be misleading.
+  const data =
+    success && (!error || success.filterKey === filterKey)
+      ? success.data
+      : null;
+  const errorMessage =
+    error === "rateLimited" ? d.errorRateLimited : m.loadFailed;
   const filtered = Object.values(filters).some(Boolean);
 
   function refresh() {
@@ -142,7 +159,15 @@ function OwnerAuditLog({ epoch }: { epoch: number }) {
 
   function goToPage(next: number) {
     setPage(next);
+    // The page may be the one that just failed: read it again.
+    refresh();
     // The buttons are below the list: go back to the top of the new page.
+    titleRef.current?.focus();
+  }
+
+  function retryFromBanner() {
+    refresh();
+    // The button that had the focus disappears.
     titleRef.current?.focus();
   }
 
@@ -162,7 +187,7 @@ function OwnerAuditLog({ epoch }: { epoch: number }) {
           )}
           {data.totalElements > 0 && (
             <Pagination
-              page={page}
+              page={data.page}
               totalPages={data.totalPages}
               totalElements={data.totalElements}
               loading={loading}
@@ -176,9 +201,7 @@ function OwnerAuditLog({ epoch }: { epoch: number }) {
     } else {
       content = (
         <div className={card}>
-          <FormAlert
-            message={error === "rateLimited" ? d.errorRateLimited : m.loadFailed}
-          />
+          <FormAlert message={errorMessage} />
           <button
             type="button"
             onClick={refresh}
@@ -223,6 +246,18 @@ function OwnerAuditLog({ epoch }: { epoch: number }) {
             </button>
           )}
         </div>
+        {data && error && !rangeInvalid && (
+          <div className="mb-4">
+            <FormAlert message={errorMessage} />
+            <button
+              type="button"
+              onClick={retryFromBanner}
+              className={`${secondaryButton} mt-3 w-full sm:w-auto`}
+            >
+              {d.retry}
+            </button>
+          </div>
+        )}
         {content}
       </section>
     </>

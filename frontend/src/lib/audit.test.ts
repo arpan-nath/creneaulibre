@@ -18,8 +18,12 @@ function details(
   action: AuditLogItem["action"],
   metadata: AuditLogItem["metadata"],
   lang: "fr" | "en",
+  entityType = "SLOT",
 ) {
-  return formatAuditDetails({ action, metadata }, lang).replace(/\s/g, " ");
+  return formatAuditDetails({ action, entityType, metadata }, lang).replace(
+    /\s/g,
+    " ",
+  );
 }
 
 describe("formatAuditDetails, SERVICE_PRICE_CHANGED", () => {
@@ -79,6 +83,33 @@ describe("formatAuditDetails, other actions", () => {
     expect(details("SLOT_CANCELLED", metadata, "en")).toMatch(
       /^Examen · Dre Roy · Friday,? January 15, 2027.* 9:30.* EST · Open$/,
     );
+  });
+
+  it.each(["status", "previousStatus"])(
+    "tells a claimed slot from a claimed waitlist entry in %s",
+    (key) => {
+      const metadata = { [key]: "CLAIMED" };
+      const slot = (lang: "fr" | "en") =>
+        details("SLOT_CANCELLED", metadata, lang, "SLOT");
+      const entry = (lang: "fr" | "en") =>
+        details("WAITLIST_ENTRY_DELETED", metadata, lang, "WAITLIST_ENTRY");
+      expect(slot("fr")).toBe("Repris");
+      expect(slot("en")).toBe("Claimed");
+      expect(entry("fr")).toBe("Créneau obtenu");
+      expect(entry("en")).toBe("Got a slot");
+    },
+  );
+
+  it("keeps the other statuses of a waitlist entry", () => {
+    const status = (value: string) =>
+      details(
+        "WAITLIST_ENTRY_DELETED",
+        { previousStatus: value },
+        "fr",
+        "WAITLIST_ENTRY",
+      );
+    expect(status("NOTIFIED")).toBe("Prévenu");
+    expect(status("constructor")).toBe("constructor");
   });
 
   it("does not repeat a value", () => {
@@ -231,8 +262,23 @@ describe("labels", () => {
     WAITLIST_ENTRY_DELETED: ["Inscription supprimée", "Waitlist entry deleted"],
   };
 
-  it("offers the 13 actions as filters", () => {
-    expect([...AUDIT_ACTIONS].sort()).toEqual(Object.keys(LABELS).sort());
+  const NOT_EMITTED = ["SLOT_UPDATED", "SLOT_DELETED", "SERVICE_DELETED"];
+
+  it("offers the 10 actions of the backend as filters", () => {
+    expect(AUDIT_ACTIONS).toHaveLength(10);
+    expect([...AUDIT_ACTIONS].sort()).toEqual(
+      Object.keys(LABELS)
+        .filter((action) => !NOT_EMITTED.includes(action))
+        .sort(),
+    );
+  });
+
+  it("keeps the tone of the actions that are not filters", () => {
+    expect(NOT_EMITTED.map(auditActionTone)).toEqual([
+      "neutral",
+      "danger",
+      "danger",
+    ]);
   });
 
   it.each(Object.entries(LABELS))("translates %s", (action, [fr, en]) => {

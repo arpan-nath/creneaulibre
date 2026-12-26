@@ -701,7 +701,7 @@ const fr = {
     statuses: {
       BOOKED: "Réservé",
       OPEN: "Libre",
-      CLAIMED: "Comblé",
+      CLAIMED: "Repris",
       EXPIRED: "Expiré",
       WAITING: "En attente",
       NOTIFIED: "Prévenu",
@@ -709,6 +709,10 @@ const fr = {
       PENDING: "En attente",
       ACCEPTED: "Acceptée",
       REVOKED: "Révoquée",
+    },
+    /** Statuses that read differently for a waitlist entry. */
+    waitlistStatuses: {
+      CLAIMED: "Créneau obtenu",
     },
     sources: {
       ICS_IMPORT: "Import .ics",
@@ -1408,7 +1412,7 @@ const en: Dictionary = {
     statuses: {
       BOOKED: "Booked",
       OPEN: "Open",
-      CLAIMED: "Filled",
+      CLAIMED: "Claimed",
       EXPIRED: "Expired",
       WAITING: "Waiting",
       NOTIFIED: "Notified",
@@ -1416,6 +1420,9 @@ const en: Dictionary = {
       PENDING: "Pending",
       ACCEPTED: "Accepted",
       REVOKED: "Revoked",
+    },
+    waitlistStatuses: {
+      CLAIMED: "Got a slot",
     },
     sources: {
       ICS_IMPORT: ".ics import",
