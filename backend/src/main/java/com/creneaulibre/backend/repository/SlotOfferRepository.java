@@ -71,6 +71,10 @@ public interface SlotOfferRepository extends JpaRepository<SlotOffer, Long> {
             """)
     Set<Long> findEntryIdsWithPendingOffer(Collection<Long> entryIds);
 
+    /** Entries that were ever offered the slot, whatever became of the offer. */
+    @Query("select distinct o.waitlistEntry.id from SlotOffer o where o.slot.id = :slotId")
+    Set<Long> findEntryIdsEverOffered(Long slotId);
+
     /** Slots of the clinic claimed from {@code start} (inclusive) to {@code end} (exclusive). */
     @Query("""
             select count(distinct s.id) from SlotOffer o join o.slot s

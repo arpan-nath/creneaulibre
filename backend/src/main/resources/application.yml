@@ -86,3 +86,12 @@ app:
     # EXPIRATION_ENABLED / EXPIRATION_INTERVAL : tâche qui expire offres et créneaux (délai entre deux passages).
     enabled: ${EXPIRATION_ENABLED:true}
     interval: ${EXPIRATION_INTERVAL:60s}
+  offers:
+    # OFFER_WAVE_SIZE: number of patients offered an open slot at each cascading wave, once all its offers expired.
+    # Does not apply to cancellations, which offer the slot to all the matching patients.
+    wave-size: ${OFFER_WAVE_SIZE:3}
+  demo-cleanup:
+    # DEMO_CLEANUP_ENABLED / DEMO_CLEANUP_INTERVAL: task that deletes the demo clinics older than 24 hours (delay
+    # between two runs, the first one being at startup).
+    enabled: ${DEMO_CLEANUP_ENABLED:true}
+    interval: ${DEMO_CLEANUP_INTERVAL:1h}

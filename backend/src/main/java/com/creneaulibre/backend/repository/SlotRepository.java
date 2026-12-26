@@ -43,6 +43,22 @@ public interface SlotRepository extends JpaRepository<Slot, Long> {
     @Query("select s.id from Slot s where s.status = SlotStatus.OPEN and s.startsAt <= :now")
     List<Long> findOpenIdsStartedAt(Instant now);
 
+    /**
+     * Slots ready for another wave of offers: OPEN, not started, already offered but with no PENDING offer left, and
+     * with at least one matching WAITING entry that was never offered this slot. Without lock: only a hint.
+     */
+    @Query("""
+            select s.id from Slot s
+            where s.status = SlotStatus.OPEN and s.startsAt > :now
+                and exists (select 1 from SlotOffer o where o.slot = s)
+                and not exists (select 1 from SlotOffer o where o.slot = s and o.status = OfferStatus.PENDING)
+                and exists (
+                    select 1 from WaitlistEntry e
+                    where e.clinic = s.clinic and e.service = s.service and e.status = WaitlistStatus.WAITING
+                        and not exists (select 1 from SlotOffer o where o.slot = s and o.waitlistEntry = e))
+            """)
+    List<Long> findOpenIdsAwaitingNextWave(Instant now);
+
     /** SELECT ... FOR UPDATE, par id croissant pour éviter les interblocages. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from Slot s where s.id in :ids order by s.id")
