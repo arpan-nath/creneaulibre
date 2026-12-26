@@ -1,6 +1,8 @@
 import type {
   AcceptInvitationRequest,
   ApiErrorCode,
+  AuditLogPageResponse,
+  AuditLogParams,
   AuthResponse,
   BillingPortalResponse,
   BillingStatusDto,
@@ -33,6 +35,7 @@ import type {
   StaffOverviewDto,
   WaitlistEntryDto,
 } from "@/types/api";
+import { buildAuditLogQuery } from "./audit";
 
 const BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080/api"
@@ -476,6 +479,17 @@ export function importCalendarIcs(
   return request(`/clinics/${clinicId}/calendar/import-ics`, {
     method: "POST",
     body,
+    signal,
+  });
+}
+
+// Audit log (session cookie, OWNER only: 403 for STAFF)
+export function getAuditLogs(
+  params: AuditLogParams = {},
+  signal?: AbortSignal,
+): Promise<AuditLogPageResponse> {
+  return request(`/v1/audit-logs?${buildAuditLogQuery(params)}`, {
+    cache: "no-store",
     signal,
   });
 }

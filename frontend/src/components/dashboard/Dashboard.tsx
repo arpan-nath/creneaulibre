@@ -245,7 +245,7 @@ function ClinicDashboard({
           </div>
         </div>
 
-        <DashboardNav />
+        <DashboardNav role={role} />
 
         <SubscriptionAlert session={session} paymentRequired={paymentRequired} />
 

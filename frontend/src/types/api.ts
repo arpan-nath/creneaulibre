@@ -280,6 +280,57 @@ export interface CalendarImportIcsResponse {
   slots: SlotDto[];
 }
 
+// Audit log (OWNER only)
+export type AuditAction =
+  | "SLOT_CREATED"
+  | "SLOT_UPDATED"
+  | "SLOT_DELETED"
+  | "SLOT_CANCELLED"
+  | "STAFF_INVITED"
+  | "STAFF_INVITATION_REVOKED"
+  | "STAFF_INVITATION_ACCEPTED"
+  | "STAFF_REMOVED"
+  | "SERVICE_CREATED"
+  | "SERVICE_UPDATED"
+  | "SERVICE_PRICE_CHANGED"
+  | "SERVICE_DELETED"
+  | "WAITLIST_ENTRY_DELETED";
+
+export interface AuditLogItem {
+  id: number;
+  /** An API newer than this frontend may send other actions. */
+  action: AuditAction | (string & {});
+  entityType: string;
+  entityId: number | null;
+  /** The actor fields are null for an event triggered by the system. */
+  actorUserId: number | null;
+  actorEmail: string | null;
+  actorRole: UserRole | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: IsoDateString;
+}
+
+export interface AuditLogPageResponse {
+  items: AuditLogItem[];
+  /** Zero-based. */
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+/** Blank filters are not sent. */
+export interface AuditLogParams {
+  action?: string;
+  entityType?: string;
+  /** Both bounds are inclusive instants. */
+  from?: IsoDateString;
+  to?: IsoDateString;
+  /** Zero-based. */
+  page?: number;
+  size?: number;
+}
+
 // Erreurs
 export type KnownApiErrorCode =
   // 400
