@@ -201,7 +201,7 @@ export interface BillingStatusDto {
   activeWaitlistCount: number;
   filledSlotsThisMonth: number;
   /** CAD cents. Absent from an API older than Phase 4. */
-  savedRevenueCentsThisMonth?: number;
+  savedRevenueCentsThisMonth?: number | null;
 }
 
 export interface CheckoutSessionRequest {

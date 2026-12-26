@@ -26,14 +26,15 @@ export function KpiCards({
 }) {
   const { t, lang } = useLanguage();
   const b = t.billing;
+  // An unknown amount is not 0 $: it shows as a dash, like missing figures.
+  const savedCents = figures?.savedRevenueCentsThisMonth ?? null;
   const count = (value: number | undefined) =>
     (value ?? 0).toLocaleString(lang === "fr" ? "fr-CA" : "en-CA");
 
   const items = [
     {
       label: b.savedRevenue,
-      value:
-        figures && formatCadCents(figures.savedRevenueCentsThisMonth, lang),
+      value: savedCents === null ? null : formatCadCents(savedCents, lang),
       hint: t.dashboard.kpiRevenueHint,
       tone: "col-span-2 border-teal-900 bg-teal-900 text-white sm:col-span-1",
       muted: "text-teal-50",

@@ -225,6 +225,11 @@ export function claimOffer(token: string): Promise<ClaimOfferResponse> {
   });
 }
 
+/** Calendar file of a claimed offer, meant for a plain link. */
+export function getOfferCalendarIcsUrl(token: string): string {
+  return `${BASE_URL}/public/offers/${encodeURIComponent(token)}/calendar.ics`;
+}
+
 // Inscription publique à la liste d'attente
 export function getPublicClinic(
   slug: string,

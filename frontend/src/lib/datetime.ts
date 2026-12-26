@@ -78,6 +78,20 @@ export function formatCompactRange(
   return `${day(startIso)}, ${start} – ${day(endIso)}, ${format(endIso, lang, TIME)}`;
 }
 
+/**
+ * Time left, ex. "1 h 05 min", "14 min 32 s" or "45 s", written the same way in
+ * both languages. Non-breaking spaces keep it on one line.
+ */
+export function formatDuration(totalSeconds: number): string {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  if (hours > 0) return `${hours}\u00a0h\u00a0${pad(minutes)}\u00a0min`;
+  if (minutes > 0) return `${minutes}\u00a0min\u00a0${pad(seconds)}\u00a0s`;
+  return `${seconds}\u00a0s`;
+}
+
 const WALL_CLOCK = new Intl.DateTimeFormat("en-US", {
   timeZone: TIME_ZONE,
   hourCycle: "h23",
