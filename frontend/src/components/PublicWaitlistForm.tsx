@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import {
   useEffect,
   useRef,
@@ -513,6 +514,7 @@ function ConsentField({
   error: string | undefined;
   onChange: (checked: boolean) => void;
 }) {
+  const p = useLanguage().t.publicWaitlist;
   return (
     <div>
       <label
@@ -529,7 +531,21 @@ function ConsentField({
           onChange={(event) => onChange(event.target.checked)}
           className="mt-0.5 size-6 shrink-0 accent-teal-800"
         />
-        <span className="min-w-0 break-words">{label}</span>
+        <span className="min-w-0 break-words">
+          {label} {p.consentPrivacy}{" "}
+          <Link
+            href="/privacy"
+            target="_blank"
+            rel="noopener noreferrer"
+            // Lire la politique ne doit pas cocher la case.
+            onClick={(event) => event.stopPropagation()}
+            className="text-teal-800 underline decoration-teal-800/40 underline-offset-4 hover:decoration-teal-800"
+          >
+            {p.consentPrivacyLink}
+            <span className="sr-only"> ({p.newTab})</span>
+          </Link>
+          .
+        </span>
       </label>
       {error && (
         <p
