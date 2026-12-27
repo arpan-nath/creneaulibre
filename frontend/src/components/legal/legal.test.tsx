@@ -41,7 +41,14 @@ const PRIVACY: {
       ],
       [
         "Renseignements recueillis",
-        ["nom, adresse courriel et rôle", "numéro de téléphone", "consentement explicite"],
+        [
+          "Clinique – nom de la clinique",
+          "Comptes d'utilisateur – adresse courriel, mot de passe haché et rôle",
+          "Créneaux publiés – nom du praticien",
+          "numéro de téléphone",
+          "consentement explicite",
+          /Journal d'audit – adresse courriel et rôle.*conservés.*traçabilité, même après la suppression du compte d'un membre de l'équipe/,
+        ],
       ],
       ["Utilisation des renseignements", ["Nous ne vendons aucun renseignement"]],
       [
@@ -52,15 +59,28 @@ const PRIVACY: {
           "Twilio – envoi des SMS",
           "Resend – envoi des courriels transactionnels",
           /Stripe – facturation des cliniques.*jamais conservés par CréneauLibre/,
+          "(Railway, Cloudflare, Twilio, Resend et Stripe) traitent des données à l'extérieur du Québec, aux États-Unis ou en Europe",
         ],
       ],
       [
         "Vos droits",
-        ["LCAP", "Accès", "Rectification", "Suppression", "Retrait du consentement", "STOP", EMAIL],
+        [
+          "LCAP",
+          "Accès",
+          "Rectification",
+          "Suppression",
+          "Retrait du consentement",
+          "STOP",
+          EMAIL,
+          "porter plainte auprès de la Commission d'accès à l'information du Québec (CAI)",
+        ],
       ],
       [
-        "Cliniques de démonstration",
-        ["supprimées automatiquement après 24 heures"],
+        "Conservation des renseignements",
+        [
+          "conservés tant que le compte de la clinique est actif ou jusqu'à ce qu'une demande de suppression soit présentée",
+          /Cliniques de démonstration – .*supprimées automatiquement après 24 heures/,
+        ],
       ],
     ],
   },
@@ -72,7 +92,14 @@ const PRIVACY: {
       ["Privacy officer", ["Arpan Nath", EMAIL, "Québec, Canada", "Law 25"]],
       [
         "Information we collect",
-        ["name, email address and role", "phone number", "explicit consent"],
+        [
+          "Clinic – clinic name",
+          "User accounts – email address, hashed password and role",
+          "Published slots – practitioner name",
+          "phone number",
+          "explicit consent",
+          /Audit log – email address and role.*kept.*traceability, even after a team member's account is removed/,
+        ],
       ],
       ["How we use it", ["We do not sell any personal information"]],
       [
@@ -83,13 +110,29 @@ const PRIVACY: {
           "Twilio – SMS delivery",
           "Resend – transactional emails",
           /Stripe – clinic billing.*never stored by CréneauLibre/,
+          "(Railway, Cloudflare, Twilio, Resend and Stripe) process data outside Québec, in the United States or Europe",
         ],
       ],
       [
         "Your rights",
-        ["CASL", "Access", "Rectification", "Deletion", "Withdrawal of consent", "STOP", EMAIL],
+        [
+          "CASL",
+          "Access",
+          "Rectification",
+          "Deletion",
+          "Withdrawal of consent",
+          "STOP",
+          EMAIL,
+          "file a complaint with Quebec's Commission d'accès à l'information (CAI)",
+        ],
       ],
-      ["Demo clinics", ["automatically deleted after 24 hours"]],
+      [
+        "Data retention",
+        [
+          "kept for as long as the clinic's account is active or until a deletion request is submitted",
+          /Demo clinics – .*automatically deleted after 24 hours/,
+        ],
+      ],
     ],
   },
 ];
@@ -116,8 +159,8 @@ const TERMS: typeof PRIVACY = [
         "Essai gratuit et forfaits",
         [
           "essai gratuit de 14 jours",
-          "Forfait Solo – 29 $ CAD / mois",
-          "Forfait Clinique – 49 $ CAD / mois",
+          "Forfait Solo – 29 $ CA / mois",
+          "Forfait Clinique – 49 $ CA / mois",
           "annuler votre abonnement en tout temps dans le portail de facturation Stripe",
         ],
       ],

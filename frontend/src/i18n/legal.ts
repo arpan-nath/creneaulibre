@@ -37,12 +37,24 @@ export const privacy: Record<Lang, LegalContent> = {
           "Nous recueillons les renseignements suivants :",
           [
             {
-              term: "Comptes des cliniques et de leur équipe",
-              text: "nom, adresse courriel et rôle dans la clinique (propriétaire ou membre de l'équipe).",
+              term: "Clinique",
+              text: "nom de la clinique.",
+            },
+            {
+              term: "Comptes d'utilisateur",
+              text: "adresse courriel, mot de passe haché et rôle dans la clinique (propriétaire ou membre de l'équipe).",
+            },
+            {
+              term: "Créneaux publiés",
+              text: "nom du praticien.",
             },
             {
               term: "Patients et clients inscrits à une liste d'attente",
               text: "nom, adresse courriel ou numéro de téléphone (ou les deux), ainsi que la date et l'heure du consentement explicite.",
+            },
+            {
+              term: "Journal d'audit",
+              text: "adresse courriel et rôle de la personne qui effectue une action dans la clinique. Ces renseignements y sont conservés à des fins de traçabilité, même après la suppression du compte d'un membre de l'équipe.",
             },
           ],
         ],
@@ -76,6 +88,23 @@ export const privacy: Record<Lang, LegalContent> = {
               text: "facturation des cliniques. Les numéros de carte de crédit sont traités exclusivement par Stripe et ne sont jamais conservés par CréneauLibre.",
             },
           ],
+          "Ces sous-traitants (Railway, Cloudflare, Twilio, Resend et Stripe) traitent des données à l'extérieur du Québec, aux États-Unis ou en Europe.",
+        ],
+      },
+      {
+        title: "Conservation des renseignements",
+        blocks: [
+          "La durée de conservation dépend du type de clinique :",
+          [
+            {
+              term: "Cliniques",
+              text: "les renseignements personnels sont conservés tant que le compte de la clinique est actif ou jusqu'à ce qu'une demande de suppression soit présentée.",
+            },
+            {
+              term: "Cliniques de démonstration",
+              text: "les cliniques créées pour essayer la démo, avec toutes les données qu'elles contiennent, sont supprimées automatiquement après 24 heures.",
+            },
+          ],
         ],
       },
       {
@@ -101,12 +130,7 @@ export const privacy: Record<Lang, LegalContent> = {
             },
           ],
           `Pour exercer ces droits, adressez-vous à votre clinique ou écrivez à ${CONTACT_EMAIL}. Pour ne plus recevoir de SMS, vous pouvez aussi répondre STOP à l'un de nos messages.`,
-        ],
-      },
-      {
-        title: "Cliniques de démonstration",
-        blocks: [
-          "Les cliniques créées pour essayer la démo, avec toutes les données qu'elles contiennent, sont supprimées automatiquement après 24 heures.",
+          "Vous pouvez également porter plainte auprès de la Commission d'accès à l'information du Québec (CAI).",
         ],
       },
       {
@@ -140,12 +164,24 @@ export const privacy: Record<Lang, LegalContent> = {
           "We collect the following information:",
           [
             {
-              term: "Clinic and team accounts",
-              text: "name, email address and role in the clinic (owner or staff).",
+              term: "Clinic",
+              text: "clinic name.",
+            },
+            {
+              term: "User accounts",
+              text: "email address, hashed password and role in the clinic (owner or staff).",
+            },
+            {
+              term: "Published slots",
+              text: "practitioner name.",
             },
             {
               term: "Patients and clients on a waitlist",
               text: "name, email address or phone number (or both), and the date and time of their explicit consent.",
+            },
+            {
+              term: "Audit log",
+              text: "email address and role of the person who performs an action in the clinic. This information is kept there for traceability, even after a team member's account is removed.",
             },
           ],
         ],
@@ -179,6 +215,23 @@ export const privacy: Record<Lang, LegalContent> = {
               text: "clinic billing. Credit card numbers are processed exclusively by Stripe and are never stored by CréneauLibre.",
             },
           ],
+          "These subprocessors (Railway, Cloudflare, Twilio, Resend and Stripe) process data outside Québec, in the United States or Europe.",
+        ],
+      },
+      {
+        title: "Data retention",
+        blocks: [
+          "How long we keep information depends on the type of clinic:",
+          [
+            {
+              term: "Clinics",
+              text: "personal information is kept for as long as the clinic's account is active or until a deletion request is submitted.",
+            },
+            {
+              term: "Demo clinics",
+              text: "clinics created to try the demo, along with all the data they contain, are automatically deleted after 24 hours.",
+            },
+          ],
         ],
       },
       {
@@ -201,12 +254,7 @@ export const privacy: Record<Lang, LegalContent> = {
             },
           ],
           `To exercise these rights, contact your clinic or write to ${CONTACT_EMAIL}. To stop receiving text messages, you can also reply STOP to any of them.`,
-        ],
-      },
-      {
-        title: "Demo clinics",
-        blocks: [
-          "Clinics created to try the demo, along with all the data they contain, are automatically deleted after 24 hours.",
+          "You also have the right to file a complaint with Quebec's Commission d'accès à l'information (CAI).",
         ],
       },
       {
@@ -237,8 +285,8 @@ export const terms: Record<Lang, LegalContent> = {
         blocks: [
           "Chaque nouvelle clinique profite d'un essai gratuit de 14 jours. Les forfaits offerts ensuite sont :",
           [
-            { term: "Forfait Solo", text: "29\u00a0$ CAD / mois" },
-            { term: "Forfait Clinique", text: "49\u00a0$ CAD / mois" },
+            { term: "Forfait Solo", text: "29\u00a0$ CA / mois" },
+            { term: "Forfait Clinique", text: "49\u00a0$ CA / mois" },
           ],
           "Vous pouvez annuler votre abonnement en tout temps dans le portail de facturation Stripe.",
         ],
