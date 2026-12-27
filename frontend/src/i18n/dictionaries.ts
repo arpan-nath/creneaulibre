@@ -5,6 +5,15 @@ const fr = {
     dashboard: "Tableau de bord",
     language: "Langue",
   },
+  footer: {
+    label: "Pied de page",
+    tagline:
+      "Gestion de liste d'attente et alertes de créneaux annulés pour cliniques et salons.",
+    links: "Informations légales et contact",
+    privacy: "Politique de confidentialité",
+    terms: "Conditions d'utilisation",
+    copyright: "© 2026 CréneauLibre",
+  },
   home: {
     title: "Un rendez-vous annulé trouve preneur tout seul.",
     intro:
@@ -168,6 +177,9 @@ const fr = {
     phone: "Téléphone",
     consent:
       "J'autorise {clinic} à m'envoyer des alertes par SMS ou courriel quand un créneau se libère. Répondez STOP pour vous désinscrire.",
+    consentPrivacy: "Consultez notre",
+    consentPrivacyLink: "politique de confidentialité",
+    newTab: "nouvel onglet",
     submit: "M'inscrire à la liste d'attente",
     submitting: "Inscription en cours…",
     required: "Ce champ est requis.",
@@ -734,6 +746,15 @@ const en: Dictionary = {
     dashboard: "Dashboard",
     language: "Language",
   },
+  footer: {
+    label: "Footer",
+    tagline:
+      "Waitlist management and cancelled-slot alerts for clinics and salons.",
+    links: "Legal information and contact",
+    privacy: "Privacy Policy",
+    terms: "Terms of Service",
+    copyright: "© 2026 CréneauLibre",
+  },
   home: {
     title: "Cancelled appointments that fill themselves.",
     intro:
@@ -894,6 +915,9 @@ const en: Dictionary = {
     phone: "Phone",
     consent:
       "I authorize {clinic} to send me alerts by text message or email when a slot opens up. Reply STOP to unsubscribe.",
+    consentPrivacy: "See our",
+    consentPrivacyLink: "privacy policy",
+    newTab: "new tab",
     submit: "Join the waitlist",
     submitting: "Joining…",
     required: "This field is required.",
