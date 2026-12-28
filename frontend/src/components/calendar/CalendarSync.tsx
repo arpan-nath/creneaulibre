@@ -560,7 +560,7 @@ function ImportSummary({ result }: { result: CalendarImportIcsResponse }) {
         {counts.map(({ label, value }) => (
           <div
             key={label}
-            className="flex items-center justify-between gap-3 rounded-xl bg-white p-3 sm:flex-col-reverse sm:items-start sm:justify-end"
+            className="flex items-center justify-between gap-3 rounded-xl bg-surface p-3 sm:flex-col-reverse sm:items-start sm:justify-end"
           >
             <dt className="text-sm">{label}</dt>
             <dd className="text-2xl font-bold tabular-nums">{value}</dd>

@@ -84,7 +84,7 @@ export function DashboardSidebar({ session }: { session: Session }) {
 }
 
 export const navLink =
-  "flex min-h-11 items-center justify-between gap-3 rounded-xl px-3 py-2 font-semibold text-stone-800 transition-colors hover:bg-stone-200/60 aria-[current=page]:bg-teal-800 aria-[current=page]:text-white";
+  "flex min-h-11 items-center justify-between gap-3 rounded-xl px-3 py-2 font-semibold text-stone-800 transition-colors hover:bg-stone-200/60 aria-[current=page]:bg-brand aria-[current=page]:text-white";
 
 export function WaitlistBadge({
   count,
@@ -111,7 +111,7 @@ export function AccountCard({ session }: { session: Session }) {
   const { pending, run } = useAction();
   return (
     <div>
-      <div className="rounded-xl border border-stone-300 bg-white p-3">
+      <div className="rounded-xl border border-stone-300 bg-surface p-3">
         <p className="text-sm font-semibold break-words">
           {session.clinicName}
         </p>

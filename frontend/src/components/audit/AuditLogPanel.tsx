@@ -362,7 +362,7 @@ function EventTable({ items }: { items: AuditLogItem[] }) {
     <table
       role="table"
       aria-labelledby="audit-events-title"
-      className="w-full table-fixed text-sm max-lg:block lg:border-separate lg:border-spacing-0 lg:rounded-2xl lg:border lg:border-stone-200/90 lg:bg-white lg:shadow-card"
+      className="w-full table-fixed text-sm max-lg:block lg:border-separate lg:border-spacing-0 lg:rounded-2xl lg:border lg:border-stone-200/90 lg:bg-surface lg:shadow-card"
     >
       <thead role="rowgroup" className="text-stone-600 max-lg:sr-only">
         <tr role="row">
@@ -388,7 +388,7 @@ function EventTable({ items }: { items: AuditLogItem[] }) {
           <tr
             key={item.id}
             role="row"
-            className="max-lg:grid max-lg:gap-2.5 max-lg:rounded-2xl max-lg:border max-lg:border-stone-200/90 max-lg:bg-white max-lg:p-4 max-lg:shadow-button"
+            className="max-lg:grid max-lg:gap-2.5 max-lg:rounded-2xl max-lg:border max-lg:border-stone-200/90 max-lg:bg-surface max-lg:p-4 max-lg:shadow-button"
           >
             <Cell label={m.columnDate}>
               <time dateTime={item.createdAt} className="tabular-nums">
@@ -468,7 +468,7 @@ function Pagination({
         {" · "}
         {fill(m.pageOf, { page: page + 1, total: Math.max(totalPages, 1) })}
       </p>
-      <div className="flex gap-2 max-sm:w-full">
+      <div className="flex flex-wrap gap-2 max-sm:w-full">
         <button
           type="button"
           disabled={loading || page === 0}

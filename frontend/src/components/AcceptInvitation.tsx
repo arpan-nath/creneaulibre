@@ -23,7 +23,7 @@ import { signIn } from "@/lib/session";
 import { MIN_PASSWORD_LENGTH } from "@/lib/validation";
 import type { PublicInvitationDto } from "@/types/api";
 import { fill, isUncertain, useAction } from "./dashboard/shared";
-import { FormAlert, TextField } from "./fields";
+import { FormAlert, PasswordField } from "./fields";
 import { StatusPanel, type StatusTone } from "./StatusPanel";
 import {
   card,
@@ -331,7 +331,6 @@ function InvitationForm({
     return {
       id: `invite-${name}`,
       name,
-      type: "password",
       autoComplete: "new-password",
       required: true,
       readOnly: pending,
@@ -383,12 +382,15 @@ function InvitationForm({
           readOnly
           hidden
         />
-        <TextField
+        <PasswordField
           {...field("password")}
           label={i.password}
           hint={i.passwordHint}
         />
-        <TextField {...field("confirmPassword")} label={i.confirmPassword} />
+        <PasswordField
+          {...field("confirmPassword")}
+          label={i.confirmPassword}
+        />
         <FormAlert message={formError && i[formError]} />
         {formError === "errorEmailTaken" && (
           <Link href="/login" className={`${secondaryButton} w-full`}>

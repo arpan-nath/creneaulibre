@@ -20,6 +20,7 @@ import { FormAlert } from "../fields";
 import { LoadingCard, RequireSession } from "../RequireSession";
 import { card, pageShell, primaryButton, secondaryButton } from "../styles";
 import { PageHeader } from "./DashboardNav";
+import { GettingStarted } from "./GettingStarted";
 import { RoiBanner } from "./KpiCards";
 import { useDashboardView } from "./navigation";
 import { CounterPoster, PublicWaitlistLink } from "./PublicWaitlistLink";
@@ -250,9 +251,10 @@ function ClinicDashboard({
 
         <SubscriptionAlert session={session} paymentRequired={paymentRequired} />
 
-        {/* The QR code does not depend on the lists. */}
         <div hidden={view === "qr"}>
-          {!data && loading && <LoadingCard label={d.loading} />}
+          {!data && loading && view !== "schedule" && (
+            <LoadingCard label={d.loading} />
+          )}
 
           {!data && status === "failed" && (
             <div className={card}>
@@ -282,6 +284,11 @@ function ClinicDashboard({
 
           {/* Hidden views stay mounted to keep what was typed in them. */}
           <div hidden={view !== "schedule"} className="flex flex-col">
+            {data && <GettingStarted {...data} />}
+            {/* Where the schedule will be, so that the results stay put. */}
+            {!data && loading && view === "schedule" && (
+              <LoadingCard label={d.loading} />
+            )}
             {data && (
               <SlotsPanel
                 {...shared}
@@ -301,6 +308,7 @@ function ClinicDashboard({
               clinicId={clinicId}
               epoch={epoch}
               version={resultsVersion}
+              waiting={!data && loading}
             />
           </div>
           {data && (
@@ -331,7 +339,9 @@ function ClinicDashboard({
           )}
         </div>
 
-        {(view === "waitlist" || view === "qr") &&
+        {/* The QR code does not depend on the lists, but must not be pushed down
+            by the waitlist when it arrives. */}
+        {(view === "qr" || (view === "waitlist" && (data || !loading))) &&
           (clinicSlug ? (
             <PublicWaitlistLink
               clinicName={clinicName}

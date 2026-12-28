@@ -4,11 +4,18 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
+import { CONTACT_EMAIL } from "@/lib/contact";
 import { formatCadCents } from "@/lib/currency";
 import { useSession } from "@/lib/session";
 import { fill } from "./dashboard/shared";
 import { FormAlert } from "./fields";
-import { card, primaryButton, secondaryButton, surface } from "./styles";
+import {
+  card,
+  primaryButton,
+  secondaryButton,
+  surface,
+  textLink,
+} from "./styles";
 import { useDemoLogin } from "./useDemoLogin";
 
 const REGISTER = "/login?mode=register";
@@ -35,7 +42,12 @@ export function HomeContent() {
           </h1>
           <p className="mt-5 max-w-[56ch] text-lg text-stone-700">{h.intro}</p>
           <HeroActions />
-          <p className="mt-8 max-w-[56ch] border-t border-stone-200 pt-5 text-sm text-stone-600">
+          <ul className="mt-8 space-y-2 border-t border-stone-200 pt-6">
+            {[h.assurance1, h.assurance2, h.assurance3].map((text) => (
+              <Benefit key={text}>{text}</Benefit>
+            ))}
+          </ul>
+          <p className="mt-5 max-w-[56ch] text-sm text-stone-600">
             {h.audience}
           </p>
         </div>
@@ -45,7 +57,7 @@ export function HomeContent() {
       <section
         id="how"
         aria-labelledby="how-title"
-        className="border-y border-stone-200/90 bg-white"
+        className="border-y border-stone-200/90 bg-surface"
       >
         <div className={`${container} py-14 sm:py-20`}>
           <h2 id="how-title" className={heading}>
@@ -56,7 +68,7 @@ export function HomeContent() {
               <li key={index} className="flex gap-4 md:block">
                 <span
                   aria-hidden="true"
-                  className="flex size-10 shrink-0 items-center justify-center rounded-full bg-teal-800 font-semibold text-white tabular-nums"
+                  className="flex size-10 shrink-0 items-center justify-center rounded-full bg-brand font-semibold text-white tabular-nums"
                 >
                   {index + 1}
                 </span>
@@ -92,7 +104,10 @@ export function HomeContent() {
         </div>
       </section>
 
+      <Start />
       <Pricing />
+      <Faq />
+      <Closing />
     </>
   );
 }
@@ -145,6 +160,121 @@ function HeroActions() {
   );
 }
 
+/** What a clinic needs, and what it does first. */
+function Start() {
+  const { t } = useLanguage();
+  const h = t.home;
+  const steps = [
+    { title: h.start1Title, text: h.start1Text },
+    { title: h.start2Title, text: h.start2Text },
+    { title: h.start3Title, text: h.start3Text },
+  ];
+  return (
+    <section
+      id="start"
+      aria-labelledby="start-title"
+      className={`${container} pt-14 sm:pt-20`}
+    >
+      <div className="max-w-2xl">
+        <h2 id="start-title" className={heading}>
+          {h.startTitle}
+        </h2>
+        <p className="mt-3 text-lg text-stone-700">{h.startIntro}</p>
+      </div>
+      <ul className="mt-8 grid gap-5 md:grid-cols-3">
+        {steps.map(({ title, text }) => (
+          <li key={title} className="rounded-2xl bg-mist p-5 sm:p-6">
+            <h3 className="text-lg font-semibold tracking-tight">{title}</h3>
+            <p className="mt-1.5 text-stone-700">{text}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Faq() {
+  const { t } = useLanguage();
+  const h = t.home;
+  return (
+    <section
+      id="faq"
+      aria-labelledby="faq-title"
+      className="border-t border-stone-200/90 bg-surface"
+    >
+      <div
+        className={`${container} grid gap-8 py-14 sm:py-20 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:gap-16`}
+      >
+        <div>
+          <h2 id="faq-title" className={heading}>
+            {h.faqTitle}
+          </h2>
+          <Link
+            href="/privacy"
+            className={`${textLink} mt-3 inline-flex min-h-11 items-center`}
+          >
+            {h.faqPrivacy}
+          </Link>
+        </div>
+        <div className="divide-y divide-stone-200 border-y border-stone-200">
+          {h.faq.map(({ question, answer }) => (
+            <details key={question} className="group">
+              <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 rounded-lg py-4 font-semibold hover:text-teal-800 [&::-webkit-details-marker]:hidden">
+                {question}
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  className="size-5 shrink-0 text-teal-700 transition-transform group-open:rotate-180 motion-reduce:transition-none"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </summary>
+              <p className="max-w-[65ch] pb-5 text-stone-700">{answer}</p>
+            </details>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Closing() {
+  const { t } = useLanguage();
+  const h = t.home;
+  const signedIn = useSession().status === "authenticated";
+  return (
+    <section
+      aria-labelledby="closing-title"
+      className={`${container} py-14 text-center sm:py-20`}
+    >
+      <h2 id="closing-title" className={heading}>
+        {h.closingTitle}
+      </h2>
+      <p className="mt-3 text-lg text-stone-700">{h.closingText}</p>
+      <Link
+        href={signedIn ? "/dashboard" : REGISTER}
+        className={`${primaryButton} mt-7 w-full sm:w-auto sm:px-8`}
+      >
+        {signedIn ? h.openDashboard : h.planCta}
+      </Link>
+      <p className="mt-5 text-stone-700">
+        {h.closingContact}{" "}
+        <a
+          href={`mailto:${CONTACT_EMAIL}`}
+          className={`${textLink} inline-flex min-h-11 max-w-full items-center break-all`}
+        >
+          {CONTACT_EMAIL}
+        </a>
+      </p>
+    </section>
+  );
+}
+
 /** Fictional day, where a cancellation was filled from the waitlist. */
 function SchedulePreview() {
   const { t, lang } = useLanguage();
@@ -173,9 +303,9 @@ function SchedulePreview() {
               {time(10, "30")}
             </span>
             <div className="min-w-0 flex-1">
-              <div className="flex items-start justify-between gap-2">
-                <p className="font-semibold">{h.previewServiceB}</p>
-                <span className="shrink-0 rounded-full bg-teal-800 px-2.5 py-0.5 text-xs font-semibold text-white">
+              <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+                <p className="min-w-0 font-semibold">{h.previewServiceB}</p>
+                <span className="shrink-0 rounded-full bg-brand px-2.5 py-0.5 text-xs font-semibold text-white">
                   {h.previewFilled}
                 </span>
               </div>
@@ -252,7 +382,7 @@ function Pricing() {
         </h2>
         <p className="mt-3 text-lg text-stone-700">{h.pricingIntro}</p>
       </div>
-      <ul className="mt-8 grid gap-5 md:grid-cols-2">
+      <ul className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-5 md:grid-cols-2">
         <Plan
           name={b.planSolo}
           price={b.priceSolo}
@@ -326,7 +456,7 @@ function Benefit({ children }: { children: ReactNode }) {
       >
         <path d="m5 12.5 4.5 4.5L19 7.5" />
       </svg>
-      <span>{children}</span>
+      <span className="min-w-0">{children}</span>
     </li>
   );
 }

@@ -83,6 +83,9 @@ function parse(
   return { body };
 }
 
+const isActive = (status: WaitlistStatus) =>
+  status === "WAITING" || status === "NOTIFIED";
+
 /** Issue du dernier retrait d'une entrée ; error vaut null en cas de succès. */
 interface Removal {
   /** Gardé ici car l'entrée peut disparaître à la relecture. */
@@ -119,6 +122,13 @@ export function WaitlistPanel({
   const orphans = Object.entries(removals).filter(
     ([id]) => !entries.some((entry) => entry.id === Number(id)),
   );
+
+  // Who is still in the queue comes first. Someone just removed stays in place,
+  // with the result of the removal, until the page is left.
+  const isCurrent = ({ id, status }: WaitlistEntryDto) =>
+    isActive(status) || removals[id] !== undefined;
+  const current = entries.filter(isCurrent);
+  const finished = entries.filter((entry) => !isCurrent(entry));
 
   // Si l'entrée qui portait le focus disparaît, le focus suit son résultat.
   useEffect(() => {
@@ -179,6 +189,58 @@ export function WaitlistPanel({
     (result ?? orphansRef.current)?.focus();
   }
 
+  function renderEntry(entry: WaitlistEntryDto) {
+    const status = STATUSES[entry.status];
+    const removal = removals[entry.id];
+    return (
+      <li key={entry.id} className={listItem}>
+        <div className="flex items-start justify-between gap-3">
+          <p className="min-w-0 font-semibold break-words">
+            {entry.patientName}
+          </p>
+          <Badge tone={status.tone} label={d[status.label]} />
+        </div>
+        <p className="mt-1 break-words text-stone-700">
+          {serviceName(entry.serviceId)}
+        </p>
+        {entry.patientEmail && (
+          <p className="mt-2 text-sm break-all text-stone-700">
+            {entry.patientEmail}
+          </p>
+        )}
+        {entry.patientPhone && (
+          <p className="mt-1 text-sm text-stone-700 tabular-nums">
+            {entry.patientPhone}
+          </p>
+        )}
+        <p className="mt-1 text-sm text-stone-600">
+          {fill(d.channelSummary, {
+            channel: d[CHANNELS[entry.notifyChannel]],
+          })}
+        </p>
+        {isActive(entry.status) && (
+          <ConfirmAction
+            label={d.removeEntry}
+            target={entry.patientName}
+            question={fill(d.removeQuestion, {
+              name: entry.patientName,
+            })}
+            confirmLabel={d.removeConfirm}
+            pendingLabel={d.removing}
+            onConfirm={() => remove(entry)}
+          />
+        )}
+        <div
+          id={removalId(entry.id)}
+          tabIndex={-1}
+          className={`outline-none ${removal ? "mt-3" : ""}`}
+        >
+          <RemovalResult removal={removal} />
+        </div>
+      </li>
+    );
+  }
+
   return (
     <PanelLayout
       title={d.waitlistPeople}
@@ -196,63 +258,22 @@ export function WaitlistPanel({
         ))}
       </div>
 
-      {entries.length === 0 ? (
-        <p className={emptyList}>{d.waitlistEmpty}</p>
+      {current.length === 0 ? (
+        <div className={emptyList}>
+          <p>{d.waitlistEmpty}</p>
+          <p className="mt-1 text-sm">{d.waitlistEmptyHint}</p>
+        </div>
       ) : (
-        <ul className="space-y-3">
-          {entries.map((entry) => {
-            const status = STATUSES[entry.status];
-            const removal = removals[entry.id];
-            return (
-              <li key={entry.id} className={listItem}>
-                <div className="flex items-start justify-between gap-3">
-                  <p className="min-w-0 font-semibold break-words">
-                    {entry.patientName}
-                  </p>
-                  <Badge tone={status.tone} label={d[status.label]} />
-                </div>
-                <p className="mt-1 break-words text-stone-700">
-                  {serviceName(entry.serviceId)}
-                </p>
-                {entry.patientEmail && (
-                  <p className="mt-2 text-sm break-all text-stone-700">
-                    {entry.patientEmail}
-                  </p>
-                )}
-                {entry.patientPhone && (
-                  <p className="mt-1 text-sm text-stone-700 tabular-nums">
-                    {entry.patientPhone}
-                  </p>
-                )}
-                <p className="mt-1 text-sm text-stone-600">
-                  {fill(d.channelSummary, {
-                    channel: d[CHANNELS[entry.notifyChannel]],
-                  })}
-                </p>
-                {(entry.status === "WAITING" ||
-                  entry.status === "NOTIFIED") && (
-                  <ConfirmAction
-                    label={d.removeEntry}
-                    target={entry.patientName}
-                    question={fill(d.removeQuestion, {
-                      name: entry.patientName,
-                    })}
-                    confirmLabel={d.removeConfirm}
-                    pendingLabel={d.removing}
-                    onConfirm={() => remove(entry)}
-                  />
-                )}
-                <div
-                  id={removalId(entry.id)}
-                  tabIndex={-1}
-                  className={`outline-none ${removal ? "mt-3" : ""}`}
-                >
-                  <RemovalResult removal={removal} />
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+        <ul className="space-y-3">{current.map(renderEntry)}</ul>
+      )}
+
+      {finished.length > 0 && (
+        <details className="mt-5">
+          <summary className="min-h-11 cursor-pointer rounded-lg py-2.5 font-semibold text-stone-700 hover:text-stone-950">
+            {fill(d.waitlistFinished, { count: finished.length })}
+          </summary>
+          <ul className="mt-2 space-y-3">{finished.map(renderEntry)}</ul>
+        </details>
       )}
     </PanelLayout>
   );

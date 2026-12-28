@@ -49,7 +49,7 @@ export function managementItems(role: UserRole): NavItem[] {
 }
 
 /** An unknown tab falls back to the schedule. */
-function toView(tab: string | null): View {
+export function toView(tab: string | null): View {
   return tab === "waitlist" || tab === "services" || tab === "qr"
     ? tab
     : "schedule";

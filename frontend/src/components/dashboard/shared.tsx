@@ -303,9 +303,9 @@ export const stack = "relative space-y-4 [&>:empty]:absolute";
 
 /** Rounded choice: practitioner filter and quick picks. */
 export const pill =
-  "min-h-11 min-w-11 max-w-full rounded-full border border-stone-300 bg-white px-4 text-sm font-semibold break-words text-stone-700 transition-colors hover:border-stone-400 hover:bg-stone-50 aria-pressed:border-teal-800 aria-pressed:bg-teal-800 aria-pressed:text-white";
+  "min-h-11 min-w-11 max-w-full rounded-full border border-stone-300 bg-surface px-4 text-sm font-semibold break-words text-stone-700 transition-colors hover:border-stone-400 hover:bg-stone-50 aria-pressed:border-teal-800 aria-pressed:bg-brand aria-pressed:text-white";
 
 export const listItem =
-  "rounded-2xl border border-stone-200/90 bg-white p-4 shadow-button sm:p-5";
+  "rounded-2xl border border-stone-200/90 bg-surface p-4 shadow-button sm:p-5";
 export const emptyList =
-  "rounded-2xl border border-dashed border-stone-400/70 bg-white/60 px-6 py-10 text-center text-stone-700";
+  "rounded-2xl border border-dashed border-stone-400/70 bg-surface/60 px-6 py-10 text-center text-stone-700";

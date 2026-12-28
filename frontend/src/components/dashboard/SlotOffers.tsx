@@ -137,7 +137,7 @@ export function SlotOffers({
 
   return (
     <div className={stack}>
-      <div className="rounded-xl bg-teal-900 p-4 text-white">
+      <div className="rounded-xl bg-brand-strong p-4 text-white">
         {deadline && <Countdown deadline={deadline} />}
         <SlotSummary slot={slot} serviceName={serviceName} />
       </div>
@@ -185,10 +185,10 @@ function Countdown({ deadline }: { deadline: string }) {
           <span className="block text-3xl font-bold tracking-tight tabular-nums">
             {formatDuration(remaining)}
           </span>
-          <span className="text-sm text-teal-50">{d.offerTimeLeft}</span>
+          <span className="text-sm text-white/90">{d.offerTimeLeft}</span>
         </>
       ) : (
-        <span className="text-sm text-teal-50">{d.offerExpiring}</span>
+        <span className="text-sm text-white/90">{d.offerExpiring}</span>
       )}
     </p>
   );

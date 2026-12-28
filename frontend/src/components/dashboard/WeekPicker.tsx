@@ -42,7 +42,7 @@ export function WeekPicker({
         <p className="text-sm font-semibold text-stone-700 tabular-nums">
           {formatWeek(monday, lang)}
         </p>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Arrow
             label={d.weekPrevious}
             path="m15 6-6 6 6 6"
@@ -85,7 +85,7 @@ export function WeekPicker({
                 .filter(Boolean)
                 .join(", ")}
               onClick={() => onSelect(date)}
-              className="flex min-h-16 min-w-0 flex-col items-center justify-center rounded-lg py-1.5 leading-tight text-stone-700 transition-colors hover:bg-white/60 aria-pressed:bg-teal-800 aria-pressed:text-white"
+              className="flex min-h-16 min-w-0 flex-col items-center justify-center rounded-lg py-1.5 leading-tight text-stone-700 transition-colors hover:bg-surface/60 aria-pressed:bg-brand aria-pressed:text-white"
             >
               <span className="text-[0.8125rem]">
                 {formatWeekday(date, lang)}

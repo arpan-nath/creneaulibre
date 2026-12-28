@@ -1,11 +1,17 @@
 "use client";
 
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useLanguage } from "@/i18n/LanguageProvider";
-import { createService } from "@/lib/api";
-import { formatCadCents, parsePriceToCents } from "@/lib/currency";
+import { createService, updateService } from "@/lib/api";
+import {
+  centsToPriceInput,
+  formatCadCents,
+  parsePriceToCents,
+} from "@/lib/currency";
 import type { CreateServiceRequest, ServiceDto } from "@/types/api";
 import { FormAlert, FormStatus, TextField } from "../fields";
-import { primaryButton } from "../styles";
+import { primaryButton, secondaryButton } from "../styles";
 import { ClinicContactCard } from "./ClinicContactCard";
 import {
   emptyList,
@@ -62,7 +68,7 @@ export function ServicesPanel({
   onError,
   onSaved,
 }: PanelProps & { onSaved: (service: ServiceDto) => void }) {
-  const { t, lang } = useLanguage();
+  const { t } = useLanguage();
   const d = t.dashboard;
 
   return (
@@ -80,26 +86,13 @@ export function ServicesPanel({
         ) : (
           <ul className="space-y-3">
             {services.map((service) => (
-              <li
+              <ServiceItem
                 key={service.id}
-                className={`${listItem} flex items-center justify-between gap-4`}
-              >
-                <div className="min-w-0">
-                  <p className="font-semibold break-words">{service.name}</p>
-                  <p className="mt-0.5 text-sm text-stone-600 tabular-nums">
-                    {fill(d.minutes, { count: service.durationMinutes })}
-                  </p>
-                </div>
-                {service.priceCents == null ? (
-                  <span className="shrink-0 text-sm text-stone-600">
-                    {d.priceNone}
-                  </span>
-                ) : (
-                  <span className="shrink-0 rounded-full bg-teal-50 px-3 py-1 font-semibold text-teal-900 tabular-nums ring-1 ring-teal-800/20 ring-inset">
-                    {formatCadCents(service.priceCents, lang)}
-                  </span>
-                )}
-              </li>
+                service={service}
+                session={session}
+                onError={onError}
+                onSaved={onSaved}
+              />
             ))}
           </ul>
         )}
@@ -109,21 +102,104 @@ export function ServicesPanel({
   );
 }
 
+type FormProps = Pick<PanelProps, "session" | "onError"> & {
+  onSaved: (service: ServiceDto) => void;
+};
+
+/** A service, that can be edited in place. */
+function ServiceItem({
+  service,
+  onSaved,
+  ...props
+}: FormProps & { service: ServiceDto }) {
+  const { t, lang } = useLanguage();
+  const d = t.dashboard;
+  const [editing, setEditing] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const itemRef = useRef<HTMLLIElement>(null);
+  const editRef = useRef<HTMLButtonElement>(null);
+
+  /** The focus follows what replaces the element just used. */
+  function edit(next: boolean, done = false) {
+    flushSync(() => {
+      setEditing(next);
+      setSaved(done);
+    });
+    if (next) itemRef.current?.querySelector("input")?.focus();
+    else editRef.current?.focus();
+  }
+
+  return (
+    <li ref={itemRef} className={listItem}>
+      {editing ? (
+        <ServiceForm
+          {...props}
+          service={service}
+          onSaved={(updated) => {
+            onSaved(updated);
+            edit(false, true);
+          }}
+          onClose={() => edit(false)}
+        />
+      ) : (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <div className="min-w-0 flex-[1_1_9rem]">
+            <p className="font-semibold break-words">{service.name}</p>
+            <p className="mt-0.5 text-sm text-stone-600 tabular-nums">
+              {fill(d.minutes, { count: service.durationMinutes })}
+            </p>
+          </div>
+          {service.priceCents == null ? (
+            <span className="text-sm text-stone-600">{d.priceNone}</span>
+          ) : (
+            <span className="rounded-full bg-teal-50 px-3 py-1 font-semibold text-teal-900 tabular-nums ring-1 ring-teal-800/20 ring-inset">
+              {formatCadCents(service.priceCents, lang)}
+            </span>
+          )}
+          <button
+            ref={editRef}
+            type="button"
+            onClick={() => edit(true)}
+            className={secondaryButton}
+          >
+            {d.serviceEdit}
+            <span className="sr-only">, {service.name}</span>
+          </button>
+        </div>
+      )}
+      <div className={saved ? "mt-3" : undefined}>
+        <FormStatus message={saved && d.serviceSaved} />
+      </div>
+    </li>
+  );
+}
+
+/** Adds a service, or edits the one given. */
 function ServiceForm({
   session,
+  service,
   onError,
   onSaved,
-}: Pick<PanelProps, "session" | "onError"> & {
-  onSaved: (service: ServiceDto) => void;
-}) {
-  const { t } = useLanguage();
+  onClose,
+}: FormProps & { service?: ServiceDto; onClose?: () => void }) {
+  const { t, lang } = useLanguage();
   const d = t.dashboard;
   const form = useAddForm({
-    id: "service",
-    initial: INITIAL,
+    id: service ? `service-${service.id}` : "service",
+    initial: service
+      ? {
+          name: service.name,
+          durationMinutes: String(service.durationMinutes),
+          price: centsToPriceInput(service.priceCents, lang),
+        }
+      : INITIAL,
     parse,
     submit: async (body) =>
-      onSaved(await createService(session.clinicId, body)),
+      onSaved(
+        service
+          ? await updateService(session.clinicId, service.id, body)
+          : await createService(session.clinicId, body),
+      ),
     onError,
   });
 
@@ -161,8 +237,24 @@ function ServiceForm({
         disabled={form.pending}
         className={`${primaryButton} w-full`}
       >
-        {form.pending ? d.addingService : d.addService}
+        {service
+          ? form.pending
+            ? d.serviceSaving
+            : d.serviceSave
+          : form.pending
+            ? d.addingService
+            : d.addService}
       </button>
+      {onClose && (
+        <button
+          type="button"
+          disabled={form.pending}
+          onClick={onClose}
+          className={`${secondaryButton} w-full`}
+        >
+          {d.serviceKeep}
+        </button>
+      )}
       <FormStatus message={form.succeeded && d.serviceAdded} />
     </form>
   );

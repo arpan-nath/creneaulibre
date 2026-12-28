@@ -8,6 +8,13 @@
   --color-canvas: #faf9f6;
   /* Light teal card of the patient pages. */
   --color-mist: #e6f4f1;
+  /* Cards, bars and fields. Not "white", which stays white in the dark theme. */
+  --color-surface: #fff;
+  /* Solid fills that carry white text, unlike the teal and rose text colours. */
+  --color-brand: var(--color-teal-800);
+  --color-brand-strong: var(--color-teal-900);
+  --color-danger: var(--color-rose-700);
+  --color-danger-strong: var(--color-rose-800);
 
   /* Warm shadows, tinted like the stone palette rather than pure black. */
   --shadow-button: 0 1px 2px rgb(41 37 36 / 0.08);
@@ -17,8 +24,81 @@
     0 24px 48px -20px rgb(41 37 36 / 0.22);
 }
 
+/*
+ * Light and dark themes. The device decides, unless the visitor picked a theme
+ * in the footer (data-theme, see lib/theme.ts). Every colour follows
+ * color-scheme through light-dark(), so a subtree can opt out of the dark theme
+ * by setting color-scheme: light. Browsers without light-dark() stay light.
+ */
 :root {
   color-scheme: light;
+}
+
+@supports (color: light-dark(#000, #fff)) {
+  :root {
+    color-scheme: light dark;
+
+    --color-canvas: light-dark(#faf9f6, #161412);
+    --color-surface: light-dark(#fff, #211e1c);
+    --color-mist: light-dark(#e6f4f1, #15302d);
+    --color-brand: light-dark(oklch(43.7% 0.078 188.216), #0f766e);
+    --color-brand-strong: light-dark(oklch(38.6% 0.063 188.416), #115e59);
+    --color-danger: light-dark(oklch(51.4% 0.222 16.935), #be123c);
+    --color-danger-strong: light-dark(oklch(45.5% 0.188 13.697), #9f1239);
+
+    /* The scales are reversed: 50 stays the closest to the background. */
+    --color-stone-50: light-dark(oklch(98.5% 0.001 106.423), #282422);
+    --color-stone-100: light-dark(oklch(97% 0.001 106.424), #2d2926);
+    --color-stone-200: light-dark(oklch(92.3% 0.003 48.717), #3b3633);
+    --color-stone-300: light-dark(oklch(86.9% 0.005 56.366), #504a46);
+    --color-stone-400: light-dark(oklch(70.9% 0.01 56.259), #6d6560);
+    --color-stone-500: light-dark(oklch(55.3% 0.013 58.071), #968e88);
+    --color-stone-600: light-dark(oklch(44.4% 0.011 73.639), #bab3ad);
+    --color-stone-700: light-dark(oklch(37.4% 0.01 67.558), #d3cdc8);
+    --color-stone-800: light-dark(oklch(26.8% 0.007 34.298), #e5e1de);
+    --color-stone-900: light-dark(oklch(21.6% 0.006 56.043), #f2f0ee);
+    --color-stone-950: light-dark(oklch(14.7% 0.004 49.25), #faf9f8);
+
+    --color-teal-50: light-dark(oklch(98.4% 0.014 180.72), #15302d);
+    --color-teal-100: light-dark(oklch(95.3% 0.051 180.801), #1a3f3a);
+    --color-teal-200: light-dark(oklch(91% 0.096 180.426), #115e59);
+    --color-teal-600: light-dark(oklch(60% 0.118 184.704), #2dd4bf);
+    --color-teal-700: light-dark(oklch(51.1% 0.096 186.391), #2dd4bf);
+    --color-teal-800: light-dark(oklch(43.7% 0.078 188.216), #5eead4);
+    --color-teal-900: light-dark(oklch(38.6% 0.063 188.416), #99f6e4);
+    --color-teal-950: light-dark(oklch(27.7% 0.046 192.524), #ccfbf1);
+
+    --color-amber-50: light-dark(oklch(98.7% 0.022 95.277), #2e2412);
+    --color-amber-100: light-dark(oklch(96.2% 0.059 95.617), #3f3014);
+    --color-amber-200: light-dark(oklch(92.4% 0.12 95.746), #59431a);
+    --color-amber-300: light-dark(oklch(87.9% 0.169 91.605), #7a5c1e);
+    --color-amber-700: light-dark(oklch(55.5% 0.163 48.998), #fbbf24);
+    --color-amber-800: light-dark(oklch(47.3% 0.137 46.201), #fcd34d);
+    --color-amber-950: light-dark(oklch(27.9% 0.077 45.635), #fde9b0);
+
+    --color-rose-50: light-dark(oklch(96.9% 0.015 12.422), #35191e);
+    --color-rose-100: light-dark(oklch(94.1% 0.03 12.58), #4a2028);
+    --color-rose-200: light-dark(oklch(89.2% 0.058 10.001), #7f2b3b);
+    --color-rose-700: light-dark(oklch(51.4% 0.222 16.935), #fda4af);
+    --color-rose-800: light-dark(oklch(45.5% 0.188 13.697), #fecdd3);
+    --color-rose-900: light-dark(oklch(41% 0.159 10.272), #fecdd3);
+
+    --color-emerald-50: light-dark(oklch(97.9% 0.021 166.113), #12291f);
+    --color-emerald-100: light-dark(oklch(95% 0.052 163.051), #17382b);
+    --color-emerald-200: light-dark(oklch(90.5% 0.093 164.15), #1f5c45);
+    --color-emerald-700: light-dark(oklch(50.8% 0.118 165.612), #34d399);
+    --color-emerald-800: light-dark(oklch(43.2% 0.095 166.913), #6ee7b7);
+    --color-emerald-900: light-dark(oklch(37.8% 0.077 168.94), #a7f3d0);
+    --color-emerald-950: light-dark(oklch(26.2% 0.051 172.552), #d1fae5);
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
 }
 
 @layer base {
@@ -36,6 +116,11 @@
   :focus-visible {
     outline: 3px solid var(--color-teal-600);
     outline-offset: 2px;
+  }
+
+  /* A long word wraps rather than widening the page when the text is enlarged. */
+  body {
+    overflow-wrap: break-word;
   }
 
   button:not(:disabled) {
@@ -72,6 +157,11 @@
 }
 
 @media print {
+  /* Ink on paper, whatever the theme on screen. */
+  :root:root {
+    color-scheme: light;
+  }
+
   html,
   body {
     background: #fff;

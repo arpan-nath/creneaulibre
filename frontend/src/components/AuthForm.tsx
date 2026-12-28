@@ -19,7 +19,7 @@ import {
 } from "@/lib/api";
 import { signIn, useSession } from "@/lib/session";
 import { EMAIL_PATTERN, MIN_PASSWORD_LENGTH } from "@/lib/validation";
-import { FormAlert, TextField } from "./fields";
+import { FormAlert, PasswordField, TextField } from "./fields";
 import {
   card,
   primaryButton,
@@ -242,7 +242,7 @@ export function AuthForm() {
               tabIndex={mode === tab ? 0 : -1}
               disabled={loading}
               onClick={() => changeMode(tab)}
-              className={`${segmentItem} aria-selected:bg-white aria-selected:text-teal-900 aria-selected:shadow-button`}
+              className={`${segmentItem} aria-selected:bg-surface aria-selected:text-teal-900 aria-selected:shadow-button`}
             >
               {tab === "login" ? t.auth.loginTab : t.auth.registerTab}
             </button>
@@ -271,11 +271,10 @@ export function AuthForm() {
               autoComplete="email"
               maxLength={255}
             />
-            <TextField
+            <PasswordField
               {...fieldProps("password")}
               label={t.auth.password}
               hint={isLogin ? undefined : t.auth.passwordHint}
-              type="password"
               autoComplete={isLogin ? "current-password" : "new-password"}
             />
             <FormAlert message={formError && t.auth[formError]} />
