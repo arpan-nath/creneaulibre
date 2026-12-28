@@ -6,6 +6,8 @@ CREATE TABLE clinics (
   slug VARCHAR(100) NOT NULL UNIQUE,
   timezone VARCHAR(64) NOT NULL DEFAULT 'America/Toronto',
   contact_email VARCHAR(255) NOT NULL,
+  address VARCHAR(255) NULL,
+  phone VARCHAR(40) NULL,
   stripe_customer_id VARCHAR(128) NULL UNIQUE,
   stripe_subscription_id VARCHAR(128) NULL UNIQUE,
   subscription_plan ENUM('TRIAL', 'SOLO', 'CLINIC') NOT NULL DEFAULT 'TRIAL',
@@ -14,6 +16,7 @@ CREATE TABLE clinics (
   current_period_end DATETIME NULL,
   last_stripe_event_created_at BIGINT NULL,
   calendar_feed_token CHAR(64) NULL UNIQUE,
+  is_demo BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

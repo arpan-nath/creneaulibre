@@ -34,6 +34,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class DemoClinicSeeder {
 
     private static final String CLINIC_NAME = "Clinique Dentaire Saint-Laurent (Démo)";
+    private static final String CLINIC_ADDRESS = "1420, boul. Saint-Martin Ouest, bureau 204, Laval (QC)";
+    private static final String CLINIC_PHONE = "450-555-0194";
     private static final String EMAIL_DOMAIN = "@demo.creneaulibre.ca";
 
     private final ClinicRepository clinics;
@@ -73,6 +75,7 @@ public class DemoClinicSeeder {
 
         Clinic clinic = new Clinic(CLINIC_NAME, slug, email);
         clinic.setDemo(true);
+        clinic.updateContact(CLINIC_ADDRESS, CLINIC_PHONE);
         clinic.setCalendarFeedToken(RandomTokens.next());
         clinic.startTrial(now.plus(AuthService.TRIAL_DURATION));
         clinic = clinics.saveAndFlush(clinic);

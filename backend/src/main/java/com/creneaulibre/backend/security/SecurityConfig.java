@@ -59,9 +59,9 @@ class SecurityConfig {
 
     /**
      * Everything else requires a valid JWT, from the Authorization header or the session cookie, whose user still
-     * exists, and {clinicId} must be the clinic of that JWT. Billing changes, team management, the rotation of the
-     * calendar link and the audit log also require the current role of the user to be OWNER; all other routes of the
-     * clinic are open to STAFF.
+     * exists, and {clinicId} must be the clinic of that JWT. Billing changes, team management, the contact info
+     * of the clinic, the rotation of the calendar link and the audit log also require the current role of the user to
+     * be OWNER; all other routes of the clinic are open to STAFF.
      */
     @Bean
     @Order(2)
@@ -83,6 +83,7 @@ class SecurityConfig {
                                 "/api/clinics/{clinicId}/calendar/rotate-token",
                                 "/api/clinics/{clinicId}/staff/**").access(ownerOfClinic())
                         .requestMatchers(HttpMethod.DELETE, "/api/clinics/{clinicId}/staff/**").access(ownerOfClinic())
+                        .requestMatchers(HttpMethod.PATCH, "/api/clinics/{clinicId}/contact").access(ownerOfClinic())
                         // Any method: the log is read-only, and only for owners.
                         .requestMatchers("/api/v1/audit-logs", "/api/v1/audit-logs/**").access(owner())
                         .requestMatchers("/api/clinics/{clinicId}/**").access(sameClinic())

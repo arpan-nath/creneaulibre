@@ -51,7 +51,8 @@ class PublicWaitlistApiTest extends ApiTestSupport {
         JsonNode body = read(getAs(null, CLINIC).andExpect(status().isOk()));
 
         assertThat(body).isEqualTo(json.readTree("""
-                {"clinicName": "Clinique Rosemont", "clinicSlug": "clinique-rosemont", "services": [
+                {"clinicName": "Clinique Rosemont", "clinicSlug": "clinique-rosemont",
+                 "address": null, "phone": null, "services": [
                   {"id": %d, "name": "Consultation générale", "durationMinutes": 30},
                   {"id": %d, "name": "Nettoyage dentaire", "durationMinutes": 45},
                   {"id": %d, "name": "Blanchiment", "durationMinutes": 60}]}

@@ -1,6 +1,7 @@
 package com.creneaulibre.backend.web;
 
 import com.creneaulibre.backend.domain.SlotStatus;
+import com.creneaulibre.backend.dto.CancelPreviewResponse;
 import com.creneaulibre.backend.dto.CancelSlotResponse;
 import com.creneaulibre.backend.dto.CreateSlotRequest;
 import com.creneaulibre.backend.dto.SlotDto;
@@ -43,6 +44,11 @@ public class SlotController {
     @GetMapping("/{slotId}/offers")
     public List<SlotOfferDto> listOffers(@PathVariable Long clinicId, @PathVariable Long slotId) {
         return slots.listOffers(clinicId, slotId);
+    }
+
+    @GetMapping("/{slotId}/cancel-preview")
+    public CancelPreviewResponse previewCancel(@PathVariable Long clinicId, @PathVariable Long slotId) {
+        return slots.previewCancel(clinicId, slotId);
     }
 
     @PostMapping("/{slotId}/cancel")

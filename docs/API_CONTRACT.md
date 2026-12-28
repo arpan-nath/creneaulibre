@@ -17,7 +17,7 @@ Standard codes:
 - `403`: `FORBIDDEN`
 - `404`: `NOT_FOUND`, `OFFER_NOT_FOUND`, `SERVICE_NOT_FOUND`
 - `405`: `METHOD_NOT_ALLOWED`
-- `409`: `CONFLICT`, `EMAIL_ALREADY_EXISTS`, `CLINIC_SLUG_EXISTS`, `SLOT_ALREADY_CLAIMED`, `WAITLIST_ENTRY_INELIGIBLE`, `WAITLIST_ALREADY_JOINED`, `SLOT_NOT_BOOKED`, `SUBSCRIPTION_ALREADY_ACTIVE`, `INVITATION_ALREADY_PENDING`, `INVITATION_ALREADY_USED`
+- `409`: `CONFLICT`, `EMAIL_ALREADY_EXISTS`, `CLINIC_SLUG_EXISTS`, `SLOT_ALREADY_CLAIMED`, `OFFER_NOT_CLAIMED`, `WAITLIST_ENTRY_INELIGIBLE`, `WAITLIST_ALREADY_JOINED`, `SLOT_NOT_BOOKED`, `SUBSCRIPTION_ALREADY_ACTIVE`, `INVITATION_ALREADY_PENDING`, `INVITATION_ALREADY_USED`
 - `410`: `OFFER_EXPIRED`, `INVITATION_EXPIRED`
 - `429`: `TOO_MANY_REQUESTS` (with `Retry-After` header in seconds)
 - `502`: `BILLING_PROVIDER_ERROR`
@@ -32,7 +32,7 @@ Protected endpoints accept authentication via **either**:
 1. `Authorization: Bearer <jwt>` header (priority when present), or
 2. `creneaulibre_session` `HttpOnly` cookie (`SameSite=Lax`, `Path=/api`, `Max-Age=86400`, `Secure` outside `dev`/`test` or when `APP_COOKIE_SECURE=true`).
 
-Roles: `OWNER` (full access) and `STAFF` (day-to-day slots, waitlist, services, and calendar import/view; cannot mutate billing, manage team, rotate calendar feed tokens, or read the audit log -> `403 FORBIDDEN`).
+Roles: `OWNER` (full access) and `STAFF` (day-to-day slots, waitlist, services, and calendar import/view; cannot mutate billing, manage team, change the clinic contact info, rotate calendar feed tokens, or read the audit log -> `403 FORBIDDEN`).
 
 Every protected request validates the JWT's `(userId, clinicId)` pair against the database and applies the **current role stored in the database** (the JWT `role` claim is ignored). A token whose user no longer exists, or no longer belongs to that clinic, is rejected with `401 UNAUTHORIZED`, so removing a `STAFF` user (`DELETE /api/clinics/{clinicId}/staff/{userId}`) revokes their sessions immediately. Tokens issued before v1.5 without a `role` claim remain valid and receive the role from the database.
 
@@ -48,7 +48,8 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
   - `200 OK` -> `{ "token": "<jwt>", "clinicId": 1, "clinicSlug": "clinique-rosemont", "clinicName": "Clinique Rosemont", "email": "admin@rosemont.ca", "role": "OWNER" | "STAFF" }`
   - `401 Unauthorized` -> `{ "code": "INVALID_CREDENTIALS", "message": "..." }`
 - `GET /api/auth/me` (protected)
-  - `200 OK` -> `{ "clinicId": 1, "clinicSlug": "clinique-rosemont", "clinicName": "Clinique Rosemont", "email": "admin@rosemont.ca", "role": "OWNER" | "STAFF", "subscriptionPlan": "TRIAL", "subscriptionStatus": "TRIALING", "trialEndsAt": "2027-01-07T00:00:00Z" }`
+  - `200 OK` -> `{ "clinicId": 1, "clinicSlug": "clinique-rosemont", "clinicName": "Clinique Rosemont", "email": "admin@rosemont.ca", "role": "OWNER" | "STAFF", "subscriptionPlan": "TRIAL", "subscriptionStatus": "TRIALING", "trialEndsAt": "2027-01-07T00:00:00Z", "address": "12, rue Masson, Montréal (QC)", "phone": "514-555-0123" }`
+  - `address` and `phone` are those of the clinic, `null` when not provided (see section 13).
   - `401 Unauthorized` if no valid session cookie or Bearer token.
 - `POST /api/auth/logout` (unauthenticated-safe)
   - Clears `creneaulibre_session` cookie (`Max-Age=0`).
@@ -80,8 +81,19 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
 - `POST /api/clinics/{clinicId}/slots/{slotId}/cancel`
   - **Subscription check**: requires `ACTIVE` subscription or `TRIALING` with `trialEndsAt > now`; otherwise returns `402 SUBSCRIPTION_REQUIRED`.
   - Transitions the slot from `BOOKED` to `OPEN`, creates `PENDING` `slot_offers` (default 30 min TTL) for matching `WAITING` waitlist entries (`clinic_id` + `service_id`), and transitions those entries to `NOTIFIED`.
+  - Patients who already received an offer for this slot, whatever the status of that offer, are excluded: same behaviour as `cancel-preview` below.
   - Dispatches SMS/email notifications **after transaction commit** (`AFTER_COMMIT`).
   - `200 OK` -> `{ "slot": SlotDto, "offersSent": 5 }`
+- `GET /api/clinics/{clinicId}/slots/{slotId}/cancel-preview`
+  - Tells who `POST .../cancel` would notify if it was called now. Read-only: nothing is created, changed, locked or sent.
+  - `200 OK` -> `{ "slotId": 42, "serviceId": 7, "serviceName": "Nettoyage dentaire", "waveSize": 3, "totalEligible": 5, "recipients": [ { "waitlistEntryId": 12, "patientName": "Marie Tremblay", "channel": "EMAIL" | "SMS" | "BOTH" } ] }`
+  - `recipients`: **all** the eligible entries, first come first served (ascending `createdAt`, then `id`). An entry is eligible when it is `WAITING` for the same service of the same clinic and was never offered this slot. The cancellation applies the same rules, through the same code. Never contains the email, the phone or an offer token.
+  - `totalEligible`: number of `recipients`, which is also the `offersSent` of an immediate cancellation.
+  - `waveSize`: configured size (`OFFER_WAVE_SIZE`, default 3) of the **later** waves, sent when all the offers of the slot have expired. It does **not** limit the cancellation, which offers the slot to all the eligible patients at once: `recipients` can therefore be longer than `waveSize`.
+  - Without any eligible entry, or once the slot has started (`startsAt <= now`): `"totalEligible": 0, "recipients": []`.
+  - Informational: neither the status of the slot nor the subscription is checked. For a slot that is not `BOOKED`, it returns the entries that would be eligible for that slot, although `POST .../cancel` would answer `409 SLOT_NOT_BOOKED` (or `402 SUBSCRIPTION_REQUIRED` without a subscription).
+  - It is a snapshot: the waitlist may change before the cancellation. The clinics of the public demo create the offers but send no message.
+  - `403 FORBIDDEN` on foreign `{clinicId}`; `404 NOT_FOUND` if `{slotId}` does not exist or belongs to another clinic.
 - `GET /api/clinics/{clinicId}/slots/{slotId}/offers`
   - Lists generated offers for a clinic-owned slot (ordered by ascending `id`), with ready-to-share `claimUrl`.
   - `200 OK` -> `SlotOfferDto[]`
@@ -102,16 +114,24 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
 
 ## 6. Public Slot Claim (unauthenticated — SMS/email link)
 - `GET /api/public/offers/{token}` -> `200 OK` or `404 OFFER_NOT_FOUND`
+  - `200 OK` -> `{ "token": "<64-hex>", "status": "PENDING" | "CLAIMED" | "EXPIRED" | "SUPERSEDED", "expiresAt": "...", "clinicName": "Clinique Rosemont", "serviceName": "Nettoyage dentaire", "practitionerName": "Dr. Tremblay", "startsAt": "...", "endsAt": "...", "clinicAddress": "12, rue Masson, Montréal (QC)", "clinicPhone": "514-555-0123" }`
+  - `clinicAddress` and `clinicPhone` are `null` when the clinic has not provided them (see section 13).
 - `POST /api/public/offers/{token}/claim` (rate-limited: 20 req/min/IP)
   - ACID transaction with SQL row locks (`slots` -> `slot_offers` -> `waitlist_entries`).
   - Strict priority: `404 OFFER_NOT_FOUND` -> `409 SLOT_ALREADY_CLAIMED` -> `410 OFFER_EXPIRED` -> `409 WAITLIST_ENTRY_INELIGIBLE`.
+  - `200 OK` -> `{ "status": "CLAIMED", "slotId": 1, "startsAt": "...", "clinicName": "Clinique Rosemont", "clinicAddress": "12, rue Masson, Montréal (QC)", "clinicPhone": "514-555-0123" }` (`clinicAddress` and `clinicPhone` nullable, as above)
   - Re-eligibility rule (`NOTIFIED` -> `WAITING`) when other `PENDING` offers become `SUPERSEDED`.
+- `GET /api/public/offers/{token}/calendar.ics`
+  - Appointment of the patient whose offer is `CLAIMED`, as an RFC 5545 `VCALENDAR` with a single `VEVENT` (`Content-Type: text/calendar; charset=utf-8`, `Cache-Control: no-store`, sent as an attachment).
+  - `LOCATION` contains the address of the clinic, escaped and folded as required by RFC 5545. The property is left out when the clinic has no address.
+  - `404 NOT_FOUND` if `{token}` is unknown; `409 OFFER_NOT_CLAIMED` if the slot was not claimed with this offer.
 
 ## 7. Scheduled Expiration (Backend)
 - Scheduled job marks expired `PENDING` offers and `OPEN` slots as `EXPIRED` and returns `NOTIFIED` entries with no remaining `PENDING` offer to `WAITING`.
 
 ## 8. Public Patient Waitlist Self-Signup (unauthenticated, CASL / Law 25)
 - `GET /api/public/clinics/{slug}` -> `200 OK` or `404 NOT_FOUND`
+  - `200 OK` -> `{ "clinicName": "Clinique Rosemont", "clinicSlug": "clinique-rosemont", "address": "12, rue Masson, Montréal (QC)", "phone": "514-555-0123", "services": [ { "id": 1, "name": "Nettoyage dentaire", "durationMinutes": 30 } ] }` (`address` and `phone` are `null` when not provided)
 - `POST /api/public/clinics/{slug}/waitlist` (rate-limited: 10 req/min/IP) -> `201 Created`, `400 VALIDATION_ERROR`, `404 NOT_FOUND`, `409 WAITLIST_ALREADY_JOINED`.
 
 ## 9. Billing & Stripe Subscriptions
@@ -176,8 +196,23 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
   - `USER`: `STAFF_REMOVED`
   - `SERVICE`: `SERVICE_CREATED`, `SERVICE_UPDATED`, `SERVICE_PRICE_CHANGED`
   - `WAITLIST_ENTRY`: `WAITLIST_ENTRY_DELETED` (entry cancelled by the clinic, see section 5)
+  - `CLINIC`: `CLINIC_CONTACT_UPDATED` (`entityId` is the `clinicId`, see section 13)
 - `metadata` depends on the action, and is `null` when there is none. It never contains secrets (passwords, tokens, invitation links) or patient data. For service updates:
   - `SERVICE_UPDATED`: `serviceName` (current name) and only the changed pairs among `oldName`/`newName` and `oldDurationMinutes`/`newDurationMinutes`; never the price.
   - `SERVICE_PRICE_CHANGED`: `oldPriceCents`, `newPriceCents` (`null` for no price) and `serviceName`.
+- For `CLINIC_CONTACT_UPDATED`, `metadata` is `{ "addressSet": true, "phoneSet": false, "fieldsChanged": ["phone"] }`: whether each value is set after the update, and which ones changed. It never contains the address nor the phone themselves.
 - The three `actor*` fields are `null` when nobody was signed in. `actorUserId` also becomes `null` once the user is removed; `actorEmail` and `actorRole` are kept.
 - **Append-only**: logs are written in the same transaction as the operation they describe, and no route can create, change or delete one. For an `OWNER`, `POST`, `PUT`, `PATCH` and `DELETE` on `/api/v1/audit-logs` return `405 METHOD_NOT_ALLOWED`.
+
+## 13. Clinic Contact Info (protected, `OWNER` only)
+The optional address and phone are shown to the patients (sections 6 and 8) and to the team (`GET /api/auth/me`, section 2).
+- `PATCH /api/clinics/{clinicId}/contact`
+  - Body: `{ "address": "12, rue Masson, Montréal (QC)", "phone": "514-555-0123" }`, both optional:
+    - a field **absent** from the JSON is left unchanged;
+    - a field that is `null`, or blank once trimmed, is cleared (`null`);
+    - any other value is trimmed, then stored.
+  - Control characters (`\r`, `\n`, tab, `\u0000`, DEL and any other `\p{Cc}`) are refused in both fields, with `400 VALIDATION_ERROR` and nothing changed. This is checked on the value as received, before trimming: a leading or trailing line break is refused, not trimmed.
+  - Validation, after trimming (`400 VALIDATION_ERROR` otherwise, and nothing is changed): `address` max 255 characters, `phone` max 40 characters. The format of the phone is free.
+  - `200 OK` -> `{ "clinicId": 1, "address": "12, rue Masson, Montréal (QC)", "phone": "514-555-0123" }`, with the values stored after the update.
+  - `401 UNAUTHORIZED` without a valid session; `403 FORBIDDEN` for `STAFF` and on foreign `{clinicId}`.
+  - Audit log (see section 12): `CLINIC_CONTACT_UPDATED`, or nothing if neither value changed.

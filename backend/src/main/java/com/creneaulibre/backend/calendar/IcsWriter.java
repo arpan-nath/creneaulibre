@@ -56,6 +56,7 @@ final class IcsWriter {
         ics.period(slot, now);
         ics.line("SUMMARY:" + escape(service + " — " + clinic));
         ics.line("DESCRIPTION:" + escape(description));
+        ics.location(slot.getClinic().getAddress());
         ics.line("END:VEVENT");
         ics.line("END:VCALENDAR");
         return ics.out.toString();
@@ -72,6 +73,17 @@ final class IcsWriter {
         line("DTSTAMP:" + UTC.format(now));
         line("DTSTART:" + UTC.format(slot.getStartsAt()));
         line("DTEND:" + UTC.format(slot.getEndsAt()));
+    }
+
+    /** Nothing at all without an address, including one of which nothing is left once escaped. */
+    private void location(String address) {
+        if (address == null || address.isBlank()) {
+            return;
+        }
+        String location = escape(address);
+        if (!location.isBlank()) {
+            line("LOCATION:" + location);
+        }
     }
 
     private void event(Slot slot, Instant now) {

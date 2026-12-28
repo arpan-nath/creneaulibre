@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.service;
 
+import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.dto.PublicOfferResponse;
@@ -25,14 +26,17 @@ public class PublicOfferService {
         SlotOffer offer = offers.findDetailsByToken(token)
                 .orElseThrow(() -> new SlotClaimException(Reason.OFFER_NOT_FOUND));
         Slot slot = offer.getSlot();
+        Clinic clinic = slot.getClinic();
         return new PublicOfferResponse(
                 offer.getToken(),
                 offer.displayedStatusAt(clock.instant()),
                 offer.getExpiresAt(),
-                slot.getClinic().getName(),
+                clinic.getName(),
                 slot.getService().getName(),
                 slot.getPractitionerName(),
                 slot.getStartsAt(),
-                slot.getEndsAt());
+                slot.getEndsAt(),
+                clinic.getAddress(),
+                clinic.getPhone());
     }
 }

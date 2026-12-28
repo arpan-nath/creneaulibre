@@ -39,7 +39,8 @@ class SchemaMigrationTest {
     void appliesTheMigrationsInOrder() {
         assertThat(flyway.info().applied())
                 .allSatisfy(migration -> assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS))
-                .extracting(migration -> migration.getVersion().getVersion()).containsExactly("1", "2", "3", "4", "5");
+                .extracting(migration -> migration.getVersion().getVersion()).containsExactly(
+                        "1", "2", "3", "4", "5", "6");
     }
 
     @Test
@@ -143,6 +144,25 @@ class SchemaMigrationTest {
         } finally {
             jdbc.update("DELETE FROM clinics");
         }
+    }
+
+    @Test
+    void v6AddsTheOptionalContactInfoOfTheClinic() {
+        assertThat(columnsOf("clinics")).containsEntry("address", "YES").containsEntry("phone", "YES");
+    }
+
+    @Test
+    void v6LeavesTheContactInfoOfExistingClinicsEmpty() {
+        String url = "jdbc:h2:mem:migration-contact;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
+                + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
+        JdbcTemplate old = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
+        Flyway.configure().dataSource(url, "sa", "").target("5").load().migrate();
+        old.update("INSERT INTO clinics (name, slug, contact_email) VALUES ('A', 'a', 'a@b.ca')");
+
+        Flyway.configure().dataSource(url, "sa", "").load().migrate();
+
+        assertThat(old.queryForMap("SELECT address, phone FROM clinics"))
+                .containsEntry("address", null).containsEntry("phone", null);
     }
 
     @ParameterizedTest

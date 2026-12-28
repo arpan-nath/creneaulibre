@@ -38,6 +38,8 @@ public interface SlotRepository extends JpaRepository<Slot, Long> {
             """)
     List<Appointment> findAppointmentsAfter(Long clinicId, Long serviceId, Instant start);
 
+    Optional<Slot> findByIdAndClinicId(Long id, Long clinicId);
+
     boolean existsByIdAndClinicId(Long id, Long clinicId);
 
     @Query("select s.id from Slot s where s.status = SlotStatus.OPEN and s.startsAt <= :now")

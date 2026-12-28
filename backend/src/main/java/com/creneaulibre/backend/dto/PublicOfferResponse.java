@@ -11,5 +11,7 @@ public record PublicOfferResponse(
         String serviceName,
         String practitionerName,
         Instant startsAt,
-        Instant endsAt) {
+        Instant endsAt,
+        String clinicAddress,
+        String clinicPhone) {
 }

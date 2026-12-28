@@ -4,6 +4,7 @@ import static com.creneaulibre.backend.FixedClockConfig.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -80,6 +81,7 @@ class RbacApiTest extends ApiTestSupport {
                     slotBody(session.serviceId(), "2027-01-17T14:30:00Z", "2027-01-17T15:00:00Z")));
             long entry = createdId(postAs(session.token(), session.path("/waitlist"),
                     entryBody(session.serviceId(), "Marie")));
+            getAs(session.token(), session.path("/slots/" + slot + "/cancel-preview")).andExpect(status().isOk());
             postAs(session.token(), session.path("/slots/" + slot + "/cancel"), null).andExpect(status().isOk());
             getAs(session.token(), session.path("/slots/" + slot + "/offers")).andExpect(status().isOk());
             postAs(session.token(), session.path("/waitlist/" + entry + "/cancel"), null).andExpect(status().isOk());
@@ -198,6 +200,8 @@ class RbacApiTest extends ApiTestSupport {
         postAs(caller.token(), target.path("/billing/checkout"), CHECKOUT).andExpect(error(403, "FORBIDDEN"));
         postAs(caller.token(), target.path("/billing/portal"), null).andExpect(error(403, "FORBIDDEN"));
         postAs(caller.token(), target.path("/calendar/rotate-token"), null).andExpect(error(403, "FORBIDDEN"));
+        send(patch(target.path("/contact")), caller.token(), "{\"phone\": \"514-555-0123\"}")
+                .andExpect(error(403, "FORBIDDEN"));
         postAs(caller.token(), target.path("/staff/invitations"), emailBody("x@rosemont.ca"))
                 .andExpect(error(403, "FORBIDDEN"));
         send(delete(target.path("/staff/invitations/" + invitationId)), caller.token(), null)

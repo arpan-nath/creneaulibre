@@ -6,5 +6,6 @@ public enum AuditEntityType {
     SERVICE,
     STAFF_INVITATION,
     USER,
-    WAITLIST_ENTRY
+    WAITLIST_ENTRY,
+    CLINIC
 }
