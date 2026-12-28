@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useState } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
-import { ApiError, getCancelPreview, isRateLimited } from "@/lib/api";
+import { getCancelPreview, isRateLimited } from "@/lib/api";
 import type { CancelPreviewResponse, SlotDto } from "@/types/api";
 import { FormAlert } from "../fields";
 import { dangerButton, infoBox, secondaryButton } from "../styles";
@@ -11,7 +11,6 @@ import {
   CHANNEL_BADGES,
   fill,
   isAuthError,
-  isForbidden,
   stack,
   type MessageKey,
   type PanelProps,
@@ -45,13 +44,14 @@ export function CancelPreview({
   const [preview, setPreview] = useState<CancelPreviewResponse | null>(null);
   const [loadError, setLoadError] = useState<MessageKey | null>(null);
 
-  /** Like SlotOffers: onError would read everything again on a network failure. */
+  /**
+   * Like SlotOffers: onError would read everything again on a network failure.
+   * The preview only informs: apart from an ended session, no failure may read
+   * as if the cancellation itself were refused.
+   */
   const toMessage = useEffectEvent((cause: unknown): MessageKey => {
-    if (isAuthError(cause) || isForbidden(cause)) return onError(cause);
-    if (isRateLimited(cause)) return "errorRateLimited";
-    return cause instanceof ApiError && cause.status === 404
-      ? "offersNotFound"
-      : "previewFailed";
+    if (isAuthError(cause)) return onError(cause);
+    return isRateLimited(cause) ? "errorRateLimited" : "previewFailed";
   });
 
   useEffect(() => {
@@ -85,6 +85,7 @@ export function CancelPreview({
           {loadError && (
             <button
               type="button"
+              disabled={pending}
               onClick={() => {
                 setLoadError(null);
                 setAttempt((current) => current + 1);
@@ -99,14 +100,18 @@ export function CancelPreview({
       )}
       <FormAlert message={error && d[error]} />
       <div className="flex flex-col gap-2">
-        {cancellable && preview && (
+        {cancellable && (preview || loadError) && (
           <button
             type="button"
             disabled={pending}
             onClick={onConfirm}
             className={`${dangerButton} min-h-12`}
           >
-            {pending ? d.cancelling : confirmLabel(d, countOf(preview))}
+            {pending
+              ? d.cancelling
+              : preview
+                ? confirmLabel(d, countOf(preview))
+                : d.cancelAnyway}
           </button>
         )}
         {cancellable && (

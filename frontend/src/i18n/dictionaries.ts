@@ -391,7 +391,8 @@ const fr = {
     weekNext: "Semaine suivante",
     today: "Aujourd'hui",
     dayOffering: "en offre",
-    dayCount: "{count} rdv",
+    dayBadgeOne: "{count} rdv",
+    dayBadgeMany: "{count} rdv",
     dayCountOne: "{count} créneau",
     dayCountMany: "{count} créneaux",
     dayCountNone: "aucun créneau",
@@ -414,7 +415,7 @@ const fr = {
     previewTitle: "Qui sera prévenu",
     previewLoading: "Recherche des personnes à prévenir…",
     previewFailed:
-      "Impossible de savoir qui sera prévenu. Vérifiez votre connexion et réessayez.",
+      "Impossible de savoir qui sera prévenu. Vous pouvez réessayer, ou annuler le rendez-vous sans cet aperçu.",
     previewOne: "1 personne sera prévenue dès l'annulation.",
     previewMany: "{count} personnes seront prévenues dès l'annulation.",
     previewFirst: "La première qui accepte obtient la place.",
@@ -425,6 +426,7 @@ const fr = {
     cancelNotifyOne: "Annuler et prévenir 1 personne",
     cancelNotifyMany: "Annuler et prévenir {count} personnes",
     cancelOnly: "Annuler le rendez-vous",
+    cancelAnyway: "Annuler le rendez-vous quand même",
     cancelKeep: "Garder le rendez-vous",
     contactTitle: "Coordonnées de la clinique",
     contactText:
@@ -764,6 +766,7 @@ const fr = {
       SERVICE_PRICE_CHANGED: "Prix modifié",
       SERVICE_DELETED: "Service supprimé",
       WAITLIST_ENTRY_DELETED: "Inscription supprimée",
+      CLINIC_CONTACT_UPDATED: "Coordonnées de la clinique modifiées",
     },
     entities: {
       SLOT: "Créneau",
@@ -771,6 +774,7 @@ const fr = {
       STAFF_INVITATION: "Invitation",
       USER: "Compte utilisateur",
       WAITLIST_ENTRY: "Inscription à la liste d'attente",
+      CLINIC: "Clinique",
     },
     statuses: {
       BOOKED: "Réservé",
@@ -1188,7 +1192,8 @@ const en: Dictionary = {
     weekNext: "Next week",
     today: "Today",
     dayOffering: "offering",
-    dayCount: "{count} appt",
+    dayBadgeOne: "{count} appt",
+    dayBadgeMany: "{count} appts",
     dayCountOne: "{count} slot",
     dayCountMany: "{count} slots",
     dayCountNone: "no slots",
@@ -1211,7 +1216,7 @@ const en: Dictionary = {
     previewTitle: "Who will be notified",
     previewLoading: "Looking for people to notify…",
     previewFailed:
-      "Could not find out who will be notified. Check your connection and try again.",
+      "Could not find out who will be notified. You can try again, or cancel the appointment without this preview.",
     previewOne: "1 person will be notified as soon as you cancel.",
     previewMany: "{count} people will be notified as soon as you cancel.",
     previewFirst: "The first to accept gets the spot.",
@@ -1222,6 +1227,7 @@ const en: Dictionary = {
     cancelNotifyOne: "Cancel and notify 1 person",
     cancelNotifyMany: "Cancel and notify {count} people",
     cancelOnly: "Cancel appointment",
+    cancelAnyway: "Cancel slot anyway",
     cancelKeep: "Keep the appointment",
     contactTitle: "Clinic contact details",
     contactText:
@@ -1548,6 +1554,7 @@ const en: Dictionary = {
       SERVICE_PRICE_CHANGED: "Price changed",
       SERVICE_DELETED: "Service deleted",
       WAITLIST_ENTRY_DELETED: "Waitlist entry deleted",
+      CLINIC_CONTACT_UPDATED: "Clinic contact details updated",
     },
     entities: {
       SLOT: "Slot",
@@ -1555,6 +1562,7 @@ const en: Dictionary = {
       STAFF_INVITATION: "Invitation",
       USER: "User account",
       WAITLIST_ENTRY: "Waitlist entry",
+      CLINIC: "Clinic",
     },
     statuses: {
       BOOKED: "Booked",

@@ -25,6 +25,7 @@ import { useDashboardView } from "./navigation";
 import { CounterPoster, PublicWaitlistLink } from "./PublicWaitlistLink";
 import { ServicesPanel } from "./ServicesPanel";
 import {
+  isAccessDenied,
   isAuthError,
   isSubscriptionRequired,
   isUncertain,
@@ -94,6 +95,8 @@ function ClinicDashboard({
   );
   /** Specific cause of the last read failure, if known. */
   const [loadError, setLoadError] = useState<MessageKey | null>(null);
+  /** The last read got a 401 or 403: no polling until one succeeds. */
+  const [accessDenied, setAccessDenied] = useState(false);
   /** The API answered 402, whatever the session says. */
   const [paymentRequired, setPaymentRequired] = useState(false);
   /** Change quand les offres affichées doivent être relues. */
@@ -130,10 +133,12 @@ function ClinicDashboard({
       (next) => {
         if (signal.aborted) return;
         setData(next);
+        setAccessDenied(false);
         setStatus("idle");
       },
       (error: unknown) => {
         if (signal.aborted) return;
+        if (isAccessDenied(error)) setAccessDenied(true);
         if (isAuthError(error)) expireSession(epoch);
         else {
           const key = toMessageKey(error);
@@ -151,7 +156,8 @@ function ClinicDashboard({
 
   // While a slot is on offer, patients change the lists by themselves.
   useOfferPolling(
-    data?.slots.some(({ status }) => status === "OPEN") ?? false,
+    !accessDenied &&
+      (data?.slots.some(({ status }) => status === "OPEN") ?? false),
     async (signal) => {
       // A full read is on its way.
       if (!data || status === "loading") return;
@@ -174,7 +180,10 @@ function ClinicDashboard({
         if (countClaimed(slots) !== countClaimed(data.slots)) reloadResults();
       } catch (error) {
         // Otherwise silent: the next poll is a new attempt.
-        if (!signal.aborted && isAuthError(error)) expireSession(epoch);
+        if (signal.aborted || !isAccessDenied(error)) return;
+        // A full read started since then decides by itself.
+        if (read === controllerRef.current) setAccessDenied(true);
+        if (isAuthError(error)) expireSession(epoch);
       }
     },
   );

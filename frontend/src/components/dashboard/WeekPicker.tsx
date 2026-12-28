@@ -103,7 +103,10 @@ export function WeekPicker({
                 {offering
                   ? d.dayOffering
                   : slots.length > 0
-                    ? fill(d.dayCount, { count: slots.length })
+                    ? fill(
+                        slots.length === 1 ? d.dayBadgeOne : d.dayBadgeMany,
+                        { count: slots.length },
+                      )
                     : "–"}
               </span>
             </button>

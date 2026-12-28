@@ -196,6 +196,22 @@ describe("week picker", () => {
   });
 
   it.each([
+    ["fr", "Choisir un jour", "1 rdv", "3 rdv"],
+    ["en", "Choose a day", "1 appt", "3 appts"],
+  ] as const)("shows a short count (%s)", async (lang, name, one, many) => {
+    slots = [
+      slot(1, "2026-12-29T09:00"),
+      ...[9, 10, 11].map((hour) =>
+        slot(hour, `2026-12-30T${String(hour).padStart(2, "0")}:00`),
+      ),
+    ];
+    await renderSchedule(lang);
+    const picker = within(screen.getByRole("group", { name }));
+    expect(picker.getByText(one)).toBeVisible();
+    expect(picker.getByText(many)).toBeVisible();
+  });
+
+  it.each([
     ["today when it has a slot, even past", ["2026-12-29T08:00", "2026-12-30T09:00"], "Mardi 29 décembre"],
     ["the first upcoming day with a slot", ["2026-12-28T09:00", "2027-01-06T09:00", "2026-12-31T09:00"], "Jeudi 31 décembre"],
     ["today when every slot is past", ["2026-12-21T09:00", "2026-12-28T09:00"], "Mardi 29 décembre"],
@@ -384,6 +400,75 @@ describe("active offer", () => {
     expect(expireSession).toHaveBeenCalledWith(1);
   });
 
+  it.each([401, 403])("stops polling after a %i, until a refresh", async (status) => {
+    await renderSchedule();
+    await screen.findByText("Patient 1");
+    vi.mocked(listSlots).mockClear();
+    vi.mocked(listSlotOffers).mockClear();
+    vi.mocked(listSlots).mockRejectedValueOnce(new ApiError(status, null, "No"));
+    vi.mocked(listSlotOffers).mockRejectedValueOnce(new ApiError(status, null, "No"));
+    await advance(OFFER_POLL_MS);
+    expect(listSlots).toHaveBeenCalledTimes(1);
+    expect(listSlotOffers).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(expireSession).mock.calls.length > 0).toBe(status === 401);
+
+    await advance(OFFER_POLL_MS * 3);
+    await setVisibility("hidden");
+    await setVisibility("visible");
+    expect(listSlots).toHaveBeenCalledTimes(1);
+    expect(listSlotOffers).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Patient 1")).toBeVisible();
+
+    await click("Actualiser");
+    // The interval starts again once the lists are read.
+    await advance(OFFER_POLL_MS + 1000);
+    expect(listSlots).toHaveBeenCalledTimes(3);
+    expect(listSlotOffers).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not poll offers whose first read got a 403", async () => {
+    vi.mocked(listSlotOffers).mockRejectedValue(new ApiError(403, "FORBIDDEN", "No"));
+    await renderSchedule();
+    expect(await screen.findByText(/pas accès à ces données/)).toBeVisible();
+    await advance(OFFER_POLL_MS * 3);
+    expect(listSlotOffers).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the focus and the keys when a focused button of the drawer goes", async () => {
+    media.matches = false;
+    vi.mocked(listSlotOffers).mockRejectedValueOnce(new ApiError(500, null, "Down"));
+    await renderSchedule();
+    const trigger = screen.getByRole("button", { name: /^Voir les offres/ });
+    await user.click(trigger);
+    const retry = await screen.findByRole("button", { name: "Réessayer" });
+    await user.click(retry);
+    expect(await screen.findByText("Patient 1")).toBeVisible();
+    expect(retry).not.toBeInTheDocument();
+    const drawer = screen.getByRole("dialog");
+    expect(drawer).toHaveFocus();
+
+    // Lost in a way that nothing reports.
+    act(() => drawer.blur());
+    expect(document.body).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Fermer" })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(drawer).toContainElement(document.activeElement as HTMLElement);
+
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.body).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
+  it("does not close the desktop column with Escape", async () => {
+    await renderSchedule();
+    await click(/^Voir les offres/);
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("region", { name: "Offre en cours" })).toBeVisible();
+  });
+
   it("has a retry button when the offers cannot be read", async () => {
     vi.mocked(listSlotOffers).mockRejectedValueOnce(new ApiError(500, null, "Down"));
     await renderSchedule();
@@ -490,12 +575,44 @@ describe("cancellation", () => {
     if (status === 409) expect(listSlots).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ["fr", 0, "Réessayer", "Annuler le rendez-vous quand même", /annuler le rendez-vous sans cet aperçu/],
+    ["en", 0, "Try again", "Cancel slot anyway", /cancel the appointment without this preview/],
+    ["en", 403, "Try again", "Cancel slot anyway", /cancel the appointment without this preview/],
+    ["en", 404, "Try again", "Cancel slot anyway", /cancel the appointment without this preview/],
+  ] as const)("can cancel without the preview (%s, %i)", async (lang, status, retry, anyway, text) => {
+    let fail: (error: ApiError) => void = () => {};
+    vi.mocked(getCancelPreview).mockReturnValueOnce(
+      new Promise((_, reject) => (fail = reject)),
+    );
+    vi.mocked(cancelSlot).mockImplementation(async () => {
+      slots = [slot(1, "2026-12-29T14:00", "OPEN")];
+      return { slot: slots[0], offersSent: 0 };
+    });
+    await renderSchedule(lang);
+    await click(lang === "fr" ? /^Annuler, / : /^Cancel, /);
+    // Not while loading.
+    expect(screen.queryByRole("button", { name: anyway })).toBeNull();
+    await act(async () => fail(new ApiError(status, null, "Down")));
+    expect(screen.getByText(text)).toBeVisible();
+    expect(screen.getByRole("button", { name: retry })).toBeVisible();
+    await click(anyway);
+    expect(cancelSlot).toHaveBeenCalledExactlyOnceWith(1, 1);
+    expect(
+      await screen.findByRole("region", {
+        name: lang === "fr" ? "Offre en cours" : "Active offer",
+      }),
+    ).toBeVisible();
+  });
+
   it("can retry a failed preview, and keep the appointment", async () => {
     vi.mocked(getCancelPreview).mockRejectedValueOnce(new ApiError(0, null, "Down"));
     await renderSchedule();
     await click(/^Annuler, /);
     expect(await screen.findByText(/Impossible de savoir/)).toBeVisible();
-    expect(screen.queryByRole("button", { name: /^Annuler (et|le)/ })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Annuler le rendez-vous quand même" }),
+    ).toBeVisible();
     preview(0);
     await click("Réessayer");
     expect(await screen.findByRole("button", { name: "Annuler le rendez-vous" })).toBeVisible();

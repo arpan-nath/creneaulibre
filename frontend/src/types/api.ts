@@ -320,7 +320,8 @@ export type AuditAction =
   | "SERVICE_UPDATED"
   | "SERVICE_PRICE_CHANGED"
   | "SERVICE_DELETED"
-  | "WAITLIST_ENTRY_DELETED";
+  | "WAITLIST_ENTRY_DELETED"
+  | "CLINIC_CONTACT_UPDATED";
 
 export interface AuditLogItem {
   id: number;

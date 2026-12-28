@@ -11,6 +11,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { LanguageProvider } from "@/i18n/LanguageProvider";
 import { ApiError, getAuditLogs } from "@/lib/api";
 import { AUDIT_ACTIONS } from "@/lib/audit";
+import { renderInLanguage } from "@/test/renderInLanguage";
 import { expireSession, refreshSession } from "@/lib/session";
 import type { AuditLogItem, AuditLogPageResponse, UserRole } from "@/types/api";
 import { AuditLogPanel } from "./AuditLogPanel";
@@ -19,7 +20,10 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   getAuditLogs: vi.fn(),
 }));
+vi.mock("next/navigation", () => import("@/test/navigation"));
+vi.mock("next/link", () => import("@/test/navigation"));
 vi.mock("@/lib/session", () => ({
+  useSession: () => ({ status: "anonymous" }),
   expireSession: vi.fn(),
   refreshSession: vi.fn(async () => {}),
 }));
@@ -312,4 +316,31 @@ it("ends the session when a refresh gets a 401", async () => {
   getLogs.mockRejectedValueOnce(new ApiError(401, "UNAUTHORIZED", "Unauthorized"));
   await userEvent.click(button("Actualiser"));
   await waitFor(() => expect(expireSession).toHaveBeenCalledWith(3));
+});
+
+it.each([
+  ["fr", "Coordonnées de la clinique modifiées", "Clinique", "Type d'élément"],
+  ["en", "Clinic contact details updated", "Clinic", "Item type"],
+] as const)("shows and filters the contact updates (%s)", async (lang, action, entity, type) => {
+  getLogs.mockResolvedValue(
+    pageOf([
+      {
+        ...PRICE_CHANGE,
+        action: "CLINIC_CONTACT_UPDATED",
+        entityType: "CLINIC",
+        entityId: 1,
+        metadata: { addressSet: true, phoneSet: false, fieldsChanged: ["phone"] },
+      },
+    ]),
+  );
+  renderInLanguage(lang, <AuditLogPanel role="OWNER" epoch={3} />);
+  const table = within(await screen.findByRole("table"));
+  expect(table.getByText(action)).toBeVisible();
+  expect(table.getByText(`${entity} #1`)).toBeVisible();
+  await userEvent.selectOptions(screen.getByLabelText("Action"), action);
+  await userEvent.selectOptions(screen.getByLabelText(type), entity);
+  expect(lastParams()).toMatchObject({
+    action: "CLINIC_CONTACT_UPDATED",
+    entityType: "CLINIC",
+  });
 });

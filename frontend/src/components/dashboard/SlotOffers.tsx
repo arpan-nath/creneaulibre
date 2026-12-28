@@ -14,8 +14,8 @@ import {
   Badge,
   CHANNEL_BADGES,
   fill,
+  isAccessDenied,
   isAuthError,
-  isForbidden,
   stack,
   type BadgeTone,
   type MessageKey,
@@ -56,6 +56,8 @@ export function SlotOffers({
   const d = t.dashboard;
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
+  /** Read refused with a 401 or 403: polling waits for the next one. */
+  const [deniedRequest, setDeniedRequest] = useState<string | null>(null);
   /** Order of the reads, so that a late answer never replaces a newer one. */
   const startedRef = useRef(0);
   const appliedRef = useRef(0);
@@ -70,7 +72,7 @@ export function SlotOffers({
    * offres : l'appeler ici pour une panne réseau créerait une boucle.
    */
   const toMessage = useEffectEvent((error: unknown): MessageKey => {
-    if (isAuthError(error) || isForbidden(error)) return onError(error);
+    if (isAccessDenied(error)) return onError(error);
     if (isRateLimited(error)) return "errorRateLimited";
     return error instanceof ApiError && error.status === 404
       ? "offersNotFound"
@@ -90,6 +92,7 @@ export function SlotOffers({
       (error: unknown) => {
         if (signal.aborted || order < appliedRef.current) return;
         const message = toMessage(error);
+        if (isAccessDenied(error)) setDeniedRequest(request);
         // Une relecture ratée n'efface pas les offres déjà affichées.
         setResult((current) => ({
           request,
@@ -102,7 +105,8 @@ export function SlotOffers({
   }, [clinicId, slot.id, request]);
 
   useOfferPolling(
-    slot.status === "OPEN" || pending.length > 0,
+    deniedRequest !== request &&
+      (slot.status === "OPEN" || pending.length > 0),
     async (signal) => {
       const order = ++startedRef.current;
       try {
@@ -112,7 +116,9 @@ export function SlotOffers({
         setResult({ request, offers: next, error: null });
       } catch (error) {
         // Otherwise silent: the next poll is a new attempt.
-        if (!signal.aborted && isAuthError(error)) onError(error);
+        if (signal.aborted || !isAccessDenied(error)) return;
+        setDeniedRequest(request);
+        if (isAuthError(error)) onError(error);
       }
     },
   );

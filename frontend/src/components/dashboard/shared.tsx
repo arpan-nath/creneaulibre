@@ -30,6 +30,11 @@ export function isForbidden(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403;
 }
 
+/** Asking again by itself is pointless: the user has to act first. */
+export function isAccessDenied(error: unknown): boolean {
+  return isAuthError(error) || isForbidden(error);
+}
+
 /** 402: the action needs an active subscription or a running trial. */
 export function isSubscriptionRequired(error: unknown): boolean {
   return error instanceof ApiError && error.status === 402;

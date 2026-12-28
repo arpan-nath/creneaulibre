@@ -22,6 +22,7 @@ export const AUDIT_ACTIONS = [
   "STAFF_INVITATION_REVOKED",
   "STAFF_REMOVED",
   "WAITLIST_ENTRY_DELETED",
+  "CLINIC_CONTACT_UPDATED",
 ] as const satisfies readonly AuditAction[];
 
 /** Order of the entity type filter. */
@@ -31,6 +32,7 @@ export const AUDIT_ENTITY_TYPES = [
   "STAFF_INVITATION",
   "USER",
   "WAITLIST_ENTRY",
+  "CLINIC",
 ] as const;
 
 /** Own keys only: a raw value could be named like an Object.prototype member. */
@@ -63,6 +65,7 @@ const TONES: Record<AuditAction, AuditTone> = {
   SERVICE_PRICE_CHANGED: "warning",
   SERVICE_DELETED: "danger",
   WAITLIST_ENTRY_DELETED: "danger",
+  CLINIC_CONTACT_UPDATED: "neutral",
 };
 
 export function auditActionTone(action: AuditLogItem["action"]): AuditTone {

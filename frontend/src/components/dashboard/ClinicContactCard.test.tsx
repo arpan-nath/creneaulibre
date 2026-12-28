@@ -77,6 +77,36 @@ it("lets the owner save, and updates the session", async () => {
   ).toBeVisible();
 });
 
+it.each([
+  ["the phone", phone, "514", { phone: "514" }],
+  ["the address", address, "1, rue Roy", { address: "1, rue Roy" }],
+  ["a cleared address", address, "", { address: null }],
+])("only sends %s when it alone changed", async (_, input, value, body) => {
+  vi.mocked(updateClinicContact).mockResolvedValue({
+    clinicId: 1,
+    address: null,
+    phone: null,
+  });
+  renderCard({});
+  fireEvent.change(input(), { target: { value } });
+  await save();
+  // Strict: an undefined field would not count as absent.
+  expect(vi.mocked(updateClinicContact).mock.calls[0][1]).toStrictEqual(body);
+});
+
+it("does not call the API when nothing changed", async () => {
+  renderCard({});
+  fireEvent.change(address(), { target: { value: " 12, rue Masson  " } });
+  fireEvent.change(phone(), { target: { value: "  " } });
+  await save();
+  expect(updateClinicContact).not.toHaveBeenCalled();
+  expect(updateSessionContact).not.toHaveBeenCalled();
+  expect(screen.getByText("Les coordonnées sont enregistrées.")).toBeVisible();
+  // The drafts are gone.
+  expect(address()).toHaveValue("12, rue Masson");
+  expect(phone()).toHaveValue("");
+});
+
 it("refuses control characters before sending", async () => {
   renderCard({});
   fireEvent.change(address(), { target: { value: "12\true Masson" } });

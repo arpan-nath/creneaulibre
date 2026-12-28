@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { updateClinicContact } from "@/lib/api";
 import { updateSessionContact } from "@/lib/session";
+import type { ClinicContactRequest } from "@/types/api";
 import { FormAlert, FormStatus, TextField } from "../fields";
 import { card, primaryButton, sectionTitle } from "../styles";
 import {
@@ -16,6 +17,7 @@ import {
 
 type ContactProps = Pick<PanelProps, "session" | "onError">;
 type Field = "address" | "phone";
+const FIELDS: readonly Field[] = ["address", "phone"];
 
 /** Address and phone of the clinic. Only its owner can change them. */
 export function ClinicContactCard({ session, onError }: ContactProps) {
@@ -55,6 +57,9 @@ export function ClinicContactCard({ session, onError }: ContactProps) {
 /** Refused by the API, even at the ends of the value. */
 const CONTROL = /\p{Cc}/u;
 
+/** As stored by the API: trimmed, null when blank. */
+const normalize = (value: string | null) => value?.trim() || null;
+
 function ContactForm({ session, onError }: ContactProps) {
   const { t } = useLanguage();
   const d = t.dashboard;
@@ -92,7 +97,7 @@ function ContactForm({ session, onError }: ContactProps) {
     void run(async () => {
       setFormError(null);
       setSaved(false);
-      const invalid = (["address", "phone"] as const).filter((name) =>
+      const invalid = FIELDS.filter((name) =>
         CONTROL.test(values[name]),
       );
       setErrors(
@@ -103,11 +108,18 @@ function ContactForm({ session, onError }: ContactProps) {
         return;
       }
       try {
-        const contact = await updateClinicContact(session.clinicId, {
-          address: values.address.trim() || null,
-          phone: values.phone.trim() || null,
-        });
-        updateSessionContact(contact);
+        // Only what changed: an absent field is left as it is, so this cannot
+        // undo a change made elsewhere to the other one.
+        const changes: ClinicContactRequest = {};
+        for (const name of FIELDS) {
+          const value = normalize(values[name]);
+          if (value !== normalize(session[name])) changes[name] = value;
+        }
+        if (Object.keys(changes).length > 0) {
+          updateSessionContact(
+            await updateClinicContact(session.clinicId, changes),
+          );
+        }
         setDraft({});
         setSaved(true);
       } catch (error) {

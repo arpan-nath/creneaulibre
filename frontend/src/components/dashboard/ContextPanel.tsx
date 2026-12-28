@@ -2,11 +2,11 @@
 
 import {
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
   useSyncExternalStore,
-  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
@@ -96,33 +96,65 @@ export function ContextPanel({
     if (!busy) onClose();
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (!modal) return;
+  const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    const panel = panelRef.current;
+    if (!panel || event.defaultPrevented) return;
     if (event.key === "Escape") {
       event.preventDefault();
       close();
       return;
     }
     if (event.key !== "Tab") return;
-    // Keeps the focus inside the dialog.
-    const targets = event.currentTarget.querySelectorAll<HTMLElement>(
+    // Keeps the focus inside the dialog, or brings it back.
+    const targets = panel.querySelectorAll<HTMLElement>(
       ":is(a[href], button, input, select, textarea):not(:disabled)",
     );
     const first = targets[0];
     const last = targets[targets.length - 1];
     const active = document.activeElement;
-    if (!first) event.preventDefault();
-    else if (
+    const outside = !panel.contains(active);
+    if (!first) {
+      event.preventDefault();
+      panel.focus();
+    } else if (
       event.shiftKey &&
-      (active === first || active === event.currentTarget)
+      (outside || active === first || active === panel)
     ) {
       event.preventDefault();
       last.focus();
-    } else if (!event.shiftKey && active === last) {
+    } else if (!event.shiftKey && (outside || active === last)) {
       event.preventDefault();
       first.focus();
     }
-  }
+  });
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!locked || !panel) return;
+    // On the document: the keys must work even if the focus was lost.
+    const onKeyDown = (event: KeyboardEvent) => handleKeyDown(event);
+    document.addEventListener("keydown", onKeyDown);
+    // Removing or disabling the focused element drops the focus silently.
+    const observer = new MutationObserver(() => {
+      const active = document.activeElement;
+      if (
+        !active ||
+        active === document.body ||
+        (panel.contains(active) && active.matches(":disabled"))
+      ) {
+        panel.focus({ preventScroll: true });
+      }
+    });
+    observer.observe(panel, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ["disabled"],
+    });
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      observer.disconnect();
+    };
+  }, [locked]);
 
   return (
     <div
@@ -146,7 +178,6 @@ export function ContextPanel({
         aria-modal={modal || undefined}
         aria-labelledby={titleId}
         tabIndex={-1}
-        onKeyDown={handleKeyDown}
         className={`overflow-y-auto overscroll-contain bg-white shadow-lifted outline-none ${
           modal
             ? "relative max-h-[88dvh] rounded-t-2xl px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
