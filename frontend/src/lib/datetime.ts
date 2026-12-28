@@ -64,6 +64,21 @@ export function formatTimeRange(
   return `${start} – ${format(endIso, lang, TIME)}`;
 }
 
+/** Day without the year, ex. "mardi 29 décembre" or "Tuesday, December 29". */
+export function formatDay(iso: IsoDateString, lang: Lang): string {
+  return format(iso, lang, { ...DATE, year: undefined });
+}
+
+/** Time without its zone, ex. "8 h 30" or "8:30 a.m.". */
+export function formatTime(iso: IsoDateString, lang: Lang): string {
+  return format(iso, lang, { ...TIME, timeZoneName: undefined });
+}
+
+/** Time with its zone, ex. "9 h 30 HNE" or "9:30 a.m. EST". */
+export function formatZonedTime(iso: IsoDateString, lang: Lang): string {
+  return format(iso, lang, TIME);
+}
+
 /** Date abrégée et heures, ex. « ven. 15 janv. 2027, 9 h 30 – 10 h 00 HNE ». */
 export function formatCompactRange(
   startIso: IsoDateString,
@@ -90,6 +105,26 @@ export function formatDuration(totalSeconds: number): string {
   if (hours > 0) return `${hours}\u00a0h\u00a0${pad(minutes)}\u00a0min`;
   if (minutes > 0) return `${minutes}\u00a0min\u00a0${pad(seconds)}\u00a0s`;
   return `${seconds}\u00a0s`;
+}
+
+/**
+ * Length of an appointment, ex. "45 min", "1 h" or "1 h 30 min", written the
+ * same way in both languages. Null when the dates give no sensible length.
+ */
+export function formatAppointmentLength(
+  startIso: IsoDateString,
+  endIso: IsoDateString,
+): string | null {
+  const total = Math.round((Date.parse(endIso) - Date.parse(startIso)) / 60_000);
+  if (!(total > 0 && total < 24 * 60)) return null;
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
+  return [
+    hours > 0 && `${hours}\u00a0h`,
+    minutes > 0 && `${minutes}\u00a0min`,
+  ]
+    .filter(Boolean)
+    .join("\u00a0");
 }
 
 const WALL_CLOCK = new Intl.DateTimeFormat("en-US", {

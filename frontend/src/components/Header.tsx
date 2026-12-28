@@ -4,9 +4,32 @@ import Link from "next/link";
 import { LANGS } from "@/i18n/dictionaries";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { useSession } from "@/lib/session";
+import { usePatientClinicName } from "./PatientClinicProvider";
 
-export function Header() {
-  const { lang, setLang, t } = useLanguage();
+/** No link on purpose: nothing should lead a patient away from the page. */
+export function PatientHeader() {
+  const clinicName = usePatientClinicName();
+
+  return (
+    <header className="border-b border-stone-200 bg-white print:hidden">
+      <div className="mx-auto flex min-h-16 max-w-6xl items-center justify-between gap-3 py-2 pr-3 pl-5 sm:px-6">
+        {clinicName ? (
+          <p className="min-w-0 text-[0.9375rem] leading-tight font-semibold break-words text-stone-900">
+            {clinicName}
+          </p>
+        ) : (
+          <p className="text-[0.9375rem] font-semibold tracking-tight text-stone-600">
+            CréneauLibre
+          </p>
+        )}
+        <LanguageToggle />
+      </div>
+    </header>
+  );
+}
+
+export function SiteHeader() {
+  const { t } = useLanguage();
   const signedIn = useSession().status === "authenticated";
 
   return (
@@ -43,27 +66,35 @@ export function Header() {
           >
             {signedIn ? t.header.dashboard : t.header.login}
           </Link>
-          <div
-            role="group"
-            aria-label={t.header.language}
-            className="flex shrink-0 rounded-xl bg-stone-100 p-0.5"
-          >
-            {LANGS.map((code) => (
-              <button
-                key={code}
-                type="button"
-                lang={code}
-                aria-label={code === "fr" ? "FR, français" : "EN, English"}
-                aria-pressed={lang === code}
-                onClick={() => setLang(code)}
-                className="min-h-11 min-w-11 rounded-[0.625rem] text-sm font-semibold text-stone-600 transition-colors hover:text-stone-900 aria-pressed:bg-white aria-pressed:text-teal-800 aria-pressed:shadow-button"
-              >
-                {code.toUpperCase()}
-              </button>
-            ))}
-          </div>
+          <LanguageToggle />
         </div>
       </div>
     </header>
+  );
+}
+
+function LanguageToggle() {
+  const { lang, setLang, t } = useLanguage();
+
+  return (
+    <div
+      role="group"
+      aria-label={t.header.language}
+      className="flex shrink-0 rounded-xl bg-stone-100 p-0.5"
+    >
+      {LANGS.map((code) => (
+        <button
+          key={code}
+          type="button"
+          lang={code}
+          aria-label={code === "fr" ? "FR, français" : "EN, English"}
+          aria-pressed={lang === code}
+          onClick={() => setLang(code)}
+          className="min-h-11 min-w-11 rounded-[0.625rem] text-sm font-semibold text-stone-600 transition-colors hover:text-stone-900 aria-pressed:bg-white aria-pressed:text-teal-800 aria-pressed:shadow-button"
+        >
+          {code.toUpperCase()}
+        </button>
+      ))}
+    </div>
   );
 }
