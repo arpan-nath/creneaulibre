@@ -121,6 +121,12 @@ class CancelPreviewApiTest extends ApiTestSupport {
         jdbc.update("DELETE FROM slot_offers WHERE slot_id = ?", elsewhere.getId());
         postAs(owner.token(), owner.path("/slots/" + slot.getId() + "/cancel"), null).andExpect(status().isOk())
                 .andExpect(jsonPath("$.offersSent").value(1));
+        assertThat(jdbc.queryForList("""
+                SELECT e.id, e.patient_name FROM slot_offers o JOIN waitlist_entries e ON e.id = o.waitlist_entry_id
+                WHERE o.slot_id = ? AND o.id <> ?""", slot.getId(), known.getId()))
+                .singleElement().satisfies(notified -> assertThat(notified)
+                        .containsEntry("id", other.getWaitlistEntry().getId())
+                        .containsEntry("patient_name", "Offered another slot"));
     }
 
     @ParameterizedTest

@@ -17,7 +17,7 @@ Standard codes:
 - `403`: `FORBIDDEN`
 - `404`: `NOT_FOUND`, `OFFER_NOT_FOUND`, `SERVICE_NOT_FOUND`
 - `405`: `METHOD_NOT_ALLOWED`
-- `409`: `CONFLICT`, `EMAIL_ALREADY_EXISTS`, `CLINIC_SLUG_EXISTS`, `SLOT_ALREADY_CLAIMED`, `WAITLIST_ENTRY_INELIGIBLE`, `WAITLIST_ALREADY_JOINED`, `SLOT_NOT_BOOKED`, `SUBSCRIPTION_ALREADY_ACTIVE`, `INVITATION_ALREADY_PENDING`, `INVITATION_ALREADY_USED`
+- `409`: `CONFLICT`, `EMAIL_ALREADY_EXISTS`, `CLINIC_SLUG_EXISTS`, `SLOT_ALREADY_CLAIMED`, `OFFER_NOT_CLAIMED`, `WAITLIST_ENTRY_INELIGIBLE`, `WAITLIST_ALREADY_JOINED`, `SLOT_NOT_BOOKED`, `SUBSCRIPTION_ALREADY_ACTIVE`, `INVITATION_ALREADY_PENDING`, `INVITATION_ALREADY_USED`
 - `410`: `OFFER_EXPIRED`, `INVITATION_EXPIRED`
 - `429`: `TOO_MANY_REQUESTS` (with `Retry-After` header in seconds)
 - `502`: `BILLING_PROVIDER_ERROR`
@@ -81,6 +81,7 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
 - `POST /api/clinics/{clinicId}/slots/{slotId}/cancel`
   - **Subscription check**: requires `ACTIVE` subscription or `TRIALING` with `trialEndsAt > now`; otherwise returns `402 SUBSCRIPTION_REQUIRED`.
   - Transitions the slot from `BOOKED` to `OPEN`, creates `PENDING` `slot_offers` (default 30 min TTL) for matching `WAITING` waitlist entries (`clinic_id` + `service_id`), and transitions those entries to `NOTIFIED`.
+  - Patients who already received an offer for this slot, whatever the status of that offer, are excluded: same behaviour as `cancel-preview` below.
   - Dispatches SMS/email notifications **after transaction commit** (`AFTER_COMMIT`).
   - `200 OK` -> `{ "slot": SlotDto, "offersSent": 5 }`
 - `GET /api/clinics/{clinicId}/slots/{slotId}/cancel-preview`
@@ -210,6 +211,7 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
     - a field **absent** from the JSON is left unchanged;
     - a field that is `null`, or blank once trimmed, is cleared (`null`);
     - any other value is trimmed, then stored.
+  - Control characters (`\r`, `\n`, tab, `\u0000`, DEL and any other `\p{Cc}`) are refused in both fields, with `400 VALIDATION_ERROR` and nothing changed. This is checked on the value as received, before trimming: a leading or trailing line break is refused, not trimmed.
   - Validation, after trimming (`400 VALIDATION_ERROR` otherwise, and nothing is changed): `address` max 255 characters, `phone` max 40 characters. The format of the phone is free.
   - `200 OK` -> `{ "clinicId": 1, "address": "12, rue Masson, Montréal (QC)", "phone": "514-555-0123" }`, with the values stored after the update.
   - `401 UNAUTHORIZED` without a valid session; `403 FORBIDDEN` for `STAFF` and on foreign `{clinicId}`.

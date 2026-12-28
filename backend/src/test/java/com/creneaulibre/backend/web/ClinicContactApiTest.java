@@ -38,7 +38,7 @@ class ClinicContactApiTest extends ApiTestSupport {
 
     @Test
     void theOwnerSetsTheContactInfoShownEverywhere() throws Exception {
-        update("{\"address\": \"  " + ADDRESS + " \", \"phone\": \"\\t" + PHONE + "\\n\"}")
+        update("{\"address\": \"  " + ADDRESS + " \", \"phone\": \" " + PHONE + "  \"}")
                 .andExpect(status().isOk())
                 .andExpect(content().json("""
                         {"clinicId": %d, "address": "%s", "phone": "%s"}
@@ -65,7 +65,7 @@ class ClinicContactApiTest extends ApiTestSupport {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"null", "\"\"", "\"  \\n \""})
+    @ValueSource(strings = {"null", "\"\"", "\"   \""})
     void aNullOrBlankFieldIsCleared(String value) throws Exception {
         update(BOTH).andExpect(status().isOk());
 
@@ -98,6 +98,47 @@ class ClinicContactApiTest extends ApiTestSupport {
 
         assertStored(ADDRESS, PHONE);
         assertThat(logs()).isEmpty();
+    }
+
+    /** At the start and at the end too: such a character is refused, not trimmed. Alone, it does not clear the field. */
+    @ParameterizedTest
+    @ValueSource(ints = {0x00, 0x01, '\t', '\n', 0x0B, '\r', 0x1B, 0x1F, 0x7F, 0x80, 0x85, 0x9F})
+    void aControlCharacterIsRefusedAndNothingChanges(int codePoint) throws Exception {
+        update(BOTH).andExpect(status().isOk());
+        jdbc.update("DELETE FROM audit_logs");
+        String control = Character.toString(codePoint);
+
+        for (String value : List.of(control + "123", "12" + control + "3", "123" + control, control,
+                " " + control + " ")) {
+            for (String field : List.of("address", "phone")) {
+                update(json.writeValueAsString(Map.of(field, value))).andExpect(error(400, "VALIDATION_ERROR"));
+            }
+        }
+
+        assertStored(ADDRESS, PHONE);
+        assertThat(logs()).isEmpty();
+    }
+
+    @Test
+    void aValidFieldIsNotStoredWhenTheOtherOneIsRefused() throws Exception {
+        update(BOTH).andExpect(status().isOk());
+
+        update(body("1, rue Neuve", "450-555-0100\\n")).andExpect(error(400, "VALIDATION_ERROR"));
+        update(body("1, rue Neuve\\r\\n", "450-555-0100")).andExpect(error(400, "VALIDATION_ERROR"));
+
+        assertStored(ADDRESS, PHONE);
+    }
+
+    @Test
+    void accentsAndPunctuationAreAccepted() throws Exception {
+        String address = "12-A, rue de l'Église (3e étage) #4 / Bât. C + à côté; Forêt-Façade, Noël: «où» & \"Œuvre\"";
+        String phone = "+1 (514) 555-0123, #45 / p.6";
+
+        update(json.writeValueAsString(Map.of("address", address, "phone", phone))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.address").value(address))
+                .andExpect(jsonPath("$.phone").value(phone));
+
+        assertStored(address, phone);
     }
 
     @Test

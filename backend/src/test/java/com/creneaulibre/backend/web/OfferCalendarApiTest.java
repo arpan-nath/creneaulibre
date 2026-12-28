@@ -8,9 +8,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.creneaulibre.backend.TestData;
+import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.OfferStatus;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.SlotStatus;
+import com.creneaulibre.backend.repository.ClinicRepository;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.stream.IntStream;
@@ -30,6 +32,9 @@ class OfferCalendarApiTest extends ApiTestSupport {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private ClinicRepository clinics;
 
     @Test
     void theClaimedAppointmentCanBeDownloaded() throws Exception {
@@ -88,6 +93,25 @@ class OfferCalendarApiTest extends ApiTestSupport {
         assertThat(lines).contains("LOCATION:12\\, rue Masson\\; bureau 3\\nMontréal \\\\ QC");
         assertThat(lines.indexOf("BEGIN:VEVENT")).isLessThan(indexOfLocation(lines));
         assertThat(lines.indexOf("END:VEVENT")).isGreaterThan(indexOfLocation(lines));
+    }
+
+    /** Stored without the validation of the API, which refuses line breaks: the calendar must be safe on its own. */
+    @Test
+    void anAddressCannotInjectALine() throws Exception {
+        SlotOffer offer = claimedOffer();
+        Clinic clinic = clinics.findById(offer.getSlot().getClinic().getId()).orElseThrow();
+        String address = "12 rue Masson\r\nATTENDEE:mailto:evil@example.com";
+        clinic.updateContact(address, null);
+        clinics.saveAndFlush(clinic);
+        assertThat(jdbc.queryForObject("SELECT address FROM clinics WHERE id = ?", String.class, clinic.getId()))
+                .isEqualTo(address);
+
+        String ics = download(offer);
+
+        assertThat(ics.replace("\r\n", "")).doesNotContain("\r", "\n");
+        assertThat(ics.split("\r\n")).noneMatch(line -> line.startsWith("ATTENDEE"));
+        assertThat(unfold(ics)).noneMatch(line -> line.startsWith("ATTENDEE"))
+                .contains("LOCATION:12 rue Masson\\nATTENDEE:mailto:evil@example.com");
     }
 
     @Test
