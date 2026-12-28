@@ -206,6 +206,19 @@ describe("formatAuditDetails, metadata written by the backend", () => {
       "Service n° 4 · Prévenu",
       "Service #4 · Notified",
     ],
+    [
+      "CLINIC_CONTACT_UPDATED",
+      { addressSet: true, phoneSet: false, fieldsChanged: ["phone"] },
+      "—",
+      "—",
+    ],
+    // Never sent by the backend, and never shown if it were.
+    [
+      "CLINIC_CONTACT_UPDATED",
+      { address: "12, rue Masson", phone: "514-555-0123" },
+      "—",
+      "—",
+    ],
   ])("summarizes %s %j", (action, metadata, fr, en) => {
     expect(details(action, metadata, "fr")).toBe(fr);
     expect(details(action, metadata, "en")).toBe(en);
@@ -238,6 +251,7 @@ describe("formatAuditDetails, metadata written by the backend", () => {
 describe("labels", () => {
   it("offers the entity types of the backend as filters", () => {
     expect([...AUDIT_ENTITY_TYPES].sort()).toEqual([
+      "CLINIC",
       "SERVICE",
       "SLOT",
       "STAFF_INVITATION",
@@ -260,12 +274,16 @@ describe("labels", () => {
     SERVICE_PRICE_CHANGED: ["Prix modifié", "Price changed"],
     SERVICE_DELETED: ["Service supprimé", "Service deleted"],
     WAITLIST_ENTRY_DELETED: ["Inscription supprimée", "Waitlist entry deleted"],
+    CLINIC_CONTACT_UPDATED: [
+      "Coordonnées de la clinique modifiées",
+      "Clinic contact details updated",
+    ],
   };
 
   const NOT_EMITTED = ["SLOT_UPDATED", "SLOT_DELETED", "SERVICE_DELETED"];
 
-  it("offers the 10 actions of the backend as filters", () => {
-    expect(AUDIT_ACTIONS).toHaveLength(10);
+  it("offers the 11 actions of the backend as filters", () => {
+    expect(AUDIT_ACTIONS).toHaveLength(11);
     expect([...AUDIT_ACTIONS].sort()).toEqual(
       Object.keys(LABELS)
         .filter((action) => !NOT_EMITTED.includes(action))
@@ -286,6 +304,12 @@ describe("labels", () => {
     expect(auditActionLabel(action, "en")).toBe(en);
   });
 
+  it("gives a contact update the tone of the other updates", () => {
+    expect(auditActionTone("CLINIC_CONTACT_UPDATED")).toBe(
+      auditActionTone("SERVICE_UPDATED"),
+    );
+  });
+
   it("shows an unknown action as is, in a muted tone", () => {
     for (const action of ["CLINIC_RENAMED", "constructor"]) {
       expect(auditActionLabel(action, "fr")).toBe(action);
@@ -297,8 +321,11 @@ describe("labels", () => {
     const slot = { entityType: "SLOT", entityId: 12 };
     expect(formatAuditEntity(slot, "fr")).toBe("Créneau #12");
     expect(formatAuditEntity({ ...slot, entityId: null }, "en")).toBe("Slot");
-    expect(formatAuditEntity({ ...slot, entityType: "CLINIC" }, "fr")).toBe(
-      "CLINIC #12",
+    const clinic = { ...slot, entityType: "CLINIC" };
+    expect(formatAuditEntity(clinic, "fr")).toBe("Clinique #12");
+    expect(formatAuditEntity(clinic, "en")).toBe("Clinic #12");
+    expect(formatAuditEntity({ ...slot, entityType: "INVOICE" }, "fr")).toBe(
+      "INVOICE #12",
     );
   });
 });

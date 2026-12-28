@@ -1,23 +1,27 @@
 "use client";
 
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { ApiError, isRateLimited, listSlotOffers } from "@/lib/api";
-import { formatDateTime } from "@/lib/datetime";
-import type { OfferStatus, SlotOfferDto } from "@/types/api";
+import { formatDateTime, formatDuration } from "@/lib/datetime";
+import { useOfferPolling } from "@/lib/useOfferPolling";
+import { useRemainingSeconds } from "@/lib/useRemainingSeconds";
+import type { OfferStatus, SlotDto, SlotOfferDto } from "@/types/api";
 import { FormAlert } from "../fields";
 import { secondaryButton } from "../styles";
 import { ShareLink } from "./ShareLink";
 import {
   Badge,
-  CHANNELS,
+  CHANNEL_BADGES,
   fill,
+  isAccessDenied,
   isAuthError,
-  isForbidden,
+  stack,
   type BadgeTone,
   type MessageKey,
   type PanelProps,
 } from "./shared";
+import { SlotSummary } from "./SlotSummary";
 
 const STATUSES: Record<OfferStatus, { label: MessageKey; tone: BadgeTone }> = {
   PENDING: { label: "offerPending", tone: "warning" },
@@ -34,15 +38,17 @@ interface Result {
 }
 
 interface SlotOffersProps extends Pick<PanelProps, "session" | "onError"> {
-  slotId: number;
+  slot: SlotDto;
+  serviceName: string;
   /** Change quand les offres doivent être relues. */
   version: number;
 }
 
-/** Offres d'un créneau, lues à l'affichage du composant. */
+/** Offers of a slot, read when shown, then regularly while one is active. */
 export function SlotOffers({
   session: { clinicId },
-  slotId,
+  slot,
+  serviceName,
   version,
   onError,
 }: SlotOffersProps) {
@@ -50,15 +56,23 @@ export function SlotOffers({
   const d = t.dashboard;
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
-  const request = `${version}-${attempt}`;
+  /** Read refused with a 401 or 403: polling waits for the next one. */
+  const [deniedRequest, setDeniedRequest] = useState<string | null>(null);
+  /** Order of the reads, so that a late answer never replaces a newer one. */
+  const startedRef = useRef(0);
+  const appliedRef = useRef(0);
+  // A slot that was just claimed or expired has changed its offers too.
+  const request = `${slot.status}-${version}-${attempt}`;
   const loading = result?.request !== request;
+  const offers = result?.offers ?? [];
+  const pending = offers.filter(({ status }) => status === "PENDING");
 
   /**
    * onError relit le tableau de bord après un échec incertain, donc aussi ces
    * offres : l'appeler ici pour une panne réseau créerait une boucle.
    */
   const toMessage = useEffectEvent((error: unknown): MessageKey => {
-    if (isAuthError(error) || isForbidden(error)) return onError(error);
+    if (isAccessDenied(error)) return onError(error);
     if (isRateLimited(error)) return "errorRateLimited";
     return error instanceof ApiError && error.status === 404
       ? "offersNotFound"
@@ -68,13 +82,17 @@ export function SlotOffers({
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    listSlotOffers(clinicId, slotId, signal).then(
-      (offers) => {
-        if (!signal.aborted) setResult({ request, offers, error: null });
+    const order = ++startedRef.current;
+    listSlotOffers(clinicId, slot.id, signal).then(
+      (next) => {
+        if (signal.aborted || order < appliedRef.current) return;
+        appliedRef.current = order;
+        setResult({ request, offers: next, error: null });
       },
       (error: unknown) => {
-        if (signal.aborted) return;
+        if (signal.aborted || order < appliedRef.current) return;
         const message = toMessage(error);
+        if (isAccessDenied(error)) setDeniedRequest(request);
         // Une relecture ratée n'efface pas les offres déjà affichées.
         setResult((current) => ({
           request,
@@ -84,35 +102,95 @@ export function SlotOffers({
       },
     );
     return () => controller.abort();
-  }, [clinicId, slotId, request]);
+  }, [clinicId, slot.id, request]);
+
+  useOfferPolling(
+    deniedRequest !== request &&
+      (slot.status === "OPEN" || pending.length > 0),
+    async (signal) => {
+      const order = ++startedRef.current;
+      try {
+        const next = await listSlotOffers(clinicId, slot.id, signal);
+        if (signal.aborted || order < appliedRef.current) return;
+        appliedRef.current = order;
+        setResult({ request, offers: next, error: null });
+      } catch (error) {
+        // Otherwise silent: the next poll is a new attempt.
+        if (signal.aborted || !isAccessDenied(error)) return;
+        setDeniedRequest(request);
+        if (isAuthError(error)) onError(error);
+      }
+    },
+  );
 
   const error = loading ? null : result.error;
+  // Quiet when reading again what is already on screen.
+  const announceLoading = loading && (!result || result.error !== null);
+  // The offers of a wave expire together: the last one ends the wait.
+  const deadline = pending.reduce<string | null>(
+    (latest, { expiresAt }) =>
+      latest === null || Date.parse(expiresAt) > Date.parse(latest)
+        ? expiresAt
+        : latest,
+    null,
+  );
 
   return (
-    <div className="mt-3 border-t border-stone-200 pt-3">
+    <div className={stack}>
+      <div className="rounded-xl bg-teal-900 p-4 text-white">
+        {deadline && <Countdown deadline={deadline} />}
+        <SlotSummary slot={slot} serviceName={serviceName} />
+      </div>
       <p role="status" className="text-sm text-stone-700">
-        {loading && d.offersLoading}
-        {!loading && !error && result.offers.length === 0 && d.offersEmpty}
+        {announceLoading && d.offersLoading}
+        {!announceLoading && !error && offers.length === 0 && d.offersEmpty}
       </p>
       <FormAlert message={error && d[error]} />
+      {error && (
+        <button
+          type="button"
+          onClick={() => setAttempt((current) => current + 1)}
+          className={`${secondaryButton} w-full`}
+        >
+          {d.retry}
+        </button>
+      )}
       {/* Les offres connues restent affichées pendant une relecture ou après
           son échec. */}
-      {result && result.offers.length > 0 && (
-        <ul className="divide-y divide-stone-200">
-          {result.offers.map((offer) => (
-            <OfferItem key={offer.id} offer={offer} />
-          ))}
-        </ul>
+      {offers.length > 0 && (
+        <section aria-labelledby="slot-offers-title">
+          <h3 id="slot-offers-title" className="font-semibold">
+            {d.offerRecipients}
+          </h3>
+          <ul className="divide-y divide-stone-200">
+            {offers.map((offer) => (
+              <OfferItem key={offer.id} offer={offer} />
+            ))}
+          </ul>
+        </section>
       )}
-      <button
-        type="button"
-        disabled={loading}
-        onClick={() => setAttempt((current) => current + 1)}
-        className={`${secondaryButton} mt-3 w-full sm:w-auto`}
-      >
-        {error ? d.retry : d.offersRefresh}
-      </button>
     </div>
+  );
+}
+
+function Countdown({ deadline }: { deadline: string }) {
+  const { t } = useLanguage();
+  const d = t.dashboard;
+  const remaining = useRemainingSeconds(deadline);
+  if (remaining === null) return null;
+  return (
+    <p role="timer" className="mb-3 border-b border-teal-700 pb-3">
+      {remaining > 0 ? (
+        <>
+          <span className="block text-3xl font-bold tracking-tight tabular-nums">
+            {formatDuration(remaining)}
+          </span>
+          <span className="text-sm text-teal-50">{d.offerTimeLeft}</span>
+        </>
+      ) : (
+        <span className="text-sm text-teal-50">{d.offerExpiring}</span>
+      )}
+    </p>
   );
 }
 
@@ -155,16 +233,11 @@ function OfferItem({ offer }: { offer: SlotOfferDto }) {
         <p className="min-w-0 font-semibold break-words">{offer.patientName}</p>
         <Badge tone={status.tone} label={d[status.label]} />
       </div>
-      <p className="mt-1 text-sm text-stone-700">
-        {fill(d.channelSummary, { channel: d[CHANNELS[offer.notifyChannel]] })}
+      <p className="mt-1.5">
+        <Badge tone="muted" label={d[CHANNEL_BADGES[offer.notifyChannel]]} />
       </p>
-      <p className="mt-1 text-sm text-stone-700 tabular-nums">
+      <p className="mt-1.5 text-sm text-stone-700 tabular-nums">
         {fill(d.offerSentAt, { date: formatDateTime(offer.sentAt, lang) })}
-      </p>
-      <p className="mt-1 text-sm text-stone-700 tabular-nums">
-        {fill(d.offerExpiresAt, {
-          date: formatDateTime(offer.expiresAt, lang),
-        })}
       </p>
       {/* Le lien ne sert que tant que l'offre peut être acceptée. */}
       {offer.status === "PENDING" && (
@@ -173,6 +246,7 @@ function OfferItem({ offer }: { offer: SlotOfferDto }) {
           resolve={(origin) => resolveClaimUrl(offer, origin)}
           target={offer.patientName}
           label={d.offerLink}
+          canOpen={false}
         />
       )}
     </li>

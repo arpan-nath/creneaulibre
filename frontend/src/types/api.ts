@@ -51,6 +51,9 @@ export interface MeResponse {
   subscriptionPlan: SubscriptionPlan;
   subscriptionStatus: SubscriptionStatus;
   trialEndsAt: IsoDateString | null;
+  /** Contact details of the clinic, null when not provided (section 13). */
+  address: string | null;
+  phone: string | null;
 }
 
 // 3. Services
@@ -92,6 +95,23 @@ export interface CreateSlotRequest {
 export interface CancelSlotResponse {
   slot: SlotDto;
   offersSent: number;
+}
+
+export interface CancelPreviewRecipientDto {
+  waitlistEntryId: number;
+  patientName: string;
+  channel: NotifyChannel;
+}
+
+/** Who a cancellation would notify if it was made now. */
+export interface CancelPreviewResponse {
+  slotId: number;
+  serviceId: number;
+  serviceName: string;
+  /** Size of the later waves only: a cancellation notifies everyone eligible. */
+  waveSize: number;
+  totalEligible: number;
+  recipients: CancelPreviewRecipientDto[];
 }
 
 /** Offre vue par la clinique ; la version publique est PublicOfferResponse. */
@@ -300,7 +320,8 @@ export type AuditAction =
   | "SERVICE_UPDATED"
   | "SERVICE_PRICE_CHANGED"
   | "SERVICE_DELETED"
-  | "WAITLIST_ENTRY_DELETED";
+  | "WAITLIST_ENTRY_DELETED"
+  | "CLINIC_CONTACT_UPDATED";
 
 export interface AuditLogItem {
   id: number;
@@ -335,6 +356,19 @@ export interface AuditLogParams {
   /** Zero-based. */
   page?: number;
   size?: number;
+}
+
+// 13. Clinic contact details (OWNER only)
+/** An absent field is left unchanged, a null or blank one is cleared. */
+export interface ClinicContactRequest {
+  address?: string | null;
+  phone?: string | null;
+}
+
+export interface ClinicContactResponse {
+  clinicId: number;
+  address: string | null;
+  phone: string | null;
 }
 
 // Erreurs

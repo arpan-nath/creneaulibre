@@ -9,10 +9,13 @@ import type {
   CalendarFeedDto,
   CalendarImportIcsRequest,
   CalendarImportIcsResponse,
+  CancelPreviewResponse,
   CancelSlotResponse,
   CheckoutSessionRequest,
   CheckoutSessionResponse,
   ClaimOfferResponse,
+  ClinicContactRequest,
+  ClinicContactResponse,
   CreateServiceRequest,
   CreateSlotRequest,
   CreateStaffInvitationRequest,
@@ -68,7 +71,7 @@ export function isRateLimited(error: unknown): boolean {
 }
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "DELETE";
+  method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
   /** The contract defines no body for this response (204). */
   emptyResponse?: boolean;
@@ -199,7 +202,12 @@ export async function getMe(signal?: AbortSignal): Promise<MeResponse> {
   });
   // An API older than v1.5 sends no role: its only users are owners. The role
   // only adapts the interface, the API enforces the permissions.
-  return { ...me, role: me.role === "STAFF" ? "STAFF" : "OWNER" };
+  return {
+    ...me,
+    role: me.role === "STAFF" ? "STAFF" : "OWNER",
+    address: me.address ?? null,
+    phone: me.phone ?? null,
+  };
 }
 
 export function logout(signal?: AbortSignal): Promise<void> {
@@ -305,6 +313,18 @@ export function cancelSlot(
 ): Promise<CancelSlotResponse> {
   return request(`/clinics/${clinicId}/slots/${slotId}/cancel`, {
     method: "POST",
+    signal,
+  });
+}
+
+/** Read-only: tells who cancelSlot() would notify. */
+export function getCancelPreview(
+  clinicId: number,
+  slotId: number,
+  signal?: AbortSignal,
+): Promise<CancelPreviewResponse> {
+  return request(`/clinics/${clinicId}/slots/${slotId}/cancel-preview`, {
+    cache: "no-store",
     signal,
   });
 }
@@ -478,6 +498,19 @@ export function importCalendarIcs(
 ): Promise<CalendarImportIcsResponse> {
   return request(`/clinics/${clinicId}/calendar/import-ics`, {
     method: "POST",
+    body,
+    signal,
+  });
+}
+
+// Clinic contact details (session cookie, OWNER only: 403 for STAFF)
+export function updateClinicContact(
+  clinicId: number,
+  body: ClinicContactRequest,
+  signal?: AbortSignal,
+): Promise<ClinicContactResponse> {
+  return request(`/clinics/${clinicId}/contact`, {
+    method: "PATCH",
     body,
     signal,
   });

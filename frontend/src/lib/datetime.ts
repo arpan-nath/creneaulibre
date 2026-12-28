@@ -127,6 +127,32 @@ export function formatAppointmentLength(
     .join("\u00a0");
 }
 
+/** Short weekday of a calendar day, ex. "mar." or "Tue". */
+export function formatWeekday(day: string, lang: Lang): string {
+  return format(midday(day), lang, { weekday: "short" });
+}
+
+/** Calendar day in full, with its year only if asked: "Mardi 29 décembre". */
+export function formatCalendarDay(
+  day: string,
+  lang: Lang,
+  withYear = false,
+): string {
+  const text = (withYear ? formatDate : formatDay)(midday(day), lang);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Ex. "28 déc. – 3 janv. 2027", from the Monday of the week. */
+export function formatWeek(monday: string, lang: Lang): string {
+  const day: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" };
+  const start = format(midday(monday), lang, day);
+  const end = format(midday(addDays(monday, 6)), lang, {
+    ...day,
+    year: "numeric",
+  });
+  return `${start} – ${end}`;
+}
+
 const WALL_CLOCK = new Intl.DateTimeFormat("en-US", {
   timeZone: TIME_ZONE,
   hourCycle: "h23",
@@ -203,4 +229,47 @@ export function torontoDayEndUtc(date: string): IsoDateString | null {
   const nextDay = new Date(Date.parse(`${date}T00:00:00Z`) + DAY_MS);
   const end = torontoDayStartUtc(nextDay.toISOString().slice(0, 10));
   return end && new Date(Date.parse(end) - 1).toISOString();
+}
+
+/** An instant that falls on this calendar day in Toronto, all year round. */
+function midday(day: string): IsoDateString {
+  return `${day}T17:00:00Z`;
+}
+
+/**
+ * Wall clock in Toronto, as the value of a datetime-local field
+ * ("2026-12-29T09:30"). Blank for an invalid date.
+ */
+export function toTorontoLocal(instant: IsoDateString | number): string {
+  const time = typeof instant === "number" ? instant : Date.parse(instant);
+  if (Number.isNaN(time)) return "";
+  return new Date(time + torontoOffset(time)).toISOString().slice(0, 16);
+}
+
+/** Calendar day in Toronto ("2026-12-29"). Blank for an invalid date. */
+export function toTorontoDay(instant: IsoDateString | number): string {
+  return toTorontoLocal(instant).slice(0, 10);
+}
+
+/** Moves a calendar day, whatever the clock changes in between. */
+export function addDays(day: string, count: number): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + count * DAY_MS)
+    .toISOString()
+    .slice(0, 10);
+}
+
+/** Monday of the week of this calendar day. */
+export function startOfWeek(day: string): string {
+  const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
+  return addDays(day, -((weekday + 6) % 7));
+}
+
+/**
+ * Adds real minutes to the value of a datetime-local field, read as Toronto
+ * time. Blank when that value is not a valid time.
+ */
+export function addMinutesToLocal(value: string, minutes: number): string {
+  const start = torontoLocalToUtc(value);
+  if (!("iso" in start)) return "";
+  return toTorontoLocal(Date.parse(start.iso) + minutes * 60_000);
 }

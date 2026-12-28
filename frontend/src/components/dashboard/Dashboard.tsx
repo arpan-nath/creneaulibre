@@ -14,6 +14,7 @@ import {
   refreshSession,
   type AuthenticatedState,
 } from "@/lib/session";
+import { useOfferPolling } from "@/lib/useOfferPolling";
 import type { ServiceDto, SlotDto, WaitlistEntryDto } from "@/types/api";
 import { FormAlert } from "../fields";
 import { LoadingCard, RequireSession } from "../RequireSession";
@@ -24,6 +25,7 @@ import { useDashboardView } from "./navigation";
 import { CounterPoster, PublicWaitlistLink } from "./PublicWaitlistLink";
 import { ServicesPanel } from "./ServicesPanel";
 import {
+  isAccessDenied,
   isAuthError,
   isSubscriptionRequired,
   isUncertain,
@@ -70,6 +72,9 @@ function upsert<T extends { id: number }>(items: T[], item: T): T[] {
     : [...items, item];
 }
 
+const countClaimed = (slots: SlotDto[]) =>
+  slots.filter(({ status }) => status === "CLAIMED").length;
+
 /** Read failures that deserve more than the generic message. */
 const LOAD_ERRORS: readonly MessageKey[] = [
   "errorForbidden",
@@ -90,6 +95,8 @@ function ClinicDashboard({
   );
   /** Specific cause of the last read failure, if known. */
   const [loadError, setLoadError] = useState<MessageKey | null>(null);
+  /** The last read got a 401 or 403: no polling until one succeeds. */
+  const [accessDenied, setAccessDenied] = useState(false);
   /** The API answered 402, whatever the session says. */
   const [paymentRequired, setPaymentRequired] = useState(false);
   /** Change quand les offres affichées doivent être relues. */
@@ -126,10 +133,12 @@ function ClinicDashboard({
       (next) => {
         if (signal.aborted) return;
         setData(next);
+        setAccessDenied(false);
         setStatus("idle");
       },
       (error: unknown) => {
         if (signal.aborted) return;
+        if (isAccessDenied(error)) setAccessDenied(true);
         if (isAuthError(error)) expireSession(epoch);
         else {
           const key = toMessageKey(error);
@@ -144,6 +153,40 @@ function ClinicDashboard({
     load();
     return () => controllerRef.current?.abort();
   }, [load]);
+
+  // While a slot is on offer, patients change the lists by themselves.
+  useOfferPolling(
+    !accessDenied &&
+      (data?.slots.some(({ status }) => status === "OPEN") ?? false),
+    async (signal) => {
+      // A full read is on its way.
+      if (!data || status === "loading") return;
+      const read = controllerRef.current;
+      const writes = writesRef.current;
+      try {
+        const [slots, waitlist] = await Promise.all([
+          listSlots(clinicId, undefined, signal),
+          listWaitlist(clinicId, signal),
+        ]);
+        // Superseded by a full read or by a write.
+        if (
+          signal.aborted ||
+          read !== controllerRef.current ||
+          writes !== writesRef.current
+        ) {
+          return;
+        }
+        setData((current) => current && { ...current, slots, waitlist });
+        if (countClaimed(slots) !== countClaimed(data.slots)) reloadResults();
+      } catch (error) {
+        // Otherwise silent: the next poll is a new attempt.
+        if (signal.aborted || !isAccessDenied(error)) return;
+        // A full read started since then decides by itself.
+        if (read === controllerRef.current) setAccessDenied(true);
+        if (isAuthError(error)) expireSession(epoch);
+      }
+    },
+  );
 
   // Next keeps the page mounted when leaving it, possibly to pay: rely on the
   // session again when coming back.
@@ -242,6 +285,7 @@ function ClinicDashboard({
             {data && (
               <SlotsPanel
                 {...shared}
+                shown={view === "schedule"}
                 services={data.services}
                 slots={data.slots}
                 offersVersion={offersVersion}
