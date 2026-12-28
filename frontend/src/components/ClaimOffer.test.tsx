@@ -42,8 +42,10 @@ const TEXTS = {
     google: /^Ouvrir dans Google Agenda ?\(nouvel onglet\)$/,
     taken: "Quelqu’un a répondu avant vous",
     expired: "Cette offre a expiré",
-    waiting: "Vous êtes toujours sur la liste d’attente",
-    rank: /Vous gardez votre rang/,
+    waiting: "Votre place sur la liste d’attente",
+    rank:
+      "Si votre inscription est toujours active, vous gardez votre rang sur la liste d’attente et nous vous écrirons dès qu’une autre place se libère.",
+    unconditional: /toujours sur la liste|Vous gardez votre rang pour/,
     close: "Vous n’avez rien à faire. Vous pouvez fermer cette page.",
     ineligible: "Cette offre n’est plus disponible pour vous",
   },
@@ -62,8 +64,10 @@ const TEXTS = {
     google: /^Open in Google Calendar ?\(new tab\)$/,
     taken: "Someone else answered first",
     expired: "This offer has expired",
-    waiting: "You are still on the waitlist",
-    rank: /You keep your spot/,
+    waiting: "Your spot on the waitlist",
+    rank:
+      "If your waitlist registration is still active, you keep your place on the waitlist and we’ll message you as soon as another slot opens.",
+    unconditional: /still on the waitlist|You keep your spot for/i,
     close: "There is nothing you need to do. You can close this page.",
     ineligible: "This offer is no longer available to you",
   },
@@ -147,7 +151,7 @@ describe.each(LANGS)("claim page (%s)", (lang) => {
   it.each([
     ["SUPERSEDED", text.taken],
     ["EXPIRED", text.expired],
-  ] as const)("reassures about the waitlist rank (%s)", async (status, title) => {
+  ] as const)("reassures conditionally about the waitlist rank (%s)", async (status, title) => {
     await open(lang, { status });
     expect(heading()).toHaveTextContent(title);
     expect(heading()).toHaveFocus();
@@ -156,6 +160,8 @@ describe.each(LANGS)("claim page (%s)", (lang) => {
     ).toBeVisible();
     expect(screen.getByText(text.rank)).toBeVisible();
     expect(screen.getByText(text.close)).toBeVisible();
+    // Never states unconditionally that the patient is still on the waitlist.
+    expect(document.body).not.toHaveTextContent(text.unconditional);
     expect(screen.queryByRole("button", { name: text.submit })).toBeNull();
   });
 

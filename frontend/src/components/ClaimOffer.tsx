@@ -450,7 +450,10 @@ function ResultTitle({
   );
 }
 
-/** The slot is gone, but the patient keeps their rank on the waitlist. */
+/**
+ * The slot is gone. The waitlist entry status is unknown here (a cancelled
+ * entry also expires its pending offers), so the card speaks conditionally.
+ */
 function StillWaiting({ title, text }: { title: string; text: string }) {
   const { t } = useLanguage();
   return (

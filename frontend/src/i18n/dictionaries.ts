@@ -139,9 +139,9 @@ const fr = {
     takenText: "Cette place est déjà prise.",
     expiredTitle: "Cette offre a expiré",
     expiredText: "Le délai pour répondre est écoulé.",
-    stillWaitingTitle: "Vous êtes toujours sur la liste d’attente",
+    stillWaitingTitle: "Votre place sur la liste d’attente",
     stillWaitingText:
-      "Vous gardez votre rang pour les prochaines annulations. Nous vous écrirons dès qu’une autre place se libère.",
+      "Si votre inscription est toujours active, vous gardez votre rang sur la liste d’attente et nous vous écrirons dès qu’une autre place se libère.",
     nothingToDo: "Vous n’avez rien à faire. Vous pouvez fermer cette page.",
     ineligibleTitle: "Cette offre n’est plus disponible pour vous",
     ineligibleText:
@@ -879,9 +879,9 @@ const en: Dictionary = {
     takenText: "This slot has already been taken.",
     expiredTitle: "This offer has expired",
     expiredText: "The time to respond has run out.",
-    stillWaitingTitle: "You are still on the waitlist",
+    stillWaitingTitle: "Your spot on the waitlist",
     stillWaitingText:
-      "You keep your spot for future cancellations. We will let you know as soon as another slot opens up.",
+      "If your waitlist registration is still active, you keep your place on the waitlist and we’ll message you as soon as another slot opens.",
     nothingToDo: "There is nothing you need to do. You can close this page.",
     ineligibleTitle: "This offer is no longer available to you",
     ineligibleText:
