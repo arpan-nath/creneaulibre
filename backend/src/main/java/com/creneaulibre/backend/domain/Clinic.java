@@ -33,6 +33,13 @@ public class Clinic {
     @Column(nullable = false)
     private String contactEmail;
 
+    /** Shown to the patients, like the phone; null when the clinic has not provided it. */
+    @Column(length = 255)
+    private String address;
+
+    @Column(length = 40)
+    private String phone;
+
     @Column(unique = true, length = 128)
     private String stripeCustomerId;
 
@@ -74,6 +81,12 @@ public class Clinic {
         this.name = name;
         this.slug = slug;
         this.contactEmail = contactEmail;
+    }
+
+    /** Replaces both values; null removes one. */
+    public void updateContact(String address, String phone) {
+        this.address = address;
+        this.phone = phone;
     }
 
     public void startTrial(Instant endsAt) {
@@ -138,6 +151,14 @@ public class Clinic {
 
     public String getContactEmail() {
         return contactEmail;
+    }
+
+    public String getAddress() {
+        return address;
+    }
+
+    public String getPhone() {
+        return phone;
     }
 
     public String getStripeCustomerId() {

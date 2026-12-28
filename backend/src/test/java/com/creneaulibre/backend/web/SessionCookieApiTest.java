@@ -99,7 +99,7 @@ class SessionCookieApiTest extends ApiTestSupport {
         String expected = """
                 {"clinicId": %d, "clinicSlug": "clinique-rosemont", "clinicName": "Clinique Rosemont",
                  "email": "admin@rosemont.ca", "role": "OWNER", "subscriptionPlan": "TRIAL", "subscriptionStatus": "TRIALING",
-                 "trialEndsAt": "2027-01-29T12:00:00Z"}
+                 "trialEndsAt": "2027-01-29T12:00:00Z", "address": null, "phone": null}
                 """.formatted(clinic.clinicId());
 
         getAs(clinic.token(), ME).andExpect(status().isOk())

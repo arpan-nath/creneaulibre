@@ -13,9 +13,11 @@ import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.SlotStatus;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -74,6 +76,44 @@ class OfferCalendarApiTest extends ApiTestSupport {
                         + "\\nPraticien : Dre. Côté\\, MD\\;\\nBureau \\\\2");
     }
 
+    @Test
+    void theAddressOfTheClinicIsTheEscapedLocation() throws Exception {
+        SlotOffer offer = claimedOffer();
+        jdbc.update("UPDATE clinics SET address = ?", "12, rue Masson; bureau 3\nMontréal \\ QC");
+
+        String ics = download(offer);
+
+        assertThat(ics).containsOnlyOnce("LOCATION");
+        List<String> lines = unfold(ics);
+        assertThat(lines).contains("LOCATION:12\\, rue Masson\\; bureau 3\\nMontréal \\\\ QC");
+        assertThat(lines.indexOf("BEGIN:VEVENT")).isLessThan(indexOfLocation(lines));
+        assertThat(lines.indexOf("END:VEVENT")).isGreaterThan(indexOfLocation(lines));
+    }
+
+    @Test
+    void aLongLocationIsFolded() throws Exception {
+        SlotOffer offer = claimedOffer();
+        String address = "é".repeat(255);
+        jdbc.update("UPDATE clinics SET address = ?", address);
+
+        String ics = download(offer);
+
+        assertThat(ics.split("\r\n")).allSatisfy(line ->
+                assertThat(line.getBytes(StandardCharsets.UTF_8).length).isLessThanOrEqualTo(75));
+        assertThat(unfold(ics)).contains("LOCATION:" + address);
+    }
+
+    /** The last one only has a control character, which cannot be written. */
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "  ", "\n", "\u0001"})
+    void thereIsNoLocationWithoutAnAddress(String address) throws Exception {
+        SlotOffer offer = claimedOffer();
+        jdbc.update("UPDATE clinics SET address = ?", address);
+
+        assertThat(download(offer)).doesNotContain("LOCATION");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", "  "})
     void aBlankPractitionerIsLeftOut(String practitioner) throws Exception {
@@ -122,6 +162,11 @@ class OfferCalendarApiTest extends ApiTestSupport {
 
     private static String path(String token) {
         return "/api/public/offers/" + token + "/calendar.ics";
+    }
+
+    private static int indexOfLocation(List<String> lines) {
+        return IntStream.range(0, lines.size()).filter(i -> lines.get(i).startsWith("LOCATION:")).findFirst()
+                .orElseThrow();
     }
 
     private static List<String> unfold(String ics) {

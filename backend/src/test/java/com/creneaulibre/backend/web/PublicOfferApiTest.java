@@ -35,8 +35,22 @@ class PublicOfferApiTest extends ApiTestSupport {
                         {"token": "%s", "status": "PENDING", "expiresAt": "2027-01-15T12:15:00Z",
                          "clinicName": "Clinique Rosemont", "serviceName": "Nettoyage dentaire",
                          "practitionerName": "Dr. Tremblay",
-                         "startsAt": "2027-01-15T14:30:00Z", "endsAt": "2027-01-15T15:00:00Z"}
+                         "startsAt": "2027-01-15T14:30:00Z", "endsAt": "2027-01-15T15:00:00Z",
+                         "clinicAddress": null, "clinicPhone": null}
                         """.formatted(offer.getToken()), JsonCompareMode.STRICT));
+    }
+
+    @Test
+    void showsHowToReachTheClinicBeforeAndAfterTheClaim() throws Exception {
+        SlotOffer offer = data.pendingOffer(data.slot(SlotStatus.OPEN), "Marie");
+        jdbc.update("UPDATE clinics SET address = '12, rue Masson', phone = '514-555-0123'");
+
+        for (ResultActions result : new ResultActions[] {
+                show(offer.getToken()), claim(offer.getToken()), show(offer.getToken())}) {
+            result.andExpect(status().isOk())
+                    .andExpect(jsonPath("$.clinicAddress").value("12, rue Masson"))
+                    .andExpect(jsonPath("$.clinicPhone").value("514-555-0123"));
+        }
     }
 
     /** Toujours 200 ; une offre PENDING échue ou devancée est présentée telle qu'une réclamation la trouverait. */
@@ -83,7 +97,7 @@ class PublicOfferApiTest extends ApiTestSupport {
                 .andExpect(status().isOk())
                 .andExpect(content().json("""
                         {"status": "CLAIMED", "slotId": %d, "startsAt": "2027-01-15T14:30:00Z",
-                         "clinicName": "Clinique Rosemont"}
+                         "clinicName": "Clinique Rosemont", "clinicAddress": null, "clinicPhone": null}
                         """.formatted(slot.getId()), JsonCompareMode.STRICT));
 
         for (SlotOffer offer : new SlotOffer[] {winner, loser}) {

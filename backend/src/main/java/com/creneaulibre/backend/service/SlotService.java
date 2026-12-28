@@ -6,7 +6,7 @@ import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotStatus;
 import com.creneaulibre.backend.domain.WaitlistEntry;
-import com.creneaulibre.backend.domain.WaitlistStatus;
+import com.creneaulibre.backend.dto.CancelPreviewResponse;
 import com.creneaulibre.backend.dto.CancelSlotResponse;
 import com.creneaulibre.backend.dto.CreateSlotRequest;
 import com.creneaulibre.backend.dto.SlotDto;
@@ -15,7 +15,6 @@ import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.ServiceRepository;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.repository.SlotRepository;
-import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -36,22 +35,24 @@ public class SlotService {
     private final SlotRepository slots;
     private final ServiceRepository services;
     private final SlotOfferRepository offers;
-    private final WaitlistEntryRepository entries;
+    private final OfferEligibility eligibility;
     private final PublicLinks links;
     private final OfferCreator creator;
+    private final OfferExpirationService waves;
     private final AuditService audit;
     private final Clock clock;
 
     public SlotService(ClinicRepository clinics, SlotRepository slots, ServiceRepository services,
-            SlotOfferRepository offers, WaitlistEntryRepository entries, PublicLinks links,
-            OfferCreator creator, AuditService audit, Clock clock) {
+            SlotOfferRepository offers, OfferEligibility eligibility, PublicLinks links,
+            OfferCreator creator, OfferExpirationService waves, AuditService audit, Clock clock) {
         this.clinics = clinics;
         this.slots = slots;
         this.services = services;
         this.offers = offers;
-        this.entries = entries;
+        this.eligibility = eligibility;
         this.links = links;
         this.creator = creator;
+        this.waves = waves;
         this.audit = audit;
         this.clock = clock;
     }
@@ -95,6 +96,18 @@ public class SlotService {
     }
 
     /**
+     * Patients that {@link #cancel} would notify if it was called now. Purely informational: nothing is locked nor
+     * changed, and neither the status of the slot nor the subscription is checked.
+     */
+    @Transactional(readOnly = true)
+    public CancelPreviewResponse previewCancel(Long clinicId, Long slotId) {
+        Slot slot = slots.findByIdAndClinicId(slotId, clinicId).orElseThrow(() ->
+                ApiException.notFound("Créneau introuvable."));
+        Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+        return CancelPreviewResponse.from(slot, waves.getWaveSize(), eligibility.find(slot, now));
+    }
+
+    /**
      * Frees a booked slot and creates one offer per patient waiting for the same service. Reserved to clinics with a
      * subscription or a running trial, which is checked first, whatever the slot.
      *
@@ -119,25 +132,10 @@ public class SlotService {
         slot.open();
 
         Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
-        // Un créneau commencé n'est plus réclamable : ne pas gaspiller le tour des patients en attente.
-        List<WaitlistEntry> waiting = now.isBefore(slot.getStartsAt())
-                ? lockWaiting(clinicId, slot.getService().getId())
-                : List.of();
+        List<WaitlistEntry> waiting = eligibility.findForUpdate(slot, now);
         creator.offer(slot, waiting, now);
         audit.record(clinicId, AuditAction.SLOT_CANCELLED, AuditEntityType.SLOT, slotId,
                 Map.of("offersCreated", waiting.size()));
         return new CancelSlotResponse(SlotDto.from(slot), waiting.size());
-    }
-
-    /** Verrouillées par id, puis rendues par ancienneté ; celles notifiées ou annulées entre-temps sont écartées. */
-    private List<WaitlistEntry> lockWaiting(Long clinicId, Long serviceId) {
-        List<Long> ids = entries.findWaitingIds(clinicId, serviceId);
-        if (ids.isEmpty()) {
-            return List.of();
-        }
-        return entries.findAllByIdForUpdate(ids).stream()
-                .filter(entry -> entry.getStatus() == WaitlistStatus.WAITING)
-                .sorted(OfferCreator.FIFO)
-                .toList();
     }
 }

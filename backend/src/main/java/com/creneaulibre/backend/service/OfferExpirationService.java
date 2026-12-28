@@ -4,7 +4,6 @@ import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.SlotStatus;
 import com.creneaulibre.backend.domain.WaitlistEntry;
-import com.creneaulibre.backend.domain.WaitlistStatus;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.repository.SlotRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
@@ -58,6 +57,11 @@ public class OfferExpirationService {
         this.creator = creator;
         this.clock = clock;
         this.waveSize = waveSize;
+    }
+
+    /** Patients offered a slot by each wave that follows a cancellation. */
+    public int getWaveSize() {
+        return waveSize;
     }
 
     /**
@@ -141,12 +145,9 @@ public class OfferExpirationService {
      */
     private record NextWave(Slot slot, Set<Long> everOffered) {
 
-        /** Same rules as a cancellation: WAITING for the same service of the same clinic. */
+        /** Same rules as a cancellation. */
         boolean accepts(WaitlistEntry entry) {
-            return entry.getStatus() == WaitlistStatus.WAITING
-                    && entry.getClinic().getId().equals(slot.getClinic().getId())
-                    && entry.getService().getId().equals(slot.getService().getId())
-                    && !everOffered.contains(entry.getId());
+            return OfferEligibility.accepts(slot, everOffered, entry);
         }
     }
 }

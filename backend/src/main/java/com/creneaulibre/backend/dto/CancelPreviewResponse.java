@@ -1,0 +1,27 @@
+package com.creneaulibre.backend.dto;
+
+import com.creneaulibre.backend.domain.NotifyChannel;
+import com.creneaulibre.backend.domain.Slot;
+import com.creneaulibre.backend.domain.WaitlistEntry;
+import java.util.List;
+
+/**
+ * Who would be notified if the slot was cancelled now.
+ *
+ * @param waveSize size of the waves that may follow the cancellation, which itself is not limited
+ * @param recipients all the eligible patients, in the order in which they are served
+ */
+public record CancelPreviewResponse(Long slotId, Long serviceId, String serviceName, int waveSize, int totalEligible,
+        List<Recipient> recipients) {
+
+    /** Deliberately without the contact details of the patient. */
+    public record Recipient(Long waitlistEntryId, String patientName, NotifyChannel channel) {
+    }
+
+    public static CancelPreviewResponse from(Slot slot, int waveSize, List<WaitlistEntry> eligible) {
+        return new CancelPreviewResponse(slot.getId(), slot.getService().getId(), slot.getService().getName(),
+                waveSize, eligible.size(), eligible.stream()
+                        .map(entry -> new Recipient(entry.getId(), entry.getPatientName(), entry.getNotifyChannel()))
+                        .toList());
+    }
+}

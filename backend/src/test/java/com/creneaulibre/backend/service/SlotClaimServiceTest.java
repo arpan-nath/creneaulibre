@@ -70,7 +70,8 @@ class SlotClaimServiceTest {
 
         SlotClaimResult result = service.claim(winner.getToken());
 
-        assertThat(result).isEqualTo(new SlotClaimResult(slot.getId(), TestData.STARTS_AT, "Clinique Rosemont"));
+        assertThat(result).isEqualTo(new SlotClaimResult(
+                slot.getId(), TestData.STARTS_AT, "Clinique Rosemont", null, null));
         assertSlotClaimedBy(slot, winner);
         SlotOffer claimed = reload(winner);
         assertThat(claimed.getStatus()).isEqualTo(OfferStatus.CLAIMED);

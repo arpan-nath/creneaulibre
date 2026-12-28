@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.service;
 
+import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.SlotStatus;
@@ -80,6 +81,8 @@ public class SlotClaimService {
         pending.stream().filter(o -> !o.getId().equals(offer.getId())).forEach(SlotOffer::supersede);
         requeue.requeueWithoutPendingOffer(locked);
 
-        return new SlotClaimResult(slot.getId(), slot.getStartsAt(), slot.getClinic().getName());
+        Clinic clinic = slot.getClinic();
+        return new SlotClaimResult(
+                slot.getId(), slot.getStartsAt(), clinic.getName(), clinic.getAddress(), clinic.getPhone());
     }
 }
