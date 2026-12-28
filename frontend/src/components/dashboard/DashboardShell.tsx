@@ -4,7 +4,7 @@ import { Suspense, useLayoutEffect, type ReactNode } from "react";
 import { useSession, type Session } from "@/lib/session";
 import { DashboardSidebar } from "./DashboardNav";
 import { MobileNav } from "./MobileNav";
-import { WaitlistCountProvider } from "./WaitlistCount";
+import { WaitlistCountLoader, WaitlistCountProvider } from "./WaitlistCount";
 
 /**
  * Navigation around every dashboard page. The pages still protect themselves
@@ -30,6 +30,11 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         <div className="min-w-0">{children}</div>
       </div>
       {session && <BottomBar session={session} />}
+      {session && (
+        <Suspense>
+          <WaitlistCountLoader clinicId={session.clinicId} />
+        </Suspense>
+      )}
     </WaitlistCountProvider>
   );
 }

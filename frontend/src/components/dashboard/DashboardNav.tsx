@@ -68,7 +68,7 @@ export function DashboardSidebar({ session }: { session: Session }) {
                     className={navLink}
                   >
                     {t.nav[item.label]}
-                    {item.id === "waitlist" && count !== null && (
+                    {item.id === "waitlist" && count !== null && count > 0 && (
                       <WaitlistBadge count={count} />
                     )}
                   </Link>

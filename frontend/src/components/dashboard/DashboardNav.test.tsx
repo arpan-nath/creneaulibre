@@ -1,7 +1,8 @@
-import { cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DashboardLayout from "@/app/(site)/dashboard/layout";
+import { listWaitlist } from "@/lib/api";
 import { signOut, useSession, type Session } from "@/lib/session";
 import { renderInLanguage } from "@/test/renderInLanguage";
 import { currentUrl, goBack, visit } from "@/test/navigation";
@@ -10,6 +11,10 @@ import { useShareWaitlistCount } from "./WaitlistCount";
 
 vi.mock("next/navigation", () => import("@/test/navigation"));
 vi.mock("next/link", () => import("@/test/navigation"));
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  listWaitlist: vi.fn(),
+}));
 vi.mock("@/lib/session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/session")>()),
   useSession: vi.fn(),
@@ -74,7 +79,21 @@ const linkNames = (root: HTMLElement) =>
 const currentItems = (root: HTMLElement) =>
   [...root.querySelectorAll("[aria-current]")].map((item) => item.textContent);
 
-beforeEach(() => signInAs("OWNER"));
+/** jsdom has no matchMedia: a small screen that can become a large one. */
+let desktop: EventTarget & { matches: boolean };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  signInAs("OWNER");
+  vi.mocked(listWaitlist).mockReturnValue(new Promise(() => {}));
+  desktop = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", () => desktop);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.body.style.overflow = "";
+});
 
 describe.each(["fr", "en"] as const)("dashboard navigation (%s)", (lang) => {
   const text = TEXT[lang];
@@ -183,6 +202,34 @@ describe("mobile menu", () => {
     expect(trigger).toHaveFocus();
   });
 
+  it.each([
+    ["Escape", () => userEvent.keyboard("{Escape}")],
+    ["the backdrop", () => userEvent.click(screen.getByTestId("more-backdrop"))],
+    [
+      "its button",
+      () => userEvent.click(screen.getByRole("button", { name: "Fermer" })),
+    ],
+    ["a navigation", async () => visit("/dashboard/team")],
+    ["unmounting", async () => cleanup()],
+  ])("locks the page scroll until closed by %s", async (_, close) => {
+    document.body.style.overflow = "clip";
+    await openMenu();
+    expect(document.body.style.overflow).toBe("hidden");
+    await close();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.body.style.overflow).toBe("clip");
+  });
+
+  it("does not leave the page locked when the screen becomes large", async () => {
+    await openMenu();
+    act(() => {
+      desktop.matches = true;
+      desktop.dispatchEvent(new Event("change"));
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.body.style.overflow).toBe("");
+  });
+
   it("keeps the focus inside", async () => {
     const { dialog } = await openMenu();
     const last = within(dialog).getByRole("button", { name: "Déconnexion" });
@@ -219,6 +266,32 @@ it("signs out from the sidebar and from the mobile menu", async () => {
     }),
   );
   expect(signOut).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  [0, null],
+  [3, "3"],
+])("has a badge only when people are waiting (%i)", (count, badge) => {
+  function Share() {
+    useShareWaitlistCount(1, count);
+    return null;
+  }
+  visit("/dashboard");
+  renderInLanguage(
+    "fr",
+    <DashboardLayout>
+      <Share />
+    </DashboardLayout>,
+  );
+  for (const [root, label] of [
+    [nav(TEXT.fr.sidebar), "Liste d'attente"],
+    [nav(TEXT.fr.bar), "Attente"],
+  ] as const) {
+    const link = within(root).getByRole("link", { name: new RegExp(label) });
+    expect(link.textContent).toBe(
+      badge ? `${label}${badge}, ${badge} en attente` : label,
+    );
+  }
 });
 
 it("never shows the waitlist count of another clinic", () => {
@@ -264,3 +337,33 @@ it("reserves room for the bottom bar only while it is there", () => {
   cleanup();
   expect(document.documentElement).not.toHaveAttribute("data-bottom-bar");
 });
+
+it("shows the waitlist count when landing on a sub-page", async () => {
+  vi.mocked(listWaitlist).mockResolvedValue([
+    {
+      id: 1,
+      clinicId: 1,
+      serviceId: 1,
+      patientName: "Patient",
+      patientEmail: "patient@example.com",
+      patientPhone: null,
+      notifyChannel: "EMAIL",
+      status: "WAITING",
+      createdAt: "2026-12-20T15:00:00Z",
+    },
+  ]);
+  renderShell("fr", "/dashboard/team");
+  expect(
+    await screen.findAllByRole("link", { name: /1 en attente/ }),
+  ).toHaveLength(2);
+  expect(listWaitlist).toHaveBeenCalledTimes(1);
+});
+
+it.each(["loading", "anonymous", "error"] as const)(
+  "does not read the waitlist while the session is %s",
+  (status) => {
+    vi.mocked(useSession).mockReturnValue({ status });
+    renderShell("fr", "/dashboard/team");
+    expect(listWaitlist).not.toHaveBeenCalled();
+  },
+);

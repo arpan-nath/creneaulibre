@@ -158,6 +158,28 @@ function MoreMenu({
     return () => trigger?.focus();
   }, [triggerRef]);
 
+  // The page behind must not scroll. The cleanup covers every way out: closing,
+  // navigating, signing out, and Next hiding the dashboard after leaving it.
+  useLayoutEffect(() => {
+    const { style } = document.body;
+    const previous = style.overflow;
+    style.overflow = "hidden";
+    return () => {
+      style.overflow = previous;
+    };
+  }, []);
+
+  // The bar and its menu are hidden from the `lg` breakpoint: do not leave the
+  // page locked behind an invisible menu, e.g. after rotating a tablet.
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    const closeOnDesktop = () => {
+      if (desktop.matches) onClose();
+    };
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, [onClose]);
+
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Escape") {
       event.preventDefault();

@@ -33,7 +33,7 @@ import {
 import { SlotsPanel } from "./SlotsPanel";
 import { SubscriptionAlert } from "./SubscriptionAlert";
 import { useWaitlistQr } from "./useWaitlistQr";
-import { useShareWaitlistCount } from "./WaitlistCount";
+import { countActive, useShareWaitlistCount } from "./WaitlistCount";
 import { WaitlistPanel } from "./WaitlistPanel";
 
 export function Dashboard() {
@@ -98,13 +98,7 @@ function ClinicDashboard({
   const [resultsVersion, setResultsVersion] = useState(0);
   const qr = useWaitlistQr(clinicSlug);
   const view = useDashboardView();
-  useShareWaitlistCount(
-    clinicId,
-    data &&
-      data.waitlist.filter(
-        ({ status }) => status === "WAITING" || status === "NOTIFIED",
-      ).length,
-  );
+  useShareWaitlistCount(clinicId, data && countActive(data.waitlist));
   const controllerRef = useRef<AbortController | null>(null);
   /** Nombre d'écritures réussies, pour écarter une lecture devenue ancienne. */
   const writesRef = useRef(0);
