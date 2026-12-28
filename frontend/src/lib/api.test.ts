@@ -1,11 +1,21 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { getAuditLogs } from "./api";
+import {
+  getAuditLogs,
+  getCancelPreview,
+  getMe,
+  updateClinicContact,
+} from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("reads the audit log under /api/v1, without doubling /api", async () => {
-  const fetchMock = vi.fn(async () => new Response('{"items":[]}'));
+function stubFetch(body: unknown) {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify(body)));
   vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+it("reads the audit log under /api/v1, without doubling /api", async () => {
+  const fetchMock = stubFetch({ items: [] });
   await getAuditLogs({ action: "SLOT_CREATED", entityType: "" });
   expect(fetchMock).toHaveBeenCalledWith(
     expect.stringMatching(
@@ -13,4 +23,35 @@ it("reads the audit log under /api/v1, without doubling /api", async () => {
     ),
     expect.objectContaining({ method: "GET", credentials: "include" }),
   );
+});
+
+it("reads the preview of a cancellation", async () => {
+  const preview = { slotId: 42, totalEligible: 0, recipients: [] };
+  const fetchMock = stubFetch(preview);
+  await expect(getCancelPreview(1, 42)).resolves.toEqual(preview);
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.stringMatching(/\/api\/clinics\/1\/slots\/42\/cancel-preview$/),
+    expect.objectContaining({ method: "GET", credentials: "include" }),
+  );
+});
+
+it("updates the contact details with PATCH", async () => {
+  const fetchMock = stubFetch({ clinicId: 1, address: null, phone: "514" });
+  await updateClinicContact(1, { address: null, phone: "514" });
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.stringMatching(/\/api\/clinics\/1\/contact$/),
+    expect.objectContaining({
+      method: "PATCH",
+      body: '{"address":null,"phone":"514"}',
+    }),
+  );
+});
+
+it("fills the contact details missing from an older API", async () => {
+  stubFetch({ clinicId: 1, role: "STAFF" });
+  await expect(getMe()).resolves.toMatchObject({
+    role: "STAFF",
+    address: null,
+    phone: null,
+  });
 });

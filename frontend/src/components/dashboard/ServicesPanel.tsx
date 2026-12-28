@@ -6,6 +6,7 @@ import { formatCadCents, parsePriceToCents } from "@/lib/currency";
 import type { CreateServiceRequest, ServiceDto } from "@/types/api";
 import { FormAlert, FormStatus, TextField } from "../fields";
 import { primaryButton } from "../styles";
+import { ClinicContactCard } from "./ClinicContactCard";
 import {
   emptyList,
   fill,
@@ -65,43 +66,46 @@ export function ServicesPanel({
   const d = t.dashboard;
 
   return (
-    <PanelLayout
-      title={d.servicesOffered}
-      formId="service-form"
-      formTitle={d.addService}
-      form={
-        <ServiceForm session={session} onError={onError} onSaved={onSaved} />
-      }
-    >
-      {services.length === 0 ? (
-        <p className={emptyList}>{d.servicesEmpty}</p>
-      ) : (
-        <ul className="space-y-3">
-          {services.map((service) => (
-            <li
-              key={service.id}
-              className={`${listItem} flex items-center justify-between gap-4`}
-            >
-              <div className="min-w-0">
-                <p className="font-semibold break-words">{service.name}</p>
-                <p className="mt-0.5 text-sm text-stone-600 tabular-nums">
-                  {fill(d.minutes, { count: service.durationMinutes })}
-                </p>
-              </div>
-              {service.priceCents == null ? (
-                <span className="shrink-0 text-sm text-stone-600">
-                  {d.priceNone}
-                </span>
-              ) : (
-                <span className="shrink-0 rounded-full bg-teal-50 px-3 py-1 font-semibold text-teal-900 tabular-nums ring-1 ring-teal-800/20 ring-inset">
-                  {formatCadCents(service.priceCents, lang)}
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </PanelLayout>
+    <div className="space-y-6">
+      <PanelLayout
+        title={d.servicesOffered}
+        formId="service-form"
+        formTitle={d.addService}
+        form={
+          <ServiceForm session={session} onError={onError} onSaved={onSaved} />
+        }
+      >
+        {services.length === 0 ? (
+          <p className={emptyList}>{d.servicesEmpty}</p>
+        ) : (
+          <ul className="space-y-3">
+            {services.map((service) => (
+              <li
+                key={service.id}
+                className={`${listItem} flex items-center justify-between gap-4`}
+              >
+                <div className="min-w-0">
+                  <p className="font-semibold break-words">{service.name}</p>
+                  <p className="mt-0.5 text-sm text-stone-600 tabular-nums">
+                    {fill(d.minutes, { count: service.durationMinutes })}
+                  </p>
+                </div>
+                {service.priceCents == null ? (
+                  <span className="shrink-0 text-sm text-stone-600">
+                    {d.priceNone}
+                  </span>
+                ) : (
+                  <span className="shrink-0 rounded-full bg-teal-50 px-3 py-1 font-semibold text-teal-900 tabular-nums ring-1 ring-teal-800/20 ring-inset">
+                    {formatCadCents(service.priceCents, lang)}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </PanelLayout>
+      <ClinicContactCard session={session} onError={onError} />
+    </div>
   );
 }
 

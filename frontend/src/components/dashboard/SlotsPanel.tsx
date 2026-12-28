@@ -1,109 +1,89 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
-import { ApiError, cancelSlot, createSlot } from "@/lib/api";
+import { ApiError, cancelSlot } from "@/lib/api";
 import {
+  formatAppointmentLength,
+  formatCalendarDay,
   formatCompactRange,
-  torontoLocalToUtc,
-  type LocalTimeError,
+  formatTime,
+  toTorontoDay,
 } from "@/lib/datetime";
-import type {
-  CancelSlotResponse,
-  CreateSlotRequest,
-  SlotDto,
-  SlotStatus,
-} from "@/types/api";
-import { FormAlert, FormStatus, TextField } from "../fields";
-import { infoBox, primaryButton, secondaryButton } from "../styles";
-import { ConfirmAction } from "./ConfirmAction";
+import { useToday } from "@/lib/useToday";
+import type { CancelSlotResponse, SlotDto, SlotStatus } from "@/types/api";
+import { FormStatus } from "../fields";
+import {
+  infoBox,
+  primaryButton,
+  secondaryButton,
+  sectionTitle,
+} from "../styles";
+import { CancelPreview } from "./CancelPreview";
+import { ContextPanel, useIsDesktop } from "./ContextPanel";
 import {
   Badge,
   emptyList,
   fill,
-  listItem,
-  PanelLayout,
-  ServiceSelect,
+  pill,
+  stack,
   useAction,
-  useAddForm,
   useServiceName,
   type BadgeTone,
-  type FieldErrors,
   type MessageKey,
   type PanelProps,
-  type Parsed,
 } from "./shared";
+import { SlotForm } from "./SlotForm";
 import { SlotOffers } from "./SlotOffers";
+import { WeekPicker } from "./WeekPicker";
 
-type Filter = "ALL" | SlotStatus;
-type Field = "serviceId" | "practitionerName" | "startsAt" | "endsAt";
-
-const FILTERS: Record<Filter, MessageKey> = {
-  ALL: "filterAll",
-  BOOKED: "slotBooked",
-  OPEN: "slotOpen",
-  CLAIMED: "slotClaimed",
-  EXPIRED: "slotExpired",
+const STATUSES: Record<SlotStatus, { label: MessageKey; tone: BadgeTone }> = {
+  BOOKED: { label: "slotBooked", tone: "neutral" },
+  OPEN: { label: "slotOpen", tone: "warning" },
+  CLAIMED: { label: "slotClaimed", tone: "success" },
+  EXPIRED: { label: "slotExpired", tone: "muted" },
 };
 
-const TONES: Record<SlotStatus, BadgeTone> = {
-  BOOKED: "neutral",
-  OPEN: "warning",
-  CLAIMED: "success",
-  EXPIRED: "muted",
-};
+/** What the contextual panel shows. */
+type Panel =
+  /** auto: opened by itself, which only happens on desktop. */
+  | { kind: "offers"; slotId: number; auto?: boolean }
+  | { kind: "cancel"; slotId: number }
+  | { kind: "add"; openedAt: number };
 
-const INITIAL: Record<Field, string> = {
-  serviceId: "",
-  practitionerName: "",
-  startsAt: "",
-  endsAt: "",
-};
+/** The same name can be typed with another case or spacing. */
+const practitionerKey = (name: string) =>
+  name.trim().replace(/\s+/g, " ").toLocaleLowerCase("fr-CA");
 
-const TIME_ERRORS: Record<LocalTimeError, MessageKey> = {
-  invalid: "timeInvalid",
-  nonexistent: "timeNonexistent",
-  ambiguous: "timeAmbiguous",
-};
-
-function parse(
-  values: Record<Field, string>,
-): Parsed<Field, CreateSlotRequest> {
-  const errors: FieldErrors<Field> = {};
-  const practitionerName = values.practitionerName.trim();
-  if (!values.serviceId) errors.serviceId = "required";
-  if (!practitionerName) errors.practitionerName = "required";
-
-  function toUtc(name: "startsAt" | "endsAt"): string {
-    if (!values[name]) {
-      errors[name] = "required";
-      return "";
-    }
-    const result = torontoLocalToUtc(values[name]);
-    if ("iso" in result) return result.iso;
-    errors[name] = TIME_ERRORS[result.error];
-    return "";
+/** Slots of each day in Toronto, by ascending start. */
+function groupByDay(slots: SlotDto[]): Map<string, SlotDto[]> {
+  const days = new Map<string, SlotDto[]>();
+  const sorted = [...slots].sort(
+    (a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt),
+  );
+  for (const slot of sorted) {
+    const day = toTorontoDay(slot.startsAt);
+    if (!day) continue;
+    const known = days.get(day);
+    if (known) known.push(slot);
+    else days.set(day, [slot]);
   }
+  return days;
+}
 
-  const startsAt = toUtc("startsAt");
-  const endsAt = toUtc("endsAt");
-  if (startsAt && endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) {
-    errors.endsAt = "endBeforeStart";
-  }
-
-  if (Object.keys(errors).length > 0) return { errors };
-  const body: CreateSlotRequest = {
-    serviceId: Number(values.serviceId),
-    practitionerName,
-    startsAt,
-    endsAt,
-  };
-  return { body };
+/** Today, or the first later day with a slot if today has none. */
+function defaultDay(days: Map<string, SlotDto[]>, today: string): string {
+  if (days.has(today)) return today;
+  // The keys are in chronological order, like the slots.
+  for (const day of days.keys()) if (day > today) return day;
+  return today;
 }
 
 interface SlotsPanelProps extends PanelProps {
+  /** False while another view of the dashboard is displayed. */
+  shown: boolean;
   slots: SlotDto[];
-  /** Change quand les offres dépliées doivent être relues. */
+  /** Change quand les offres affichées doivent être relues. */
   offersVersion: number;
   onSaved: (slot: SlotDto) => void;
   /** Relit les listes, dont le statut a changé côté serveur. */
@@ -112,6 +92,7 @@ interface SlotsPanelProps extends PanelProps {
 
 export function SlotsPanel({
   session,
+  shown,
   services,
   slots,
   offersVersion,
@@ -122,16 +103,61 @@ export function SlotsPanel({
   const { t, lang } = useLanguage();
   const d = t.dashboard;
   const serviceName = useServiceName(services);
-  const [filter, setFilter] = useState<Filter>("ALL");
+  const desktop = useIsDesktop();
+  const today = useToday();
+  /** Null until a day is chosen: follows the default one. */
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [practitioner, setPractitioner] = useState<string | null>(null);
+  /** Null: nothing chosen yet, an active offer may open by itself. */
+  const [panel, setPanel] = useState<Panel | "closed" | null>(null);
   const [cancelled, setCancelled] = useState<CancelSlotResponse | null>(null);
   const [cancelError, setCancelError] = useState<MessageKey | null>(null);
-  const [expandedIds, setExpandedIds] = useState<readonly number[]>([]);
-  const { pending, run } = useAction();
-  const resultRef = useRef<HTMLDivElement>(null);
+  const [created, setCreated] = useState(false);
+  const { pending: cancelling, run } = useAction();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
 
-  const visible = slots
-    .filter((slot) => filter === "ALL" || slot.status === filter)
-    .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+  const slotsByDay = useMemo(() => groupByDay(slots), [slots]);
+  const practitioners = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const { practitionerName } of slots) {
+      const key = practitionerKey(practitionerName);
+      if (key && !names.has(key)) names.set(key, practitionerName.trim());
+    }
+    return [...names]
+      .map(([key, name]) => ({ key, name }))
+      .sort((a, b) => a.name.localeCompare(b.name, "fr-CA"));
+  }, [slots]);
+
+  const day = selectedDay ?? defaultDay(slotsByDay, today);
+  const activePractitioner = practitioners.find(
+    ({ key }) => key === practitioner,
+  );
+  const visible = (slotsByDay.get(day) ?? []).filter(
+    ({ practitionerName }) =>
+      !activePractitioner ||
+      practitionerKey(practitionerName) === activePractitioner.key,
+  );
+
+  // On desktop, there is room to show the active offer without being asked. It
+  // then stays there, to see it being claimed.
+  if (panel === null && desktop) {
+    const offering = visible.find(({ status }) => status === "OPEN");
+    if (offering) setPanel({ kind: "offers", slotId: offering.id, auto: true });
+  }
+
+  /** An automatic panel never becomes a drawer over the page. */
+  const active =
+    panel === null ||
+    panel === "closed" ||
+    (panel.kind === "offers" && panel.auto && !desktop)
+      ? null
+      : panel;
+  const panelSlot =
+    active && active.kind !== "add"
+      ? slots.find(({ id }) => id === active.slotId)
+      : undefined;
+  const open = active?.kind === "add" || panelSlot !== undefined;
 
   const describe = (slot: SlotDto) =>
     [
@@ -145,36 +171,47 @@ export function SlotsPanel({
     return fill(count === 1 ? d.offersOne : d.offersMany, { count });
   }
 
-  /** Le créneau doit rester visible, quel que soit le filtre. */
-  function reveal(slot: SlotDto) {
-    setFilter((current) => (current === slot.status ? current : "ALL"));
+  function openPanel(next: Panel, trigger: HTMLElement) {
+    // The result of a cancellation is shown in its own panel.
+    if (cancelling) return;
+    triggerRef.current = trigger;
+    // The day must not move under an open panel.
+    setSelectedDay(day);
+    setPanel(next);
+    setCancelled(null);
+    setCancelError(null);
+    setCreated(false);
   }
 
-  function toggleOffers(id: number) {
-    setExpandedIds((current) =>
-      current.includes(id)
-        ? current.filter((expanded) => expanded !== id)
-        : [...current, id],
-    );
+  function closePanel() {
+    setPanel("closed");
+    setCancelled(null);
+    setCancelError(null);
+    // The button that opened the panel may be gone, e.g. after a cancellation.
+    const trigger = triggerRef.current;
+    (trigger?.isConnected ? trigger : headingRef.current)?.focus();
+  }
+
+  function selectDay(next: string) {
+    setSelectedDay(next);
+    setCreated(false);
+    // The form follows the day; the other panels are about a slot of this one.
+    if (next === day || active?.kind === "add" || cancelling) return;
+    setPanel(null);
+    setCancelled(null);
+    setCancelError(null);
   }
 
   function cancel(slot: SlotDto) {
-    return run(async () => {
-      setCancelled(null);
+    void run(async () => {
       setCancelError(null);
       try {
         const result = await cancelSlot(session.clinicId, slot.id);
         onSaved(result.slot);
         setCancelled(result);
-        reveal(result.slot);
-        if (result.offersSent > 0) {
-          setExpandedIds((current) =>
-            current.includes(slot.id) ? current : [...current, slot.id],
-          );
-          // Les patients prévenus sont passés de WAITING à NOTIFIED. Relit
-          // aussi les offres déjà dépliées.
-          onRefresh();
-        }
+        setPanel({ kind: "offers", slotId: slot.id });
+        // Les patients prévenus sont passés de WAITING à NOTIFIED.
+        onRefresh();
       } catch (error) {
         const message = onError(error);
         if (
@@ -189,233 +226,252 @@ export function SlotsPanel({
           );
         }
       }
-      // Le bouton utilisé peut disparaître : le focus va au résultat.
-      resultRef.current?.focus();
     });
   }
 
   function handleCreated(slot: SlotDto) {
     onSaved(slot);
-    reveal(slot);
+    setSelectedDay(toTorontoDay(slot.startsAt) || day);
+    // The new slot must be visible, whatever the filter.
+    setPractitioner((current) =>
+      current === practitionerKey(slot.practitionerName) ? current : null,
+    );
+    setCreated(true);
+    // Another panel may have been opened in the meantime.
+    setPanel((current) =>
+      current !== null && current !== "closed" && current.kind === "add"
+        ? "closed"
+        : current,
+    );
+    headingRef.current?.focus();
+  }
+
+  function panelTitle(): string {
+    if (active?.kind === "add") return d.newSlotTitle;
+    if (active?.kind === "cancel") return d.cancelTitle;
+    return panelSlot?.status === "OPEN" ? d.offerActive : d.offersPast;
   }
 
   return (
-    <PanelLayout
-      title={d.slotsTab}
-      formId="slot-form"
-      formTitle={d.addSlot}
-      form={
-        <SlotForm
-          session={session}
-          services={services}
-          onError={onError}
-          onSaved={handleCreated}
-        />
-      }
+    <div
+      className={`grid items-start gap-6 ${
+        open && desktop
+          ? "lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_23rem]"
+          : ""
+      }`}
     >
-      <div
-        role="group"
-        aria-label={d.filterLabel}
-        className="mb-4 flex flex-wrap gap-2"
-      >
-        {(Object.keys(FILTERS) as Filter[]).map((value) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={filter === value}
-            onClick={() => setFilter(value)}
-            className="min-h-11 min-w-11 rounded-full border border-stone-300 bg-white px-4 text-sm font-semibold text-stone-700 transition-colors hover:border-stone-400 hover:bg-stone-50 aria-pressed:border-teal-800 aria-pressed:bg-teal-800 aria-pressed:text-white"
+      <section aria-labelledby="schedule-day" className={`min-w-0 ${stack}`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2
+            ref={headingRef}
+            id="schedule-day"
+            tabIndex={-1}
+            className={`${sectionTitle} outline-none`}
           >
-            {d[FILTERS[value]]}
+            {formatCalendarDay(day, lang, day.slice(0, 4) !== today.slice(0, 4))}
+          </h2>
+          <button
+            type="button"
+            aria-expanded={active?.kind === "add"}
+            disabled={cancelling}
+            onClick={(event) =>
+              openPanel(
+                { kind: "add", openedAt: Date.now() },
+                event.currentTarget,
+              )
+            }
+            className={primaryButton}
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              className="size-4.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            >
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            {d.addSlot}
           </button>
-        ))}
-      </div>
+        </div>
 
-      <div
-        ref={resultRef}
-        tabIndex={-1}
-        className={`outline-none ${cancelled || cancelError ? "mb-4" : ""}`}
-      >
-        <FormStatus
-          message={
-            cancelled && (
-              <>
-                {fill(d.cancelDone, { details: describe(cancelled.slot) })}{" "}
-                <strong>{offersMessage(cancelled.offersSent)}</strong>
-              </>
-            )
-          }
+        <WeekPicker
+          day={day}
+          today={today}
+          slotsByDay={slotsByDay}
+          onSelect={selectDay}
         />
-        <FormAlert message={cancelError && d[cancelError]} />
-      </div>
 
-      {visible.length === 0 ? (
-        <p className={emptyList}>
-          {slots.length === 0 ? d.slotsEmpty : d.slotsEmptyFilter}
-        </p>
-      ) : (
-        <ul className="space-y-3">
-          {visible.map((slot) => (
-            <li key={slot.id} className={listItem}>
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-teal-900 tabular-nums">
-                    {formatCompactRange(slot.startsAt, slot.endsAt, lang)}
-                  </p>
-                  <p className="mt-1 font-semibold break-words">
-                    {serviceName(slot.serviceId)}
-                  </p>
-                </div>
-                <Badge
-                  tone={TONES[slot.status]}
-                  label={d[FILTERS[slot.status]]}
-                />
-              </div>
-              <p className="mt-0.5 break-words text-stone-700">
-                {slot.practitionerName}
-              </p>
-              {slot.status === "BOOKED" ? (
-                <ConfirmAction
-                  label={d.cancelSlot}
-                  target={describe(slot)}
-                  question={d.cancelQuestion}
-                  confirmLabel={d.cancelConfirm}
-                  pendingLabel={d.cancelling}
-                  disabled={pending}
-                  onConfirm={() => cancel(slot)}
-                />
-              ) : (
-                <OffersDisclosure
-                  slotId={slot.id}
-                  target={describe(slot)}
-                  expanded={expandedIds.includes(slot.id)}
-                  onToggle={() => toggleOffers(slot.id)}
+        {practitioners.length > 0 && (
+          <div
+            role="group"
+            aria-label={d.practitionerFilter}
+            className="flex flex-wrap gap-2"
+          >
+            {[{ key: null, name: d.filterAll }, ...practitioners].map(
+              ({ key, name }) => (
+                <button
+                  key={key ?? ""}
+                  type="button"
+                  aria-pressed={key === (activePractitioner?.key ?? null)}
+                  onClick={() => setPractitioner(key)}
+                  className={pill}
                 >
-                  <SlotOffers
-                    session={session}
-                    slotId={slot.id}
-                    version={offersVersion}
-                    onError={onError}
-                  />
-                </OffersDisclosure>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+                  {name}
+                </button>
+              ),
+            )}
+          </div>
+        )}
 
-      {slots.length > 0 && (
-        <p className={`${infoBox} mt-4`}>{d.cascadeNote}</p>
-      )}
-    </PanelLayout>
-  );
-}
+        <FormStatus message={created && d.slotAdded} />
 
-/** Les offres ne sont montées, donc chargées, qu'une fois dépliées. */
-function OffersDisclosure({
-  slotId,
-  target,
-  expanded,
-  onToggle,
-  children,
-}: {
-  slotId: number;
-  target: string;
-  expanded: boolean;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
-  const { t } = useLanguage();
-  const regionId = `slot-offers-${slotId}`;
-  return (
-    <>
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-controls={regionId}
-        aria-label={`${t.dashboard.offers}, ${target}`}
-        onClick={onToggle}
-        className={`${secondaryButton} mt-3 w-full gap-2 sm:w-auto`}
-      >
-        {t.dashboard.offers}
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 24 24"
-          className={`size-4 ${expanded ? "rotate-180" : ""}`}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+        {visible.length === 0 ? (
+          <div className={emptyList}>
+            <p>
+              {slots.length === 0
+                ? d.slotsEmpty
+                : activePractitioner
+                  ? fill(d.dayEmptyFilter, { name: activePractitioner.name })
+                  : d.dayEmpty}
+            </p>
+            {activePractitioner && (
+              <button
+                type="button"
+                onClick={() => setPractitioner(null)}
+                className={`${secondaryButton} mt-4`}
+              >
+                {d.practitionerReset}
+              </button>
+            )}
+          </div>
+        ) : (
+          <ul className="divide-y divide-stone-200 overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-card">
+            {visible.map((slot) => {
+              const { label, tone } = STATUSES[slot.status];
+              const booked = slot.status === "BOOKED";
+              const expanded = panelSlot?.id === slot.id;
+              return (
+                <li
+                  key={slot.id}
+                  className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 sm:gap-x-4 sm:px-4 ${
+                    slot.status === "OPEN"
+                      ? "bg-amber-50"
+                      : expanded
+                        ? "bg-stone-100"
+                        : ""
+                  }`}
+                >
+                  <div className="w-17 shrink-0 sm:w-20 tabular-nums">
+                    <p className="font-bold">
+                      {formatTime(slot.startsAt, lang)}
+                    </p>
+                    <p className="text-sm text-stone-600">
+                      {formatAppointmentLength(slot.startsAt, slot.endsAt)}
+                    </p>
+                  </div>
+                  <div className="min-w-0 flex-[1_1_7rem] sm:basis-36">
+                    <p className="font-semibold break-words">
+                      {serviceName(slot.serviceId)}
+                    </p>
+                    <p className="text-sm break-words text-stone-600">
+                      {slot.practitionerName}
+                    </p>
+                  </div>
+                  <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                    {!booked && <Badge tone={tone} label={d[label]} />}
+                    <button
+                      type="button"
+                      disabled={cancelling}
+                      aria-expanded={expanded}
+                      aria-label={`${booked ? d.cancelShort : d.viewOffers}, ${describe(slot)}`}
+                      onClick={(event) =>
+                        openPanel(
+                          { kind: booked ? "cancel" : "offers", slotId: slot.id },
+                          event.currentTarget,
+                        )
+                      }
+                      className={secondaryButton}
+                    >
+                      {booked ? d.cancelShort : d.viewOffers}
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {slots.length > 0 && <p className={infoBox}>{d.cascadeNote}</p>}
+      </section>
+
+      {active && open && (
+        <ContextPanel
+          title={panelTitle()}
+          desktop={desktop}
+          shown={shown}
+          focusKey={
+            active.kind === "add"
+              ? "add"
+              : active.kind === "offers" && active.auto
+                ? null
+                : `${active.kind}-${active.slotId}`
+          }
+          busy={cancelling}
+          onClose={closePanel}
         >
-          <path d="m6 9 6 6 6-6" />
-        </svg>
-      </button>
-      <div id={regionId} hidden={!expanded}>
-        {expanded && children}
-      </div>
-    </>
-  );
-}
-
-function SlotForm({
-  session,
-  services,
-  onError,
-  onSaved,
-}: PanelProps & { onSaved: (slot: SlotDto) => void }) {
-  const { t } = useLanguage();
-  const d = t.dashboard;
-  const form = useAddForm({
-    id: "slot",
-    initial: INITIAL,
-    parse,
-    submit: async (body) =>
-      onSaved(await createSlot(session.clinicId, body)),
-    onError,
-  });
-  const timeField = {
-    type: "datetime-local",
-    required: true,
-    readOnly: form.pending,
-    max: "9999-12-31T23:59",
-    describedBy: "slot-time-zone",
-  };
-
-  return (
-    <form noValidate onSubmit={form.handleSubmit} className="space-y-5">
-      <ServiceSelect
-        {...form.field("serviceId")}
-        services={services}
-        required
-        disabled={form.pending}
-      />
-      <TextField
-        {...form.field("practitionerName")}
-        label={d.practitioner}
-        required
-        readOnly={form.pending}
-        maxLength={150}
-        autoComplete="off"
-      />
-      <TextField
-        {...form.field("startsAt", ["endsAt"])}
-        {...timeField}
-        label={d.startsAt}
-      />
-      <TextField {...form.field("endsAt")} {...timeField} label={d.endsAt} />
-      <p id="slot-time-zone" className={infoBox}>
-        {d.timeZoneHint}
-      </p>
-      <FormAlert message={form.formError && d[form.formError]} />
-      <button
-        type="submit"
-        disabled={form.pending}
-        className={`${primaryButton} w-full`}
-      >
-        {form.pending ? d.addingSlot : d.addSlot}
-      </button>
-      <FormStatus message={form.succeeded && d.slotAdded} />
-    </form>
+          {active.kind === "add" && (
+            <SlotForm
+              session={session}
+              services={services}
+              day={day}
+              openedAt={active.openedAt}
+              practitioners={practitioners.map(({ name }) => name)}
+              onError={onError}
+              onSaved={handleCreated}
+            />
+          )}
+          {active.kind === "cancel" && panelSlot && (
+            <CancelPreview
+              key={panelSlot.id}
+              session={session}
+              slot={panelSlot}
+              serviceName={serviceName(panelSlot.serviceId)}
+              pending={cancelling}
+              error={cancelError}
+              onError={onError}
+              onConfirm={() => cancel(panelSlot)}
+              onKeep={closePanel}
+            />
+          )}
+          {active.kind === "offers" && panelSlot && (
+            <div className={stack}>
+              <FormStatus
+                message={
+                  cancelled?.slot.id === panelSlot.id && (
+                    <>
+                      {fill(d.cancelDone, {
+                        details: describe(cancelled.slot),
+                      })}{" "}
+                      <strong>{offersMessage(cancelled.offersSent)}</strong>
+                    </>
+                  )
+                }
+              />
+              <SlotOffers
+                key={panelSlot.id}
+                session={session}
+                slot={panelSlot}
+                serviceName={serviceName(panelSlot.serviceId)}
+                version={offersVersion}
+                onError={onError}
+              />
+            </div>
+          )}
+        </ContextPanel>
+      )}
+    </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { MeResponse } from "@/types/api";
+import type { ClinicContactResponse, MeResponse } from "@/types/api";
 import { ApiError, getMe, logout } from "./api";
 
 export type Session = MeResponse;
@@ -112,6 +112,20 @@ export function expireSession(requestEpoch: number): void {
   if (state.status !== "authenticated" || state.epoch !== requestEpoch) return;
   cancelInFlight();
   setState({ status: "anonymous" });
+}
+
+/** Applies saved contact details, without waiting for another read. */
+export function updateSessionContact({
+  clinicId,
+  address,
+  phone,
+}: ClinicContactResponse): void {
+  if (state.status !== "authenticated") return;
+  // Another account may have signed in while saving.
+  if (state.session.clinicId !== clinicId) return;
+  setState({ ...state, session: { ...state.session, address, phone } });
+  // A read in progress may predate the change: start it again.
+  if (inFlight) startFetch().catch(() => {});
 }
 
 function removeLegacyStorage() {

@@ -14,6 +14,7 @@ import {
   refreshSession,
   type AuthenticatedState,
 } from "@/lib/session";
+import { useOfferPolling } from "@/lib/useOfferPolling";
 import type { ServiceDto, SlotDto, WaitlistEntryDto } from "@/types/api";
 import { FormAlert } from "../fields";
 import { LoadingCard, RequireSession } from "../RequireSession";
@@ -69,6 +70,9 @@ function upsert<T extends { id: number }>(items: T[], item: T): T[] {
     ? items.map((existing) => (existing.id === item.id ? item : existing))
     : [...items, item];
 }
+
+const countClaimed = (slots: SlotDto[]) =>
+  slots.filter(({ status }) => status === "CLAIMED").length;
 
 /** Read failures that deserve more than the generic message. */
 const LOAD_ERRORS: readonly MessageKey[] = [
@@ -144,6 +148,36 @@ function ClinicDashboard({
     load();
     return () => controllerRef.current?.abort();
   }, [load]);
+
+  // While a slot is on offer, patients change the lists by themselves.
+  useOfferPolling(
+    data?.slots.some(({ status }) => status === "OPEN") ?? false,
+    async (signal) => {
+      // A full read is on its way.
+      if (!data || status === "loading") return;
+      const read = controllerRef.current;
+      const writes = writesRef.current;
+      try {
+        const [slots, waitlist] = await Promise.all([
+          listSlots(clinicId, undefined, signal),
+          listWaitlist(clinicId, signal),
+        ]);
+        // Superseded by a full read or by a write.
+        if (
+          signal.aborted ||
+          read !== controllerRef.current ||
+          writes !== writesRef.current
+        ) {
+          return;
+        }
+        setData((current) => current && { ...current, slots, waitlist });
+        if (countClaimed(slots) !== countClaimed(data.slots)) reloadResults();
+      } catch (error) {
+        // Otherwise silent: the next poll is a new attempt.
+        if (!signal.aborted && isAuthError(error)) expireSession(epoch);
+      }
+    },
+  );
 
   // Next keeps the page mounted when leaving it, possibly to pay: rely on the
   // session again when coming back.
@@ -242,6 +276,7 @@ function ClinicDashboard({
             {data && (
               <SlotsPanel
                 {...shared}
+                shown={view === "schedule"}
                 services={data.services}
                 slots={data.slots}
                 offersVersion={offersVersion}

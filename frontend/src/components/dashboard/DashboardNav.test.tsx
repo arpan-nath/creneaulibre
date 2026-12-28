@@ -61,6 +61,8 @@ function signInAs(role: UserRole, clinicId = 1) {
       subscriptionPlan: "SOLO",
       subscriptionStatus: "ACTIVE",
       trialEndsAt: null,
+      address: null,
+      phone: null,
     } satisfies Session,
   });
 }

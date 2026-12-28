@@ -106,6 +106,8 @@ interface AddFormOptions<F extends string, B> {
   parse: (values: Record<F, string>) => Parsed<F, B>;
   submit: (body: B) => Promise<void>;
   onError: (error: unknown) => MessageKey;
+  /** Computes the values to show and send from those typed so far. */
+  derive?: (typed: Record<F, string>) => Record<F, string>;
 }
 
 /** Saisie, validation et envoi communs aux trois formulaires d'ajout. */
@@ -115,9 +117,11 @@ export function useAddForm<F extends string, B>({
   parse,
   submit,
   onError,
+  derive,
 }: AddFormOptions<F, B>) {
   const { t } = useLanguage();
-  const [values, setValues] = useState(initial);
+  const [typed, setTyped] = useState(initial);
+  const values = derive ? derive(typed) : typed;
   const [errors, setErrors] = useState<FieldErrors<F>>({});
   const [formError, setFormError] = useState<MessageKey | null>(null);
   const [succeeded, setSucceeded] = useState(false);
@@ -141,7 +145,7 @@ export function useAddForm<F extends string, B>({
       setErrors({});
       try {
         await submit(parsed.body);
-        setValues(initial);
+        setTyped(initial);
         setSucceeded(true);
       } catch (error) {
         setFormError(onError(error));
@@ -158,7 +162,7 @@ export function useAddForm<F extends string, B>({
       value: values[name],
       error: errorKey && t.dashboard[errorKey],
       onChange: (value: string) => {
-        setValues((current) => ({ ...current, [name]: value }));
+        setTyped((current) => ({ ...current, [name]: value }));
         setErrors((current) => {
           const next = { ...current };
           for (const cleared of [name, ...related]) delete next[cleared];
@@ -198,6 +202,13 @@ export const CHANNELS: Record<NotifyChannel, MessageKey> = {
   EMAIL: "channelEmail",
   SMS: "channelSms",
   BOTH: "channelBoth",
+};
+
+/** Shorter names, for a badge next to a person. */
+export const CHANNEL_BADGES: Record<NotifyChannel, MessageKey> = {
+  EMAIL: "badgeEmail",
+  SMS: "badgeSms",
+  BOTH: "badgeBoth",
 };
 
 export type BadgeTone = "neutral" | "warning" | "success" | "danger" | "muted";
@@ -278,6 +289,16 @@ export function PanelLayout({
     </div>
   );
 }
+
+/**
+ * Vertical spacing that ignores the live regions while they are empty. They must
+ * stay in the page for their content to be announced.
+ */
+export const stack = "relative space-y-4 [&>:empty]:absolute";
+
+/** Rounded choice: practitioner filter and quick picks. */
+export const pill =
+  "min-h-11 min-w-11 max-w-full rounded-full border border-stone-300 bg-white px-4 text-sm font-semibold break-words text-stone-700 transition-colors hover:border-stone-400 hover:bg-stone-50 aria-pressed:border-teal-800 aria-pressed:bg-teal-800 aria-pressed:text-white";
 
 export const listItem =
   "rounded-2xl border border-stone-200/90 bg-white p-4 shadow-button sm:p-5";

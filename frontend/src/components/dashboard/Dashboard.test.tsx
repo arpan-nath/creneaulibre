@@ -45,6 +45,8 @@ beforeEach(() => {
       subscriptionPlan: "SOLO",
       subscriptionStatus: "ACTIVE",
       trialEndsAt: null,
+      address: null,
+      phone: null,
     },
   });
   vi.mocked(getBilling).mockReturnValue(new Promise(() => {}));
@@ -89,7 +91,10 @@ const QR_FR = { name: "Vos clients s'inscrivent eux-mêmes" };
 it("starts with the slots, without the QR code", async () => {
   await renderDashboard("/dashboard");
   expect(title()).toBe("Horaire");
-  expect(screen.getByRole("heading", { name: "Créneaux" })).toBeVisible();
+  expect(screen.getByRole("group", { name: "Choisir un jour" })).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Ajouter un créneau" }),
+  ).toBeVisible();
   expect(screen.queryByRole("region", QR_FR)).toBeNull();
   expect(screen.queryByRole("tablist")).toBeNull();
 });
@@ -146,6 +151,9 @@ it.each(["", "?tab=waitlist", "?tab=services", "?tab=qr"])(
 
 it("keeps the view in the URL, and what was typed in the others", async () => {
   await renderDashboard("/dashboard");
+  await userEvent.click(
+    screen.getByRole("button", { name: "Ajouter un créneau" }),
+  );
   await userEvent.type(screen.getByLabelText(/Praticien/), "Dre Lavoie");
 
   await userEvent.click(sidebar().getByRole("link", { name: /Liste d'attente/ }));
