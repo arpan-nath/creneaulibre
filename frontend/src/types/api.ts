@@ -147,6 +147,10 @@ export interface PublicOfferResponse {
   practitionerName: string;
   startsAt: IsoDateString;
   endsAt: IsoDateString;
+  /** CAD cents. Only shown when the API provides it. */
+  priceCents?: number | null;
+  clinicAddress?: string | null;
+  clinicPhone?: string | null;
 }
 
 export interface ClaimOfferResponse {
@@ -154,6 +158,8 @@ export interface ClaimOfferResponse {
   slotId: number;
   startsAt: IsoDateString;
   clinicName: string;
+  clinicAddress?: string | null;
+  clinicPhone?: string | null;
 }
 
 // 8. Inscription publique à la liste d'attente

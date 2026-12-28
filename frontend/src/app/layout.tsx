@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Footer } from "@/components/Footer";
-import { Header } from "@/components/Header";
 import { SessionProvider } from "@/components/SessionProvider";
 import { LanguageProvider } from "@/i18n/LanguageProvider";
 import "./globals.css";
@@ -20,8 +19,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="flex min-h-dvh flex-col bg-canvas text-stone-900 antialiased print:block print:min-h-0">
         <LanguageProvider>
           <SessionProvider>
-            <Header />
-            <main className="flex-1">{children}</main>
+            {/* Each route group brings its own header and main element. */}
+            {children}
             <Footer />
           </SessionProvider>
         </LanguageProvider>

@@ -25,6 +25,7 @@ import type {
 } from "@/types/api";
 import { fill, isUncertain, useAction } from "./dashboard/shared";
 import { FormAlert, SelectField, TextField } from "./fields";
+import { usePublishClinicName } from "./PatientClinicProvider";
 import { StatusPanel } from "./StatusPanel";
 import {
   card,
@@ -143,6 +144,19 @@ function toMessageKey(error: unknown): MessageKey {
   return "errorGeneric";
 }
 
+function knownClinicName(state: WaitlistState): string | null {
+  switch (state.kind) {
+    case "ready":
+      return state.clinic.clinicName;
+    case "joined":
+      return state.result.clinicName;
+    case "alreadyJoined":
+      return state.clinicName;
+    default:
+      return null;
+  }
+}
+
 export function PublicWaitlistForm({ clinicSlug }: { clinicSlug: string }) {
   const { t } = useLanguage();
   const p = t.publicWaitlist;
@@ -170,6 +184,8 @@ export function PublicWaitlistForm({ clinicSlug }: { clinicSlug: string }) {
     );
     return () => controller.abort();
   }, [clinicSlug, attempt]);
+
+  usePublishClinicName(knownClinicName(state));
 
   function reload() {
     setState({ kind: "loading" });

@@ -1,6 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
+import SiteLayout from "@/app/(site)/layout";
 import RootLayout from "@/app/layout";
 import { renderInLanguage } from "@/test/renderInLanguage";
 import { Footer } from "./Footer";
@@ -49,7 +50,9 @@ it.each([
 
 it("follows the main content in the root layout, once", () => {
   const html = renderToStaticMarkup(
-    <RootLayout params={Promise.resolve({})}>Contenu</RootLayout>,
+    <RootLayout params={Promise.resolve({})}>
+      <SiteLayout>Contenu</SiteLayout>
+    </RootLayout>,
   );
   expect(html).toMatch(/Contenu<\/main><footer[^>]*>/);
   expect(html.match(/<footer/g)).toHaveLength(1);

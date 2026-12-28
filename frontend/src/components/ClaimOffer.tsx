@@ -10,21 +10,25 @@ import {
   isRateLimited,
 } from "@/lib/api";
 import { googleCalendarUrl } from "@/lib/calendar";
+import { formatCadCents } from "@/lib/currency";
 import {
-  formatDate,
+  formatAppointmentLength,
   formatDateTime,
+  formatDay,
   formatDuration,
-  formatTimeRange,
+  formatTime,
+  formatZonedTime,
 } from "@/lib/datetime";
 import { useRemainingSeconds } from "@/lib/useRemainingSeconds";
 import type { ClaimOfferResponse, PublicOfferResponse } from "@/types/api";
 import { fill } from "./dashboard/shared";
+import { usePublishClinicName } from "./PatientClinicProvider";
 import { StatusPanel } from "./StatusPanel";
 import {
-  card,
-  narrowShell,
   noticeBox,
   primaryButton,
+  secondaryButton,
+  skeleton,
   textLink,
 } from "./styles";
 
@@ -104,9 +108,11 @@ function isIneligible(error: unknown): boolean {
 }
 
 export function ClaimOffer({ token }: { token: string }) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const [state, setState] = useState<ClaimState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
+  /** For the header only: kept in the states that do not carry the offer. */
+  const [clinicName, setClinicName] = useState<string | null>(null);
   /** Verrou synchrone : deux clics peuvent précéder le rendu suivant. */
   const claimStartedRef = useRef(false);
   const remaining = useRemainingSeconds(
@@ -125,7 +131,9 @@ export function ClaimOffer({ token }: { token: string }) {
     const isStale = () => controller.signal.aborted || claimStartedRef.current;
     getPublicOffer(token, controller.signal).then(
       (offer) => {
-        if (!isStale()) setState(fromOffer(offer));
+        if (isStale()) return;
+        setClinicName(offer.clinicName);
+        setState(fromOffer(offer));
       },
       (error: unknown) => {
         if (isStale()) return;
@@ -141,6 +149,8 @@ export function ClaimOffer({ token }: { token: string }) {
     );
     return () => controller.abort();
   }, [token, attempt]);
+
+  usePublishClinicName(clinicName);
 
   function retryLoad() {
     setState({ kind: "loading" });
@@ -217,34 +227,54 @@ export function ClaimOffer({ token }: { token: string }) {
       const { offer } = view;
       const claiming = view.kind === "claiming";
       return (
-        <ClaimCard>
-          <p className="font-semibold break-words text-teal-800">
-            {offer.clinicName}
-          </p>
-          <h1 className="mt-1 text-3xl leading-tight font-bold tracking-tight text-balance">
-            {t.claim.title}
-          </h1>
-          <p className="mt-2 text-stone-700">{t.claim.intro}</p>
-          <OfferDetails offer={offer} showExpiry remaining={remaining} />
-          <div role="alert">
-            {view.kind === "ready" && view.notice && (
-              <p className="mt-6 rounded-xl border border-rose-200 bg-rose-50 p-3 text-rose-800">
-                {t.claim[view.notice]}
+        <ClaimShell
+          actions={
+            <>
+              {/* Always there to be announced; cancels its gap while empty. */}
+              <div role="alert" className="empty:-mb-3">
+                {view.kind === "ready" && view.notice && (
+                  <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-[0.9375rem] text-rose-800">
+                    {t.claim[view.notice]}
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <p className="text-[0.9375rem] text-stone-700">
+                  {t.claim.firstCome}
+                </p>
+                {remaining !== null && remaining > 0 && (
+                  // Silent on purpose: once the offer runs out, the expired
+                  // screen takes the focus and is announced.
+                  <p
+                    role="timer"
+                    aria-live="off"
+                    aria-label={t.claim.countdownLabel}
+                    className="text-[1.0625rem] font-bold tabular-nums"
+                  >
+                    {formatDuration(remaining)}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={claiming}
+                onClick={() => claim(offer)}
+                className={`${primaryButton} min-h-14 w-full text-lg`}
+              >
+                {claiming ? t.claim.submitting : t.claim.submit}
+              </button>
+              <p role="status" className="sr-only">
+                {claiming ? t.claim.submitting : ""}
               </p>
-            )}
-          </div>
-          <button
-            type="button"
-            disabled={claiming}
-            onClick={() => claim(offer)}
-            className={`${primaryButton} mt-6 w-full text-lg`}
-          >
-            {claiming ? t.claim.submitting : t.claim.submit}
-          </button>
-          <p role="status" className="sr-only">
-            {claiming ? t.claim.submitting : ""}
-          </p>
-        </ClaimCard>
+              <p className="text-[0.9375rem] leading-snug text-stone-700">
+                {t.claim.ignore}
+              </p>
+            </>
+          }
+        >
+          <h1 className={titleText}>{t.claim.title}</h1>
+          <SlotSummary offer={offer} />
+        </ClaimShell>
       );
     }
 
@@ -253,67 +283,63 @@ export function ClaimOffer({ token }: { token: string }) {
         ? { ...view.offer, ...pickClaim(view.claim) }
         : view.offer;
       return (
-        <ClaimCard>
-          <StatusPanel
-            tone="success"
-            title={t.claim.confirmedTitle}
-            text={t.claim.confirmedText}
-          >
-            <OfferDetails offer={offer} />
-            <CalendarActions token={token} offer={offer} />
-          </StatusPanel>
-        </ClaimCard>
+        <ClaimShell actions={<CalendarActions token={token} offer={offer} />}>
+          <ResultTitle confirmed>{t.claim.confirmedTitle}</ResultTitle>
+          <SlotSummary offer={offer} confirmed />
+          <ClinicContact offer={offer} />
+        </ClaimShell>
       );
     }
 
     case "taken":
       return (
-        <ClaimCard>
-          <StatusPanel
-            tone="taken"
-            title={t.claim.takenTitle}
-            text={t.claim.takenText}
-          />
-        </ClaimCard>
+        <StillWaiting title={t.claim.takenTitle} text={t.claim.takenText} />
       );
 
     case "expired":
       return (
-        <ClaimCard>
-          <StatusPanel
-            tone="expired"
-            title={t.claim.expiredTitle}
-            text={t.claim.expiredText}
-          />
-        </ClaimCard>
+        <StillWaiting title={t.claim.expiredTitle} text={t.claim.expiredText} />
       );
 
     case "ineligible":
+      // Never says that the rank is kept: this registration is over.
       return (
-        <ClaimCard>
-          <StatusPanel
-            tone="taken"
-            title={t.claim.ineligibleTitle}
-            text={t.claim.ineligibleText}
-          />
-        </ClaimCard>
+        <ClaimShell>
+          <ResultTitle>{t.claim.ineligibleTitle}</ResultTitle>
+          <div className="mt-7 rounded-2xl bg-stone-100 p-5 text-stone-800">
+            <p>{t.claim.ineligibleText}</p>
+            <p className="mt-3 font-semibold">{t.claim.ineligibleContact}</p>
+          </div>
+        </ClaimShell>
       );
 
     case "notFound":
       return (
-        <ClaimCard>
+        <ClaimShell>
           <StatusPanel
             tone="notFound"
             title={t.claim.notFoundTitle}
             text={t.claim.notFoundText}
           />
-        </ClaimCard>
+        </ClaimShell>
       );
 
     case "loadError":
     case "claimError":
       return (
-        <ClaimCard>
+        <ClaimShell
+          actions={
+            <button
+              type="button"
+              onClick={() =>
+                view.kind === "loadError" ? retryLoad() : retryClaim(view.offer)
+              }
+              className={`${primaryButton} min-h-14 w-full text-lg`}
+            >
+              {t.claim.retry}
+            </button>
+          }
+        >
           <StatusPanel
             tone="error"
             title={t.claim.errorTitle}
@@ -326,54 +352,139 @@ export function ClaimOffer({ token }: { token: string }) {
             }
           >
             {view.kind === "claimError" && (
-              <OfferDetails offer={view.offer} showExpiry />
+              <>
+                <SlotSummary offer={view.offer} />
+                <p className={`${noticeBox} mt-5`}>
+                  {t.claim.expires}{" "}
+                  <strong>{formatDateTime(view.offer.expiresAt, lang)}</strong>
+                </p>
+              </>
             )}
-            <button
-              type="button"
-              onClick={() =>
-                view.kind === "loadError" ? retryLoad() : retryClaim(view.offer)
-              }
-              className={`${primaryButton} mt-6 w-full`}
-            >
-              {t.claim.retry}
-            </button>
           </StatusPanel>
-        </ClaimCard>
+        </ClaimShell>
       );
   }
 }
 
-/** La réponse du POST fait foi pour la clinique et le début du rendez-vous. */
-function pickClaim({ clinicName, startsAt }: ClaimOfferResponse) {
-  return { clinicName, startsAt };
+/**
+ * La réponse du POST fait foi pour la clinique et le début du rendez-vous.
+ * Contact details missing from it must not erase those of the offer.
+ */
+function pickClaim(claim: ClaimOfferResponse): Partial<PublicOfferResponse> {
+  const { clinicName, startsAt, clinicAddress, clinicPhone } = claim;
+  return {
+    clinicName,
+    startsAt,
+    ...(clinicAddress?.trim() && { clinicAddress }),
+    ...(clinicPhone?.trim() && { clinicPhone }),
+  };
 }
 
-function ClaimCard({ children }: { children: ReactNode }) {
+const titleText =
+  "text-3xl leading-[1.15] font-bold tracking-tight text-balance break-words";
+
+/**
+ * Fills the screen below the header (4rem and its border) on a phone, which
+ * puts the actions at the bottom of the screen and the footer below the fold.
+ * A centred card on wider screens.
+ */
+function ClaimShell({
+  actions,
+  children,
+}: {
+  /** Always visible, unless the screen is too short to spare the room. */
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <div className={narrowShell}>
-      <div className={card}>{children}</div>
+    <div className="mx-auto flex min-h-[calc(100svh-4rem-1px)] w-full max-w-lg flex-col bg-white sm:my-14 sm:min-h-0 sm:rounded-2xl sm:border sm:border-stone-200/90 sm:shadow-card">
+      <div className="flex-1 px-5 pt-7 pb-5 sm:px-7">{children}</div>
+      {actions && (
+        <div className="sticky bottom-0 flex flex-col gap-3 border-t border-stone-200 bg-white px-5 pt-4 pb-5 sm:rounded-b-2xl sm:px-7 [@media(max-height:30rem)]:static">
+          {actions}
+        </div>
+      )}
     </div>
+  );
+}
+
+/** Outcome of the offer. Takes the focus, so that it is announced. */
+function ResultTitle({
+  confirmed = false,
+  children,
+}: {
+  confirmed?: boolean;
+  children: string;
+}) {
+  const ref = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    ref.current?.focus();
+  }, []);
+
+  return (
+    <h1
+      ref={ref}
+      tabIndex={-1}
+      className={`${titleText} flex items-center gap-3 outline-none`}
+    >
+      {confirmed && (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 32 32"
+          className="size-9.5 shrink-0"
+        >
+          <circle cx="16" cy="16" r="16" className="fill-teal-800" />
+          <path
+            d="m9 16.5 5 5 9-11"
+            fill="none"
+            stroke="#fff"
+            strokeWidth="3.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+      {children}
+    </h1>
+  );
+}
+
+/** The slot is gone, but the patient keeps their rank on the waitlist. */
+function StillWaiting({ title, text }: { title: string; text: string }) {
+  const { t } = useLanguage();
+  return (
+    <ClaimShell
+      actions={
+        <p className="text-[0.9375rem] text-stone-700">{t.claim.nothingToDo}</p>
+      }
+    >
+      <ResultTitle>{title}</ResultTitle>
+      <p className="mt-3 text-[1.0625rem] text-stone-700">{text}</p>
+      <div className="mt-7 rounded-2xl bg-mist p-5 text-teal-900">
+        <h2 className="text-xl leading-tight font-bold tracking-tight">
+          {t.claim.stillWaitingTitle}
+        </h2>
+        <p className="mt-2">{t.claim.stillWaitingText}</p>
+      </div>
+    </ClaimShell>
   );
 }
 
 export function ClaimLoading() {
   const { t } = useLanguage();
   return (
-    <ClaimCard>
+    <ClaimShell>
       <p role="status" className="font-medium text-stone-700">
         {t.claim.loading}
       </p>
-      <div
-        aria-hidden="true"
-        className="mt-6 space-y-4 motion-safe:animate-pulse"
-      >
-        <div className="h-9 w-3/4 rounded-lg bg-stone-200" />
-        <div className="h-5 w-full rounded bg-stone-200" />
-        <div className="h-5 w-5/6 rounded bg-stone-200" />
-        <div className="h-5 w-2/3 rounded bg-stone-200" />
-        <div className="h-12 w-full rounded-xl bg-stone-200" />
+      <div aria-hidden="true" className="mt-5">
+        <div className={`${skeleton} h-9 w-3/4`} />
+        <div className={`${skeleton} mt-5 h-40`} />
+        <div className={`${skeleton} mt-5 h-6 w-2/3`} />
+        <div className={`${skeleton} mt-2 h-5 w-1/2`} />
       </div>
-    </ClaimCard>
+    </ClaimShell>
   );
 }
 
@@ -398,11 +509,11 @@ function CalendarActions({
   });
 
   return (
-    <div className="mt-6 text-center">
+    <>
       <a
         href={getOfferCalendarIcsUrl(token)}
         download
-        className={`${primaryButton} w-full`}
+        className={`${primaryButton} min-h-14 w-full text-lg`}
       >
         {t.claim.addToCalendar}
       </a>
@@ -411,75 +522,100 @@ function CalendarActions({
           href={googleUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className={`${textLink} mt-2 inline-flex min-h-11 items-center text-sm`}
+          className={`${secondaryButton} min-h-12 w-full text-base!`}
         >
-          {t.claim.openGoogleCalendar}
-          <span className="sr-only"> ({t.claim.newTab})</span>
+          {/* A single flex item: the button gap would split the text. */}
+          <span>
+            {t.claim.openGoogleCalendar}
+            <span className="sr-only"> ({t.claim.newTab})</span>
+          </span>
         </a>
       )}
+    </>
+  );
+}
+
+/** When, what and with whom: the facts to check, then to remember. */
+function SlotSummary({
+  offer,
+  confirmed = false,
+}: {
+  offer: PublicOfferResponse;
+  confirmed?: boolean;
+}) {
+  const { t, lang } = useLanguage();
+  const practitioner = offer.practitionerName?.trim();
+  const facts = [
+    formatAppointmentLength(offer.startsAt, offer.endsAt),
+    typeof offer.priceCents === "number"
+      ? formatCadCents(offer.priceCents, lang)
+      : null,
+  ].filter(Boolean);
+
+  return (
+    <>
+      <div
+        className={`mt-5 rounded-2xl p-5 ${confirmed ? "bg-teal-900 text-white" : "bg-mist text-teal-900"}`}
+      >
+        <p className="text-xl leading-snug font-semibold first-letter:uppercase">
+          {formatDay(offer.startsAt, lang)}
+        </p>
+        <p className="mt-0.5 text-6xl leading-[1.05] font-bold tracking-[-0.045em] tabular-nums">
+          {formatTime(offer.startsAt, lang)}
+        </p>
+        <p className="mt-1.5">
+          {fill(t.claim.until, { time: formatZonedTime(offer.endsAt, lang) })}
+        </p>
+      </div>
+      <div className="mt-5 break-words">
+        <p className="text-[1.1875rem] leading-snug font-bold tracking-tight">
+          {offer.serviceName}
+        </p>
+        {practitioner && (
+          <p className="mt-0.5 text-stone-700">
+            {fill(t.claim.practitioner, { name: practitioner })}
+          </p>
+        )}
+        {facts.length > 0 && (
+          <p className="mt-0.5 text-stone-700">{facts.join(" · ")}</p>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** Each contact detail is left out when the clinic gave none. */
+function ClinicContact({ offer }: { offer: PublicOfferResponse }) {
+  const address = offer.clinicAddress?.trim();
+  const phone = offer.clinicPhone?.trim();
+  const phoneUrl = phone && telUrl(phone);
+
+  return (
+    <div className="mt-5 border-t border-stone-200 pt-4 break-words">
+      <p className="font-semibold">{offer.clinicName}</p>
+      {address && (
+        <p className="mt-0.5 whitespace-pre-line text-stone-700">{address}</p>
+      )}
+      {phone &&
+        (phoneUrl ? (
+          <a
+            href={phoneUrl}
+            // Keeps the link clear of the action bar when it takes the focus.
+            className={`${textLink} inline-flex min-h-11 scroll-mb-48 items-center`}
+          >
+            {phone}
+          </a>
+        ) : (
+          <p className="text-stone-700">{phone}</p>
+        ))}
     </div>
   );
 }
 
-function OfferDetails({
-  offer,
-  showExpiry = false,
-  remaining = null,
-}: {
-  offer: PublicOfferResponse;
-  showExpiry?: boolean;
-  /** Seconds left. No countdown when it is unknown or over. */
-  remaining?: number | null;
-}) {
-  const { t, lang } = useLanguage();
-  const rows = [
-    { label: t.claim.clinic, value: offer.clinicName },
-    { label: t.claim.service, value: offer.serviceName },
-    { label: t.claim.practitioner, value: offer.practitionerName },
-  ];
-
-  return (
-    <>
-      {/* The two facts to check before claiming, and to remember afterwards. */}
-      <dl className="mt-5 rounded-xl border border-teal-800/20 bg-teal-50 p-4 text-teal-950">
-        <dt className="sr-only">{t.claim.date}</dt>
-        <dd className="text-xl leading-snug font-bold tracking-tight first-letter:uppercase">
-          {formatDate(offer.startsAt, lang)}
-        </dd>
-        <dt className="sr-only">{t.claim.time}</dt>
-        <dd className="mt-1 text-lg font-semibold tabular-nums">
-          {formatTimeRange(offer.startsAt, offer.endsAt, lang)}
-        </dd>
-      </dl>
-      <dl className="mt-2 divide-y divide-stone-200 border-b border-stone-200">
-        {rows.map(({ label, value }) => (
-          <div key={label} className="flex gap-4 py-3">
-            <dt className="w-24 shrink-0 text-stone-600">{label}</dt>
-            <dd className="min-w-0 font-semibold break-words">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      {showExpiry && (
-        <div className={`${noticeBox} mt-4 tabular-nums`}>
-          <p>
-            {t.claim.expires}{" "}
-            <strong>{formatDateTime(offer.expiresAt, lang)}</strong>
-          </p>
-          {remaining !== null && remaining > 0 && (
-            // Silent on purpose: once the offer runs out, the expired panel
-            // takes the focus and is announced.
-            <p
-              role="timer"
-              aria-live="off"
-              aria-label={t.claim.countdownLabel}
-              className="mt-1 text-base"
-            >
-              {t.claim.countdown}{" "}
-              <strong>{formatDuration(remaining)}</strong>
-            </p>
-          )}
-        </div>
-      )}
-    </>
-  );
+/** Null without any digit. An extension is left out: it cannot be dialled. */
+function telUrl(phone: string): string | null {
+  const main = /^\D*\d[^a-z#/;,]*/i.exec(phone)?.[0];
+  if (!main) return null;
+  const digits = main.replace(/\D/g, "");
+  return `tel:${/^\D*\+/.test(main) ? "+" : ""}${digits}`;
 }
