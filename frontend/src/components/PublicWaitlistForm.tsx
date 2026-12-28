@@ -446,7 +446,7 @@ function JoinForm({
             {CHANNELS.map(({ value, label }) => (
               <label
                 key={value}
-                className="flex min-h-13 cursor-pointer items-center gap-3 rounded-xl border border-stone-500 bg-white px-3.5 py-2 font-medium transition-colors hover:border-stone-700 has-checked:border-teal-800 has-checked:bg-teal-50 has-checked:ring-1 has-checked:ring-teal-800 has-disabled:cursor-not-allowed"
+                className="flex min-h-13 cursor-pointer items-center gap-3 rounded-xl border border-stone-500 bg-surface px-3.5 py-2 font-medium transition-colors hover:border-stone-700 has-checked:border-teal-800 has-checked:bg-teal-50 has-checked:ring-1 has-checked:ring-teal-800 has-disabled:cursor-not-allowed"
               >
                 <input
                   type="radio"
@@ -534,7 +534,7 @@ function ConsentField({
   return (
     <div>
       <label
-        className={`flex cursor-pointer items-start gap-3 rounded-xl border bg-white p-3.5 text-[0.9375rem] has-checked:border-teal-800 has-checked:bg-teal-50 has-disabled:cursor-not-allowed ${error ? "border-rose-700" : "border-stone-500"}`}
+        className={`flex cursor-pointer items-start gap-3 rounded-xl border bg-surface p-3.5 text-[0.9375rem] has-checked:border-teal-800 has-checked:bg-teal-50 has-disabled:cursor-not-allowed ${error ? "border-rose-700" : "border-stone-500"}`}
       >
         <input
           type="checkbox"

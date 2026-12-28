@@ -36,8 +36,8 @@ export function KpiCards({
       label: b.savedRevenue,
       value: savedCents === null ? null : formatCadCents(savedCents, lang),
       hint: t.dashboard.kpiRevenueHint,
-      tone: "col-span-2 border-teal-900 bg-teal-900 text-white sm:col-span-1",
-      muted: "text-teal-50",
+      tone: "col-span-2 border-brand-strong bg-brand-strong text-white sm:col-span-1",
+      muted: "text-white/90",
     },
     {
       label: b.filledSlots,
@@ -63,7 +63,7 @@ export function KpiCards({
             {loading ? (
               <span
                 aria-hidden="true"
-                className={`block h-9 w-20 rounded-lg motion-safe:animate-pulse sm:h-10 ${tone ? "bg-teal-800" : "bg-stone-200"}`}
+                className={`block h-9 w-20 rounded-lg motion-safe:animate-pulse sm:h-10 ${tone ? "bg-brand" : "bg-stone-200"}`}
               />
             ) : (
               (value ?? "—")
@@ -84,11 +84,14 @@ export function RoiBanner({
   clinicId,
   epoch,
   version,
+  waiting = false,
 }: {
   clinicId: number;
   epoch: number;
   /** Changes when the figures have to be read again. */
   version: number;
+  /** The schedule, above the results on a phone, is still loading. */
+  waiting?: boolean;
 }) {
   const { t } = useLanguage();
   const d = t.dashboard;
@@ -116,7 +119,10 @@ export function RoiBanner({
   }, [clinicId, epoch, version]);
 
   return (
-    <section aria-labelledby="kpi-title" className="mt-8 lg:order-first lg:mt-0 lg:mb-6">
+    <section
+      aria-labelledby="kpi-title"
+      className={`mt-8 lg:order-first lg:mt-0 lg:mb-6 ${waiting ? "max-lg:hidden" : ""}`}
+    >
       <h2 id="kpi-title" className="sr-only">
         {d.kpiTitle}
       </h2>

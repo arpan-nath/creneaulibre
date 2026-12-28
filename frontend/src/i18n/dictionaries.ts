@@ -1,7 +1,33 @@
 const fr = {
+  /** Browser tab titles; the dashboard pages use the names of `nav`. */
+  titles: {
+    home: "Vos rendez-vous annulés trouvent preneur",
+    login: "Espace clinique",
+    claim: "Réclamer un créneau",
+    waitlist: "Liste d'attente",
+    invite: "Rejoindre une équipe",
+    privacy: "Politique de confidentialité",
+    terms: "Conditions d'utilisation",
+    notFound: "Page introuvable",
+  },
+  notFound: {
+    title: "Cette page est introuvable",
+    text: "L'adresse est peut-être incomplète, ou la page n'existe plus.",
+    home: "Aller à l'accueil",
+    patient:
+      "Vous veniez d'un SMS ou d'un courriel de votre clinique ? Rouvrez le lien au complet depuis le message.",
+  },
+  theme: {
+    label: "Apparence",
+    system: "Auto",
+    light: "Clair",
+    dark: "Sombre",
+  },
   header: {
     home: "CréneauLibre, accueil",
     login: "Espace clinique",
+    trial: "Essai gratuit",
+    skip: "Aller au contenu",
     dashboard: "Tableau de bord",
     language: "Langue",
   },
@@ -22,6 +48,9 @@ const fr = {
       "Pour les cliniques dentaires, de physiothérapie, d'ostéopathie et de chiropratique, ainsi que les salons.",
     register: "Créer mon compte",
     openDashboard: "Ouvrir mon tableau de bord",
+    assurance1: "14 jours gratuits, sans carte de crédit",
+    assurance2: "Rien à installer, ni pour vous ni pour vos clients",
+    assurance3: "En français et en anglais",
     demoHint: "Clinique fictive déjà remplie. Aucune inscription requise.",
     previewTitle: "Exemple de journée",
     previewDay: "Mardi",
@@ -49,6 +78,50 @@ const fr = {
     step3Title: "La première qui répond l'obtient",
     step3Text:
       "Le créneau lui est attribué. Les autres voient aussitôt qu'il n'est plus libre.",
+    startTitle: "Ce qu'il vous faut pour commencer",
+    startIntro:
+      "Un nom de clinique, un courriel et un mot de passe. Le reste se fait dans le tableau de bord, qui vous guide.",
+    start1Title: "Inscrivez vos services",
+    start1Text: "Un nom, une durée et, si vous le voulez, un prix.",
+    start2Title: "Affichez votre code QR",
+    start2Text:
+      "L'affiche est prête à imprimer. Vos clients s'inscrivent eux-mêmes avec leur téléphone.",
+    start3Title: "Ajoutez vos rendez-vous",
+    start3Text:
+      "Entrez-les un à un, ou importez le fichier .ics de votre calendrier.",
+    faqTitle: "Questions fréquentes",
+    faq: [
+      {
+        question: "Mes clients doivent-ils créer un compte ?",
+        answer:
+          "Non. Ils s'inscrivent avec leur nom et un courriel ou un numéro de cellulaire, puis acceptent une place à partir du lien reçu. Aucune application, aucun mot de passe.",
+      },
+      {
+        question: "Que se passe-t-il si deux personnes répondent en même temps ?",
+        answer:
+          "Une seule obtient la place. L'autre voit aussitôt qu'elle est prise et garde son rang sur la liste d'attente.",
+      },
+      {
+        question: "Dois-je changer de logiciel de rendez-vous ?",
+        answer:
+          "Non. Vous pouvez importer vos rendez-vous avec un fichier .ics et voir vos créneaux dans Google Agenda, Calendrier Apple ou Outlook. À savoir : c'est l'annulation faite dans CréneauLibre qui prévient la liste d'attente.",
+      },
+      {
+        question: "Que se passe-t-il après les 14 jours d'essai ?",
+        answer:
+          "Vous choisissez un forfait pour continuer à offrir vos annulations. Rien n'est facturé sans votre accord, puisque l'essai ne demande pas de carte. Un abonnement s'annule en tout temps.",
+      },
+      {
+        question: "Comment les renseignements de mes clients sont-ils traités ?",
+        answer:
+          "Ils servent seulement à gérer votre liste d'attente et à envoyer les alertes. Les personnes qui s'inscrivent en ligne donnent leur consentement, et nous ne vendons aucun renseignement.",
+      },
+    ],
+    faqPrivacy: "Lire la politique de confidentialité",
+    closingTitle: "Prêt pour votre prochaine annulation ?",
+    closingText:
+      "Créez votre compte maintenant et affichez votre code QR dès aujourd'hui.",
+    closingContact: "Une question avant de commencer ? Écrivez-nous :",
     pricingTitle: "Tarifs",
     pricingIntro:
       "Commencez par 14 jours d'essai gratuit, sans carte de crédit. Vous choisissez un forfait ensuite.",
@@ -90,6 +163,8 @@ const fr = {
     email: "Courriel",
     password: "Mot de passe",
     passwordHint: "Au moins 8 caractères.",
+    showPassword: "Afficher",
+    hidePassword: "Masquer",
     loginSubmit: "Se connecter",
     loginLoading: "Connexion en cours…",
     registerSubmit: "Créer le compte",
@@ -270,6 +345,24 @@ const fr = {
     slotClaimed: "Repris",
     slotExpired: "Expiré",
     slotsEmpty: "Aucun créneau pour l'instant.",
+    slotsEmptyHint:
+      "Ajoutez vos rendez-vous à venir. Si l'un d'eux est annulé, la liste d'attente est prévenue aussitôt.",
+    startTitle: "Pour bien commencer",
+    startIntro: "Trois étapes, dans l'ordre que vous voulez.",
+    startDone: "Terminé",
+    startTodo: "À faire",
+    startServices: "Indiquez vos services et leur prix",
+    startServicesText:
+      "Un premier service est déjà créé : modifiez-le et ajoutez les vôtres. Le prix sert à calculer vos revenus sauvés.",
+    startServicesLink: "Voir mes services",
+    startQr: "Invitez vos clients à s'inscrire",
+    startQrText:
+      "Imprimez l'affiche avec votre code QR, ou envoyez le lien de votre page.",
+    startQrLink: "Voir mon code QR",
+    startSlots: "Ajoutez vos rendez-vous",
+    startSlotsText:
+      "Utilisez « Ajouter un créneau » ci-dessous, ou importez le fichier .ics de votre calendrier.",
+    startSlotsLink: "Importer un calendrier",
     cascadeNote:
       "Si les premiers clients ne répondent pas avant l'expiration de l'offre, la vague suivante de la liste d'attente est relancée automatiquement.",
     addingSlot: "Ajout du créneau…",
@@ -337,6 +430,9 @@ const fr = {
     kpiUnavailable: "Résultats indisponibles pour l'instant.",
     kpiRevenueHint: "Selon le prix de vos services.",
     waitlistEmpty: "Personne n'est en attente pour l'instant.",
+    waitlistEmptyHint:
+      "Partagez votre page d'inscription ou votre code QR : vos clients s'ajoutent eux-mêmes.",
+    waitlistFinished: "Inscriptions terminées ({count})",
     waitlistWaiting: "En attente",
     waitlistNotified: "Prévenu",
     waitlistClaimed: "Créneau obtenu",
@@ -371,6 +467,11 @@ const fr = {
     addService: "Ajouter un service",
     addingService: "Ajout du service…",
     serviceAdded: "Le service est ajouté.",
+    serviceEdit: "Modifier",
+    serviceSave: "Enregistrer",
+    serviceSaving: "Enregistrement…",
+    serviceSaved: "Le service est modifié.",
+    serviceKeep: "Fermer sans modifier",
     serviceName: "Nom du service",
     duration: "Durée en minutes",
     durationInvalid: "Entrez un nombre entier de minutes supérieur à 0.",
@@ -806,9 +907,34 @@ const fr = {
 export type Dictionary = typeof fr;
 
 const en: Dictionary = {
+  titles: {
+    home: "Your cancelled appointments fill themselves",
+    login: "Clinic sign-in",
+    claim: "Claim a slot",
+    waitlist: "Waitlist",
+    invite: "Join a team",
+    privacy: "Privacy Policy",
+    terms: "Terms of Service",
+    notFound: "Page not found",
+  },
+  notFound: {
+    title: "This page could not be found",
+    text: "The address may be incomplete, or the page no longer exists.",
+    home: "Go to the home page",
+    patient:
+      "Did you come from a text or an email from your clinic? Open the full link again from the message.",
+  },
+  theme: {
+    label: "Appearance",
+    system: "Auto",
+    light: "Light",
+    dark: "Dark",
+  },
   header: {
     home: "CréneauLibre, home",
     login: "Clinic sign-in",
+    trial: "Free trial",
+    skip: "Skip to content",
     dashboard: "Dashboard",
     language: "Language",
   },
@@ -829,6 +955,9 @@ const en: Dictionary = {
       "For dental, physiotherapy, osteopathy and chiropractic clinics, and for salons.",
     register: "Create my account",
     openDashboard: "Open my dashboard",
+    assurance1: "14 days free, no credit card",
+    assurance2: "Nothing to install, for you or your clients",
+    assurance3: "In French and English",
     demoHint: "A fictional clinic, already filled in. No sign-up required.",
     previewTitle: "Example of a day",
     previewDay: "Tuesday",
@@ -856,6 +985,49 @@ const en: Dictionary = {
     step3Title: "The first to respond gets it",
     step3Text:
       "The slot is theirs. Everyone else sees right away that it is no longer available.",
+    startTitle: "What you need to get started",
+    startIntro:
+      "A clinic name, an email and a password. The rest happens in the dashboard, which guides you.",
+    start1Title: "List your services",
+    start1Text: "A name, a duration and, if you like, a price.",
+    start2Title: "Put up your QR code",
+    start2Text:
+      "The poster is ready to print. Your clients sign themselves up with their phone.",
+    start3Title: "Add your appointments",
+    start3Text:
+      "Enter them one by one, or import the .ics file of your calendar.",
+    faqTitle: "Frequently asked questions",
+    faq: [
+      {
+        question: "Do my clients need to create an account?",
+        answer:
+          "No. They sign up with their name and an email or mobile number, then accept a spot from the link they receive. No app, no password.",
+      },
+      {
+        question: "What if two people respond at the same time?",
+        answer:
+          "Only one gets the spot. The other sees right away that it is taken, and keeps their place on the waitlist.",
+      },
+      {
+        question: "Do I have to change my booking software?",
+        answer:
+          "No. You can import your appointments with an .ics file and see your slots in Google Calendar, Apple Calendar or Outlook. Good to know: it is the cancellation made in CréneauLibre that notifies the waitlist.",
+      },
+      {
+        question: "What happens after the 14-day trial?",
+        answer:
+          "You choose a plan to keep offering your cancellations. Nothing is charged without your consent, since the trial does not ask for a card. You can cancel a subscription at any time.",
+      },
+      {
+        question: "How is my clients' information handled?",
+        answer:
+          "It is only used to manage your waitlist and send the alerts. People who sign up online give their consent, and we do not sell any information.",
+      },
+    ],
+    faqPrivacy: "Read the privacy policy",
+    closingTitle: "Ready for your next cancellation?",
+    closingText: "Create your account now and put up your QR code today.",
+    closingContact: "A question before you start? Write to us:",
     pricingTitle: "Pricing",
     pricingIntro:
       "Start with a 14-day free trial, no credit card needed. You choose a plan afterwards.",
@@ -895,6 +1067,8 @@ const en: Dictionary = {
     email: "Email",
     password: "Password",
     passwordHint: "At least 8 characters.",
+    showPassword: "Show",
+    hidePassword: "Hide",
     loginSubmit: "Sign in",
     loginLoading: "Signing in…",
     registerSubmit: "Create account",
@@ -1073,6 +1247,24 @@ const en: Dictionary = {
     slotClaimed: "Claimed",
     slotExpired: "Expired",
     slotsEmpty: "No slots yet.",
+    slotsEmptyHint:
+      "Add your upcoming appointments. If one of them is cancelled, the waitlist is notified right away.",
+    startTitle: "Getting started",
+    startIntro: "Three steps, in any order.",
+    startDone: "Done",
+    startTodo: "To do",
+    startServices: "List your services and their price",
+    startServicesText:
+      "A first service is already there: edit it and add your own. The price is used to work out your saved revenue.",
+    startServicesLink: "See my services",
+    startQr: "Invite your clients to sign up",
+    startQrText:
+      "Print the poster with your QR code, or send the link to your page.",
+    startQrLink: "See my QR code",
+    startSlots: "Add your appointments",
+    startSlotsText:
+      "Use “Add slot” below, or import the .ics file of your calendar.",
+    startSlotsLink: "Import a calendar",
     cascadeNote:
       "If the first clients don't reply before the offer expires, the next wave on the waitlist is notified automatically.",
     addingSlot: "Adding slot…",
@@ -1138,6 +1330,9 @@ const en: Dictionary = {
     kpiUnavailable: "Results are unavailable right now.",
     kpiRevenueHint: "Based on the price of your services.",
     waitlistEmpty: "Nobody is waiting right now.",
+    waitlistEmptyHint:
+      "Share your sign-up page or your QR code: your clients add themselves.",
+    waitlistFinished: "Finished registrations ({count})",
     waitlistWaiting: "Waiting",
     waitlistNotified: "Notified",
     waitlistClaimed: "Got a slot",
@@ -1172,6 +1367,11 @@ const en: Dictionary = {
     addService: "Add a service",
     addingService: "Adding service…",
     serviceAdded: "The service has been added.",
+    serviceEdit: "Edit",
+    serviceSave: "Save",
+    serviceSaving: "Saving…",
+    serviceSaved: "The service has been updated.",
+    serviceKeep: "Close without changes",
     serviceName: "Service name",
     duration: "Duration in minutes",
     durationInvalid: "Enter a whole number of minutes greater than 0.",

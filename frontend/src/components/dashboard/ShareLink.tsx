@@ -112,7 +112,7 @@ export function ShareLink({
             rows={3}
             value={copy.failedLink}
             onFocus={(event) => event.currentTarget.select()}
-            className="mt-1 block w-full min-w-0 resize-none rounded-xl border border-stone-500 bg-white p-2 text-base break-all"
+            className="mt-1 block w-full min-w-0 resize-none rounded-xl border border-stone-500 bg-surface p-2 text-base break-all"
           />
         </>
       )}

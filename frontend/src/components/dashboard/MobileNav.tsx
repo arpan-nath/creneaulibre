@@ -65,7 +65,7 @@ export function MobileNav({ session }: { session: Session }) {
     <div className="lg:hidden print:hidden">
       <nav
         aria-label={t.nav.mobileLabel}
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-stone-300 bg-white px-2 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))]"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-stone-300 bg-surface px-2 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))]"
       >
         <ul className="mx-auto grid max-w-lg grid-cols-4">
           <li>
@@ -89,7 +89,7 @@ export function MobileNav({ session }: { session: Session }) {
               {count !== null && count > 0 && (
                 <WaitlistBadge
                   count={count}
-                  className="absolute top-1 left-[calc(50%+0.5rem)] min-w-4.5 rounded-full bg-teal-800 px-1 text-center text-[0.6875rem] leading-4.5 text-white"
+                  className="absolute top-1 left-[calc(50%+0.5rem)] min-w-4.5 rounded-full bg-brand px-1 text-center text-[0.6875rem] leading-4.5 text-white"
                 />
               )}
             </Link>
@@ -209,7 +209,7 @@ function MoreMenu({
         data-testid="more-backdrop"
         aria-hidden="true"
         onClick={onClose}
-        className="absolute inset-0 touch-none bg-stone-950/40"
+        className="absolute inset-0 touch-none bg-black/50"
       />
       <div
         ref={panelRef}
@@ -219,7 +219,7 @@ function MoreMenu({
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={handleKeyDown}
-        className="relative max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-2xl bg-white px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-lifted outline-none"
+        className="relative max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-2xl bg-surface px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-lifted outline-none"
       >
         <div className="mb-2 flex items-center justify-between gap-3">
           <h2 id={titleId} className="px-3 text-lg font-semibold tracking-tight">

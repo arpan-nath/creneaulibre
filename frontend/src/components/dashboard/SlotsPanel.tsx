@@ -337,6 +337,9 @@ export function SlotsPanel({
                   ? fill(d.dayEmptyFilter, { name: activePractitioner.name })
                   : d.dayEmpty}
             </p>
+            {slots.length === 0 && (
+              <p className="mt-1 text-sm">{d.slotsEmptyHint}</p>
+            )}
             {activePractitioner && (
               <button
                 type="button"
@@ -348,7 +351,7 @@ export function SlotsPanel({
             )}
           </div>
         ) : (
-          <ul className="divide-y divide-stone-200 overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-card">
+          <ul className="divide-y divide-stone-200 overflow-hidden rounded-2xl border border-stone-200/90 bg-surface shadow-card">
             {visible.map((slot) => {
               const { label, tone } = STATUSES[slot.status];
               const booked = slot.status === "BOOKED";

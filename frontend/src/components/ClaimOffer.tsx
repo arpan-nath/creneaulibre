@@ -397,10 +397,10 @@ function ClaimShell({
   children: ReactNode;
 }) {
   return (
-    <div className="mx-auto flex min-h-[calc(100svh-4rem-1px)] w-full max-w-lg flex-col bg-white sm:my-14 sm:min-h-0 sm:rounded-2xl sm:border sm:border-stone-200/90 sm:shadow-card">
+    <div className="mx-auto flex min-h-[calc(100svh-4rem-1px)] w-full max-w-lg flex-col bg-surface sm:my-14 sm:min-h-0 sm:rounded-2xl sm:border sm:border-stone-200/90 sm:shadow-card">
       <div className="flex-1 px-5 pt-7 pb-5 sm:px-7">{children}</div>
       {actions && (
-        <div className="sticky bottom-0 flex flex-col gap-3 border-t border-stone-200 bg-white px-5 pt-4 pb-5 sm:rounded-b-2xl sm:px-7 [@media(max-height:30rem)]:static">
+        <div className="sticky bottom-0 flex flex-col gap-3 border-t border-stone-200 bg-surface px-5 pt-4 pb-5 sm:rounded-b-2xl sm:px-7 [@media(max-height:30rem)]:static">
           {actions}
         </div>
       )}
@@ -434,7 +434,7 @@ function ResultTitle({
           viewBox="0 0 32 32"
           className="size-9.5 shrink-0"
         >
-          <circle cx="16" cy="16" r="16" className="fill-teal-800" />
+          <circle cx="16" cy="16" r="16" className="fill-brand" />
           <path
             d="m9 16.5 5 5 9-11"
             fill="none"
@@ -558,7 +558,7 @@ function SlotSummary({
   return (
     <>
       <div
-        className={`mt-5 rounded-2xl p-5 ${confirmed ? "bg-teal-900 text-white" : "bg-mist text-teal-900"}`}
+        className={`mt-5 rounded-2xl p-5 ${confirmed ? "bg-brand-strong text-white" : "bg-mist text-teal-900"}`}
       >
         <p className="text-xl leading-snug font-semibold first-letter:uppercase">
           {formatDay(offer.startsAt, lang)}

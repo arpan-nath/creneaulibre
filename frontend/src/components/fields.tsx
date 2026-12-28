@@ -1,12 +1,16 @@
+"use client";
+
+import { useState } from "react";
 import type {
   InputHTMLAttributes,
   ReactNode,
   SelectHTMLAttributes,
   TextareaHTMLAttributes,
 } from "react";
+import { useLanguage } from "@/i18n/LanguageProvider";
 
 const control =
-  "min-h-12 w-full min-w-0 rounded-xl border border-stone-500 bg-white px-3.5 text-base text-stone-900 transition-colors placeholder:text-stone-500 hover:border-stone-700 aria-invalid:border-rose-700 aria-invalid:bg-rose-50/40 read-only:cursor-default disabled:bg-stone-100";
+  "min-h-12 w-full min-w-0 rounded-xl border border-stone-500 bg-surface px-3.5 text-base text-stone-900 transition-colors placeholder:text-stone-500 hover:border-stone-700 aria-invalid:border-rose-700 aria-invalid:bg-rose-50/40 read-only:cursor-default disabled:bg-stone-100";
 
 interface FieldProps {
   id: string;
@@ -83,6 +87,52 @@ export function TextField({
         onChange={(event) => onChange(event.target.value)}
         className={control}
       />
+    </FieldLayout>
+  );
+}
+
+/**
+ * Password that can be read while typing. Always masked again once sent
+ * (readOnly), so that no browser stores it as ordinary text.
+ */
+export function PasswordField({
+  id,
+  name,
+  label,
+  hint,
+  error,
+  describedBy,
+  onChange,
+  ...input
+}: Omit<TextFieldProps, "type">) {
+  const { t } = useLanguage();
+  const [shown, setShown] = useState(false);
+  const visible = shown && !input.readOnly;
+  return (
+    <FieldLayout id={id} label={label} hint={hint} error={error}>
+      <div className="relative">
+        <input
+          {...input}
+          {...describe(id, error ?? hint, error, describedBy)}
+          id={id}
+          name={name}
+          type={visible ? "text" : "password"}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          onChange={(event) => onChange(event.target.value)}
+          className={`${control} pr-26`}
+        />
+        <button
+          type="button"
+          aria-controls={id}
+          onClick={() => setShown(!visible)}
+          className="absolute inset-y-0.5 right-0.5 min-w-11 rounded-[0.625rem] px-3 text-sm font-semibold text-teal-800 hover:underline"
+        >
+          {visible ? t.auth.hidePassword : t.auth.showPassword}
+          <span className="sr-only">, {label}</span>
+        </button>
+      </div>
     </FieldLayout>
   );
 }

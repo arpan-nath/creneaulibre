@@ -71,7 +71,7 @@ export function isRateLimited(error: unknown): boolean {
 }
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   /** The contract defines no body for this response (204). */
   emptyResponse?: boolean;
@@ -279,6 +279,20 @@ export function createService(
 ): Promise<ServiceDto> {
   return request(`/clinics/${clinicId}/services`, {
     method: "POST",
+    body,
+    signal,
+  });
+}
+
+/** Replaces the whole service: a price left out is removed. */
+export function updateService(
+  clinicId: number,
+  serviceId: number,
+  body: CreateServiceRequest,
+  signal?: AbortSignal,
+): Promise<ServiceDto> {
+  return request(`/clinics/${clinicId}/services/${serviceId}`, {
+    method: "PUT",
     body,
     signal,
   });

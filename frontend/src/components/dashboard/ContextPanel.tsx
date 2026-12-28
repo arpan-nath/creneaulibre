@@ -169,7 +169,7 @@ export function ContextPanel({
           data-testid="panel-backdrop"
           aria-hidden="true"
           onClick={close}
-          className="absolute inset-0 touch-none bg-stone-950/40"
+          className="absolute inset-0 touch-none bg-black/50"
         />
       )}
       <div
@@ -178,7 +178,7 @@ export function ContextPanel({
         aria-modal={modal || undefined}
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`overflow-y-auto overscroll-contain bg-white shadow-lifted outline-none ${
+        className={`overflow-y-auto overscroll-contain bg-surface shadow-lifted outline-none ${
           modal
             ? "relative max-h-[88dvh] rounded-t-2xl px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
             : "max-h-[calc(100dvh-3rem)] rounded-2xl border border-stone-300 p-5"

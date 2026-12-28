@@ -20,6 +20,16 @@ export function formatCadCents(
   }).format(amount / 100);
 }
 
+/** Text to edit in a price field, read back by parsePriceToCents. */
+export function centsToPriceInput(
+  cents: number | null | undefined,
+  lang: Lang,
+): string {
+  if (cents == null) return "";
+  const text = (cents / 100).toFixed(cents % 100 === 0 ? 0 : 2);
+  return lang === "fr" ? text.replace(".", ",") : text;
+}
+
 /**
  * Reads a price typed in dollars, with a dot or a comma before the cents.
  * Returns null if blank, and "invalid" for anything that is not an amount >= 0.

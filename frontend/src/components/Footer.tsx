@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { CONTACT_EMAIL } from "@/lib/contact";
+import { ThemeToggle } from "./ThemeToggle";
 
 const footerLink =
   "inline-flex min-h-11 items-center rounded-lg text-sm font-semibold text-stone-700 underline-offset-4 hover:text-teal-800 hover:underline";
@@ -15,7 +16,7 @@ export function Footer() {
   return (
     <footer
       aria-label={f.label}
-      className="border-t border-stone-200/90 bg-white print:hidden"
+      className="border-t border-stone-200/90 bg-surface print:hidden"
     >
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         <div className="flex flex-col gap-5 md:flex-row md:items-start md:justify-between md:gap-12">
@@ -47,9 +48,10 @@ export function Footer() {
             </ul>
           </nav>
         </div>
-        <p className="mt-6 border-t border-stone-200 pt-5 text-sm text-stone-600">
-          {f.copyright}
-        </p>
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-stone-200 pt-5">
+          <p className="text-sm text-stone-600">{f.copyright}</p>
+          <ThemeToggle />
+        </div>
       </div>
     </footer>
   );

@@ -4,7 +4,13 @@ import { beforeEach, expect, it, vi } from "vitest";
 import DashboardLayout from "@/app/(site)/dashboard/layout";
 import DashboardPage from "@/app/(site)/dashboard/page";
 import type { Lang } from "@/i18n/dictionaries";
-import { getBilling, getServices, listSlots, listWaitlist } from "@/lib/api";
+import {
+  getBilling,
+  getServices,
+  listSlots,
+  listWaitlist,
+  updateService,
+} from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { currentUrl, goBack, visit } from "@/test/navigation";
 import { renderInLanguage } from "@/test/renderInLanguage";
@@ -22,6 +28,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   getServices: vi.fn(),
   listSlots: vi.fn(),
   listWaitlist: vi.fn(),
+  updateService: vi.fn(),
 }));
 
 const STATUSES: WaitlistStatus[] = [
@@ -178,4 +185,93 @@ it("keeps the view in the URL, and what was typed in the others", async () => {
 it("falls back to the schedule on an unknown tab", async () => {
   await renderDashboard("/dashboard?tab=unknown");
   expect(title()).toBe("Horaire");
+});
+
+it("separates who is waiting from the finished registrations", async () => {
+  await renderDashboard("/dashboard?tab=waitlist");
+  const finished = screen
+    .getByText("Inscriptions terminées (2)")
+    .closest("details")!;
+  expect(finished).not.toHaveAttribute("open");
+  expect(finished).toHaveTextContent("Patient 2");
+  expect(finished).toHaveTextContent("Patient 3");
+  expect(finished).not.toHaveTextContent("Patient 0");
+  expect(finished).not.toHaveTextContent("Patient 1");
+});
+
+const guide = () =>
+  screen.queryByRole("region", { name: "Pour bien commencer" });
+
+it("guides a new clinic, and checks off what is done", async () => {
+  await renderDashboard("/dashboard");
+  const steps = within(guide()!);
+  // People are already waiting; no price and no slot yet.
+  expect(
+    steps.getAllByRole("heading", { level: 3 }).map((h) => h.textContent),
+  ).toEqual([
+    "Indiquez vos services et leur prix, À faire",
+    "Invitez vos clients à s'inscrire, Terminé",
+    "Ajoutez vos rendez-vous, À faire",
+  ]);
+  await userEvent.click(steps.getByRole("link", { name: "Voir mes services" }));
+  expect(currentUrl()).toBe("/dashboard?tab=services");
+});
+
+it("leaves the guide out once people and slots are there", async () => {
+  vi.mocked(listSlots).mockResolvedValue([
+    {
+      id: 1,
+      clinicId: 1,
+      serviceId: 1,
+      practitionerName: "Dre Lavoie",
+      startsAt: "2026-12-29T14:00:00Z",
+      endsAt: "2026-12-29T14:30:00Z",
+      status: "BOOKED",
+    },
+  ]);
+  await renderDashboard("/dashboard");
+  expect(guide()).toBeNull();
+});
+
+it("edits a service in place", async () => {
+  const updated = {
+    id: 1,
+    clinicId: 1,
+    name: "Nettoyage",
+    durationMinutes: 45,
+    priceCents: 8550,
+  };
+  vi.mocked(updateService).mockResolvedValue(updated);
+  await renderDashboard("/dashboard?tab=services");
+  const edit = { name: "Modifier, Nettoyage" };
+
+  await userEvent.click(screen.getByRole("button", edit));
+  const item = screen.getAllByLabelText("Nom du service")[0];
+  expect(item).toHaveFocus();
+  expect(item).toHaveValue("Nettoyage");
+  const [duration] = screen.getAllByLabelText("Durée en minutes");
+  await userEvent.clear(duration);
+  await userEvent.type(duration, "45");
+  await userEvent.type(screen.getAllByLabelText(/^Prix/)[0], "85,50");
+  await userEvent.click(
+    within(item.closest("form")!).getByRole("button", { name: "Enregistrer" }),
+  );
+
+  expect(await screen.findByText("Le service est modifié.")).toBeVisible();
+  expect(updateService).toHaveBeenCalledWith(1, 1, {
+    name: "Nettoyage",
+    durationMinutes: 45,
+    priceCents: 8550,
+  });
+  expect(screen.getByRole("button", edit)).toHaveFocus();
+  expect(screen.getByText("45 min")).toBeVisible();
+  expect(screen.getByText(/^85,50/)).toBeVisible();
+
+  // Closing without saving sends nothing.
+  await userEvent.click(screen.getByRole("button", edit));
+  await userEvent.click(
+    screen.getByRole("button", { name: "Fermer sans modifier" }),
+  );
+  expect(updateService).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", edit)).toHaveFocus();
 });

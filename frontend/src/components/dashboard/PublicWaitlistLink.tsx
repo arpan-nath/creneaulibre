@@ -35,9 +35,9 @@ export function PublicWaitlistLink({
   return (
     <section
       aria-labelledby="public-link-title"
-      className="mt-8 grid gap-5 rounded-2xl bg-mist p-5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-7 sm:p-7"
+      className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-5 rounded-2xl bg-mist p-5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-7 sm:p-7"
     >
-      <div className="mx-auto w-44 sm:mx-0">
+      <div className="mx-auto w-44 max-w-full sm:mx-0">
         {svg ? (
           <QrImage
             svg={svg}
