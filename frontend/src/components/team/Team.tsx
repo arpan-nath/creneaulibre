@@ -165,7 +165,6 @@ function ClinicTeam({
 
   return (
     <ClinicPage
-      page="team"
       title={m.title}
       session={session}
       source={source}

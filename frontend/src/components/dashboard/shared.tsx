@@ -250,7 +250,7 @@ export function PanelLayout({
   children: ReactNode;
 }) {
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
       <section aria-labelledby={`${formId}-list-title`} className="min-w-0">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4">
           <h2 id={`${formId}-list-title`} className={sectionTitle}>
@@ -258,7 +258,7 @@ export function PanelLayout({
           </h2>
           <a
             href={`#${formId}`}
-            className={`${textLink} inline-flex min-h-11 items-center lg:hidden`}
+            className={`${textLink} inline-flex min-h-11 items-center xl:hidden`}
           >
             {formTitle}
           </a>

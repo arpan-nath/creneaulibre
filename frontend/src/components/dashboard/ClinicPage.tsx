@@ -13,7 +13,7 @@ import { expireSession, type Session } from "@/lib/session";
 import { FormAlert } from "../fields";
 import { LoadingCard } from "../RequireSession";
 import { card, pageShell, primaryButton, secondaryButton } from "../styles";
-import { SubPageHeader, type SubPage } from "./DashboardNav";
+import { PageHeader } from "./DashboardNav";
 import { isAuthError, isForbidden } from "./shared";
 
 type LoadError = "errorForbidden" | "errorRateLimited" | "unknown";
@@ -94,7 +94,6 @@ export function useClinicData<T>(
 
 /** Layout of a dashboard sub-page, with its loading and failure states. */
 export function ClinicPage<T>({
-  page,
   title,
   session,
   source: { data, status, error, refresh },
@@ -102,7 +101,6 @@ export function ClinicPage<T>({
   loadFailed,
   children,
 }: {
-  page: SubPage;
   title: string;
   session: Session;
   source: ClinicData<T>;
@@ -118,7 +116,7 @@ export function ClinicPage<T>({
 
   return (
     <div className={pageShell}>
-      <SubPageHeader page={page} title={title} session={session}>
+      <PageHeader title={title} session={session}>
         {data && (
           <button
             type="button"
@@ -129,7 +127,7 @@ export function ClinicPage<T>({
             {loading ? d.refreshing : d.refresh}
           </button>
         )}
-      </SubPageHeader>
+      </PageHeader>
 
       {!data && loading && <LoadingCard label={loadingLabel} />}
 

@@ -127,7 +127,6 @@ function ClinicCalendar({
 
   return (
     <ClinicPage
-      page="calendar"
       title={c.title}
       session={session}
       source={source}
@@ -153,7 +152,10 @@ function ClinicCalendar({
             {services.length === 0 ? (
               <div className={emptyList}>
                 <p>{c.noServices}</p>
-                <Link href="/dashboard" className={`${secondaryButton} mt-4`}>
+                <Link
+                  href="/dashboard?tab=services"
+                  className={`${secondaryButton} mt-4`}
+                >
                   {c.noServicesLink}
                 </Link>
               </div>

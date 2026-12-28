@@ -14,7 +14,7 @@ export const surface =
 export const card = `${surface} p-5 sm:p-7`;
 
 /** Width and gutters shared by the dashboard pages. */
-export const pageShell = "mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 sm:py-12";
+export const pageShell = "mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 lg:px-8 lg:py-8";
 
 /** Single centred card: sign-in and the public pages opened from a link. */
 export const narrowShell = "mx-auto w-full max-w-lg px-4 py-6 sm:py-14";
