@@ -24,7 +24,7 @@ import type {
   PaidPlan,
   SubscriptionPlan,
 } from "@/types/api";
-import { SubPageHeader } from "../dashboard/DashboardNav";
+import { PageHeader } from "../dashboard/DashboardNav";
 import { KpiCards } from "../dashboard/KpiCards";
 import {
   Badge,
@@ -176,7 +176,7 @@ function ClinicBilling({
 
   return (
     <div className={pageShell}>
-      <SubPageHeader page="billing" title={b.title} session={session}>
+      <PageHeader title={b.title} session={session}>
         {billing && (
           <button
             type="button"
@@ -187,7 +187,7 @@ function ClinicBilling({
             {loading ? b.refreshing : b.refresh}
           </button>
         )}
-      </SubPageHeader>
+      </PageHeader>
 
       <div className="space-y-6">
         {!canManage && <p className={noticeBox}>{b.ownerOnly}</p>}

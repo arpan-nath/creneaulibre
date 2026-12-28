@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { FormAlert } from "../fields";
-import { card, secondaryButton, sectionTitle } from "../styles";
+import { secondaryButton, sectionTitle } from "../styles";
 import { ShareLink } from "./ShareLink";
 import { fill } from "./shared";
 import { downloadPng, downloadSvg, type WaitlistQr } from "./useWaitlistQr";
@@ -35,7 +35,7 @@ export function PublicWaitlistLink({
   return (
     <section
       aria-labelledby="public-link-title"
-      className={`${card} mb-8 grid gap-5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-7`}
+      className="mt-8 grid gap-5 rounded-2xl bg-mist p-5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-7 sm:p-7"
     >
       <div className="mx-auto w-44 sm:mx-0">
         {svg ? (
@@ -55,7 +55,7 @@ export function PublicWaitlistLink({
       </div>
       <div className="min-w-0">
         <h2 id="public-link-title" className={sectionTitle}>
-          {d.publicLinkTitle}
+          {d.publicLinkHeading}
         </h2>
         <p className="mt-1.5 max-w-prose text-stone-700">{d.publicLinkText}</p>
         <p className="mt-3 text-sm font-medium break-all text-teal-900">
@@ -67,7 +67,7 @@ export function PublicWaitlistLink({
           target={d.publicLinkTitle}
           label={d.publicLinkTitle}
         />
-        <div className="mt-4 grid grid-cols-2 gap-2 border-t border-stone-200 pt-4 sm:flex sm:flex-wrap">
+        <div className="mt-4 grid grid-cols-2 gap-2 border-t border-teal-900/15 pt-4 sm:flex sm:flex-wrap">
           <button
             type="button"
             disabled={!svg}

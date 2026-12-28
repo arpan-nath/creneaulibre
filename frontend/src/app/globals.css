@@ -48,6 +48,21 @@
 }
 
 /*
+ * Room for the fixed bottom bar of the dashboard (MobileNav) on small screens,
+ * below the footer too, and when the browser scrolls to the focused element.
+ */
+@media screen and (width < 64rem) {
+  html[data-bottom-bar] {
+    --bottom-bar: calc(4.5rem + env(safe-area-inset-bottom));
+    scroll-padding-bottom: calc(var(--bottom-bar) + 1rem);
+  }
+
+  html[data-bottom-bar] body {
+    padding-bottom: var(--bottom-bar);
+  }
+}
+
+/*
  * Counter poster (/dashboard). A named page removes the margins, and with them
  * the browser's own header and footer, without affecting other printouts.
  */

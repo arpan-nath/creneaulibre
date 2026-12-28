@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Suspense } from "react";
 import { LANGS } from "@/i18n/dictionaries";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { useSession } from "@/lib/session";
@@ -29,12 +31,28 @@ export function PatientHeader() {
 }
 
 export function SiteHeader() {
+  return (
+    // The path is unknown while prerendering the routes with parameters.
+    <Suspense fallback={<SiteHeaderBar />}>
+      <RoutedSiteHeader />
+    </Suspense>
+  );
+}
+
+function RoutedSiteHeader() {
+  return <SiteHeaderBar wide={usePathname()?.startsWith("/dashboard")} />;
+}
+
+/** `wide` lines the brand up with the sidebar of the dashboard. */
+function SiteHeaderBar({ wide = false }: { wide?: boolean }) {
   const { t } = useLanguage();
   const signedIn = useSession().status === "authenticated";
 
   return (
     <header className="border-b border-stone-200/90 bg-white print:hidden">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-2.5 sm:gap-3 sm:px-6">
+      <div
+        className={`mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-2.5 sm:gap-3 sm:px-6 ${wide ? "lg:max-w-none" : ""}`}
+      >
         <Link
           href="/"
           aria-label={t.header.home}

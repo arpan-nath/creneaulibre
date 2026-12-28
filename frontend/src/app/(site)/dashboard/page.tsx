@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { Dashboard } from "@/components/dashboard/Dashboard";
+import { Suspense } from "react";
+import { Dashboard, DashboardLoading } from "@/components/dashboard/Dashboard";
 
 export const metadata: Metadata = {
   title: "Tableau de bord",
@@ -9,5 +10,10 @@ export const metadata: Metadata = {
 };
 
 export default function DashboardPage() {
-  return <Dashboard />;
+  return (
+    // The view depends on the search params, unknown while prerendering.
+    <Suspense fallback={<DashboardLoading />}>
+      <Dashboard />
+    </Suspense>
+  );
 }

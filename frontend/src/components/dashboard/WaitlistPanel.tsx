@@ -181,7 +181,7 @@ export function WaitlistPanel({
 
   return (
     <PanelLayout
-      title={d.waitlistTab}
+      title={d.waitlistPeople}
       formId="waitlist-form"
       formTitle={d.addEntry}
       form={<WaitlistForm {...props} />}

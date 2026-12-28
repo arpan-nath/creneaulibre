@@ -77,7 +77,7 @@ export function KpiCards({
 }
 
 /**
- * Results at the top of the dashboard. They are read apart from the lists: a
+ * Results of the clinic: above its slots on desktop, below them on a phone. They are read apart from the lists: a
  * failure here never blocks the rest of the page.
  */
 export function RoiBanner({
@@ -116,7 +116,7 @@ export function RoiBanner({
   }, [clinicId, epoch, version]);
 
   return (
-    <section aria-labelledby="kpi-title" className="mb-6">
+    <section aria-labelledby="kpi-title" className="mt-8 lg:order-first lg:mt-0 lg:mb-6">
       <h2 id="kpi-title" className="sr-only">
         {d.kpiTitle}
       </h2>

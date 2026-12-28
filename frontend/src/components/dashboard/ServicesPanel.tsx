@@ -66,7 +66,7 @@ export function ServicesPanel({
 
   return (
     <PanelLayout
-      title={d.servicesTab}
+      title={d.servicesOffered}
       formId="service-form"
       formTitle={d.addService}
       form={

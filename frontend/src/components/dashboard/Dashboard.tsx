@@ -6,29 +6,21 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type KeyboardEvent,
 } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { getServices, listSlots, listWaitlist } from "@/lib/api";
 import {
   expireSession,
   refreshSession,
-  signOut,
   type AuthenticatedState,
 } from "@/lib/session";
 import type { ServiceDto, SlotDto, WaitlistEntryDto } from "@/types/api";
 import { FormAlert } from "../fields";
 import { LoadingCard, RequireSession } from "../RequireSession";
-import {
-  card,
-  pageShell,
-  primaryButton,
-  secondaryButton,
-  segmentItem,
-  segmentTrack,
-} from "../styles";
-import { DashboardNav, RoleBadge } from "./DashboardNav";
+import { card, pageShell, primaryButton, secondaryButton } from "../styles";
+import { PageHeader } from "./DashboardNav";
 import { RoiBanner } from "./KpiCards";
+import { useDashboardView } from "./navigation";
 import { CounterPoster, PublicWaitlistLink } from "./PublicWaitlistLink";
 import { ServicesPanel } from "./ServicesPanel";
 import {
@@ -36,12 +28,12 @@ import {
   isSubscriptionRequired,
   isUncertain,
   toMessageKey,
-  useAction,
   type MessageKey,
 } from "./shared";
 import { SlotsPanel } from "./SlotsPanel";
 import { SubscriptionAlert } from "./SubscriptionAlert";
 import { useWaitlistQr } from "./useWaitlistQr";
+import { useShareWaitlistCount } from "./WaitlistCount";
 import { WaitlistPanel } from "./WaitlistPanel";
 
 export function Dashboard() {
@@ -56,13 +48,14 @@ export function Dashboard() {
   );
 }
 
-type Tab = "slots" | "waitlist" | "services";
-
-const TABS: readonly { id: Tab; label: MessageKey }[] = [
-  { id: "slots", label: "slotsTab" },
-  { id: "waitlist", label: "waitlistTab" },
-  { id: "services", label: "servicesTab" },
-];
+export function DashboardLoading() {
+  const { t } = useLanguage();
+  return (
+    <div className={pageShell}>
+      <LoadingCard label={t.dashboard.loading} />
+    </div>
+  );
+}
 
 interface ClinicData {
   services: ServiceDto[];
@@ -88,7 +81,7 @@ function ClinicDashboard({
 }: {
   auth: AuthenticatedState;
 }) {
-  const { clinicId, clinicName, clinicSlug, email, role } = session;
+  const { clinicId, clinicName, clinicSlug } = session;
   const { t } = useLanguage();
   const d = t.dashboard;
   const [data, setData] = useState<ClinicData | null>(null);
@@ -99,13 +92,19 @@ function ClinicDashboard({
   const [loadError, setLoadError] = useState<MessageKey | null>(null);
   /** The API answered 402, whatever the session says. */
   const [paymentRequired, setPaymentRequired] = useState(false);
-  const logoutAction = useAction();
   /** Change quand les offres affichées doivent être relues. */
   const [offersVersion, setOffersVersion] = useState(0);
   /** Changes when the results at the top have to be read again. */
   const [resultsVersion, setResultsVersion] = useState(0);
   const qr = useWaitlistQr(clinicSlug);
-  const [tab, setTab] = useState<Tab>("slots");
+  const view = useDashboardView();
+  useShareWaitlistCount(
+    clinicId,
+    data &&
+      data.waitlist.filter(
+        ({ status }) => status === "WAITING" || status === "NOTIFIED",
+      ).length,
+  );
   const controllerRef = useRef<AbortController | null>(null);
   /** Nombre d'écritures réussies, pour écarter une lecture devenue ancienne. */
   const writesRef = useRef(0);
@@ -192,20 +191,6 @@ function ClinicDashboard({
     if (key !== "services") reloadResults();
   }
 
-  function handleTabKeys(event: KeyboardEvent<HTMLDivElement>) {
-    const index = TABS.findIndex(({ id }) => id === tab);
-    let next: number;
-    if (event.key === "ArrowRight") next = (index + 1) % TABS.length;
-    else if (event.key === "ArrowLeft") {
-      next = (index - 1 + TABS.length) % TABS.length;
-    } else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = TABS.length - 1;
-    else return;
-    event.preventDefault();
-    setTab(TABS[next].id);
-    document.getElementById(`dashboard-tab-${TABS[next].id}`)?.focus();
-  }
-
   const loading = status === "loading";
   const shared = { session, onError: handleError };
 
@@ -213,152 +198,111 @@ function ClinicDashboard({
     <>
       {/* Printing this page gives the counter poster alone. */}
       <div className={`${pageShell} ${clinicSlug ? "print:hidden" : ""}`}>
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="text-3xl font-bold tracking-tight">{d.title}</h1>
-            <p className="mt-1.5 text-lg font-medium break-words text-stone-800">
-              {clinicName} <RoleBadge role={role} />
-            </p>
-            <p className="mt-1 text-sm text-stone-600">
-              {d.signedInAs} <span className="break-all">{email}</span>
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {data && (
-              <button
-                type="button"
-                disabled={loading}
-                onClick={refresh}
-                className={secondaryButton}
-              >
-                {loading ? d.refreshing : d.refresh}
-              </button>
-            )}
+        <PageHeader title={t.nav[view]} session={session}>
+          {data && (
             <button
               type="button"
-              disabled={logoutAction.pending}
-              onClick={() => void logoutAction.run(signOut)}
+              disabled={loading}
+              onClick={refresh}
               className={secondaryButton}
             >
-              {logoutAction.pending ? d.loggingOut : d.logout}
+              {loading ? d.refreshing : d.refresh}
             </button>
-          </div>
-        </div>
-
-        <DashboardNav role={role} />
+          )}
+        </PageHeader>
 
         <SubscriptionAlert session={session} paymentRequired={paymentRequired} />
 
-        <RoiBanner clinicId={clinicId} epoch={epoch} version={resultsVersion} />
+        {/* The QR code does not depend on the lists. */}
+        <div hidden={view === "qr"}>
+          {!data && loading && <LoadingCard label={d.loading} />}
 
-        {clinicSlug && (
-          <PublicWaitlistLink
-            clinicName={clinicName}
-            clinicSlug={clinicSlug}
-            qr={qr}
-          />
-        )}
-
-        {!data && loading && <LoadingCard label={d.loading} />}
-
-        {!data && status === "failed" && (
-          <div className={card}>
-            <FormAlert message={d[loadError ?? "loadFailed"]} />
-            <button
-              type="button"
-              onClick={refresh}
-              className={`${primaryButton} mt-5 w-full sm:w-auto`}
-            >
-              {d.retry}
-            </button>
-          </div>
-        )}
-
-        {data && (
-          <>
-            {status === "failed" && (
-              <div className="mb-6">
-                <FormAlert message={d[loadError ?? "refreshFailed"]} />
-                <button
-                  type="button"
-                  onClick={refresh}
-                  className={`${secondaryButton} mt-3`}
-                >
-                  {d.retry}
-                </button>
-              </div>
-            )}
-            <div
-              role="tablist"
-              aria-label={d.sections}
-              onKeyDown={handleTabKeys}
-              className={`${segmentTrack} mb-6 grid grid-cols-3`}
-            >
-              {TABS.map(({ id, label }) => (
-                <button
-                  key={id}
-                  id={`dashboard-tab-${id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === id}
-                  aria-controls={`dashboard-panel-${id}`}
-                  tabIndex={tab === id ? 0 : -1}
-                  onClick={() => setTab(id)}
-                  className={`${segmentItem} px-1 text-sm aria-selected:bg-white aria-selected:text-teal-900 aria-selected:shadow-button sm:text-base`}
-                >
-                  {d[label]}
-                </button>
-              ))}
-            </div>
-            {/* Les panneaux masqués restent montés pour garder les saisies. */}
-            {TABS.map(({ id }) => (
-              <div
-                key={id}
-                id={`dashboard-panel-${id}`}
-                role="tabpanel"
-                aria-labelledby={`dashboard-tab-${id}`}
-                hidden={tab !== id}
+          {!data && status === "failed" && (
+            <div className={card}>
+              <FormAlert message={d[loadError ?? "loadFailed"]} />
+              <button
+                type="button"
+                onClick={refresh}
+                className={`${primaryButton} mt-5 w-full sm:w-auto`}
               >
-                {id === "slots" && (
-                  <SlotsPanel
-                    {...shared}
-                    services={data.services}
-                    slots={data.slots}
-                    offersVersion={offersVersion}
-                    onSaved={(slot) => {
-                      save("slots", (items) => upsert(items, slot));
-                      // A cancellation went through: the subscription is valid.
-                      if (slot.status === "OPEN") setPaymentRequired(false);
-                    }}
-                    onRefresh={refresh}
-                  />
-                )}
-                {id === "waitlist" && (
-                  <WaitlistPanel
-                    {...shared}
-                    services={data.services}
-                    entries={data.waitlist}
-                    onSaved={(entry) => {
-                      save("waitlist", (items) => upsert(items, entry));
-                      // Un retrait fait aussi expirer les offres du patient.
-                      if (entry.status === "CANCELLED") reloadOffers();
-                    }}
-                    onRefresh={refresh}
-                  />
-                )}
-                {id === "services" && (
-                  <ServicesPanel
-                    {...shared}
-                    services={data.services}
-                    onSaved={(service) =>
-                      save("services", (items) => upsert(items, service))
-                    }
-                  />
-                )}
+                {d.retry}
+              </button>
+            </div>
+          )}
+
+          {data && status === "failed" && (
+            <div className="mb-6">
+              <FormAlert message={d[loadError ?? "refreshFailed"]} />
+              <button
+                type="button"
+                onClick={refresh}
+                className={`${secondaryButton} mt-3`}
+              >
+                {d.retry}
+              </button>
+            </div>
+          )}
+
+          {/* Hidden views stay mounted to keep what was typed in them. */}
+          <div hidden={view !== "schedule"} className="flex flex-col">
+            {data && (
+              <SlotsPanel
+                {...shared}
+                services={data.services}
+                slots={data.slots}
+                offersVersion={offersVersion}
+                onSaved={(slot) => {
+                  save("slots", (items) => upsert(items, slot));
+                  // A cancellation went through: the subscription is valid.
+                  if (slot.status === "OPEN") setPaymentRequired(false);
+                }}
+                onRefresh={refresh}
+              />
+            )}
+            <RoiBanner
+              clinicId={clinicId}
+              epoch={epoch}
+              version={resultsVersion}
+            />
+          </div>
+          {data && (
+            <>
+              <div hidden={view !== "waitlist"}>
+                <WaitlistPanel
+                  {...shared}
+                  services={data.services}
+                  entries={data.waitlist}
+                  onSaved={(entry) => {
+                    save("waitlist", (items) => upsert(items, entry));
+                    // Un retrait fait aussi expirer les offres du patient.
+                    if (entry.status === "CANCELLED") reloadOffers();
+                  }}
+                  onRefresh={refresh}
+                />
               </div>
-            ))}
-          </>
-        )}
+              <div hidden={view !== "services"}>
+                <ServicesPanel
+                  {...shared}
+                  services={data.services}
+                  onSaved={(service) =>
+                    save("services", (items) => upsert(items, service))
+                  }
+                />
+              </div>
+            </>
+          )}
+        </div>
+
+        {(view === "waitlist" || view === "qr") &&
+          (clinicSlug ? (
+            <PublicWaitlistLink
+              clinicName={clinicName}
+              clinicSlug={clinicSlug}
+              qr={qr}
+            />
+          ) : (
+            view === "qr" && <p className={card}>{d.qrUnavailable}</p>
+          ))}
       </div>
       {clinicSlug && <CounterPoster clinicName={clinicName} qr={qr} />}
     </>
