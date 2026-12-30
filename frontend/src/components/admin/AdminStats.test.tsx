@@ -1,0 +1,329 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Component, type ReactNode } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+import DashboardLayout from "@/app/(site)/dashboard/layout";
+import AdminStatsPage, { metadata } from "@/app/(site)/admin/stats/page";
+import SiteNotFound from "@/app/(site)/not-found";
+import { Footer } from "@/components/Footer";
+import { RouteEffects } from "@/components/RouteEffects";
+import { ApiError, getAdminStats, getMe, listWaitlist } from "@/lib/api";
+import { refreshSession, signIn } from "@/lib/session";
+import { currentUrl, visit } from "@/test/navigation";
+import { renderInLanguage } from "@/test/renderInLanguage";
+import type {
+  AdminClinicStats,
+  AdminStatsResponse,
+  MeResponse,
+} from "@/types/api";
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  getAdminStats: vi.fn(),
+  getMe: vi.fn(),
+  listWaitlist: vi.fn(),
+}));
+vi.mock("next/link", () => import("@/test/navigation"));
+vi.mock("next/navigation", async () => ({
+  ...(await import("@/test/navigation")),
+  notFound: () => {
+    throw new Error("NOT_FOUND");
+  },
+}));
+
+const getStats = vi.mocked(getAdminStats);
+
+const ME: MeResponse = {
+  clinicId: 1,
+  clinicSlug: "clinique-test",
+  clinicName: "Clinique Test",
+  email: "test@example.com",
+  role: "OWNER",
+  subscriptionPlan: "SOLO",
+  subscriptionStatus: "ACTIVE",
+  trialEndsAt: null,
+  address: null,
+  phone: null,
+};
+
+const REAL: AdminClinicStats = {
+  id: 4,
+  name: "Clinique Réelle",
+  slug: "clinique-reelle",
+  // Still December 1 in Toronto.
+  createdAt: "2026-12-02T03:00:00Z",
+  plan: "SOLO",
+  subscriptionStatus: "TRIALING",
+  users: 1,
+  services: 2,
+  slots: 5,
+  waitlistEntries: 3,
+  offersSent: 1234,
+  offersClaimed: 6,
+  lastActivityAt: "2026-12-30T04:00:00Z",
+};
+const INTERNAL: AdminClinicStats = {
+  ...REAL,
+  id: 1,
+  name: "Clinique Interne",
+  plan: null,
+  subscriptionStatus: null,
+  lastActivityAt: null,
+};
+const STATS: AdminStatsResponse = {
+  generatedAt: "2026-12-30T15:00:00Z",
+  totals: { realClinics: 7, internalClinics: 8, activeDemoClinics: 9 },
+  demoSessions: {
+    last7Days: 16,
+    last30Days: 18,
+    daily: [
+      { date: "2026-12-30", sessions: 3 },
+      { date: "2026-12-10", sessions: 1 },
+    ],
+  },
+  realClinics: [REAL],
+  internalClinics: [INTERNAL],
+};
+
+/** Stands in for the not-found boundary of Next. */
+class NotFoundBoundary extends Component<
+  { children: ReactNode },
+  { caught: boolean }
+> {
+  state = { caught: false };
+  static getDerivedStateFromError(error: unknown) {
+    if (error instanceof Error && error.message === "NOT_FOUND") {
+      return { caught: true };
+    }
+    throw error;
+  }
+  render() {
+    return this.state.caught ? <SiteNotFound /> : this.props.children;
+  }
+}
+
+function renderPage(lang: "fr" | "en" = "fr") {
+  renderInLanguage(
+    lang,
+    <>
+      {/* In the root layout, so kept when the not-found boundary replaces the page. */}
+      <RouteEffects />
+      <NotFoundBoundary>
+        <AdminStatsPage />
+      </NotFoundBoundary>
+    </>,
+  );
+}
+
+const DEFAULT_TITLE = "CréneauLibre | Vos rendez-vous annulés trouvent preneur";
+const NOT_FOUND_TITLE = "Page introuvable | CréneauLibre";
+
+const failure = (status: number) => new ApiError(status, null, "Oops");
+const button = (name: string) => screen.getByRole("button", { name });
+const loaded = (title = "Statistiques") =>
+  screen.findByRole("heading", { level: 1, name: title });
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  visit("/admin/stats");
+  getStats.mockReset().mockResolvedValue(STATS);
+  vi.mocked(listWaitlist).mockReturnValue(new Promise(() => {}));
+  vi.mocked(getMe).mockResolvedValue(ME);
+  await signIn();
+});
+
+it.each([
+  [
+    "fr",
+    "Statistiques",
+    ["Cliniques réelles", "Cliniques internes / tests", "Démos actives"],
+    ["7 derniers jours", "30 derniers jours"],
+    /^Données générées le mercredi 30 décembre 2026.* 10\sh\s00 HNE$/,
+    ["Clinique Réelle", "1 déc. 2026", "SoloEssai gratuit", "1", "2", "5", "3", "1 234", "6", "29 déc. 2026"],
+  ],
+  [
+    "en",
+    "Statistics",
+    ["Real clinics", "Internal / test clinics", "Active demos"],
+    ["Last 7 days", "Last 30 days"],
+    /^Generated on Wednesday, December 30, 2026.* 10:00 a\.m\. EST$/,
+    ["Clinique Réelle", "Dec 1, 2026", "SoloFree trial", "1", "2", "5", "3", "1,234", "6", "Dec 29, 2026"],
+  ],
+] as const)(
+  "shows the figures, with dates in Toronto (%s)",
+  async (lang, title, totals, periods, generated, row) => {
+    renderPage(lang);
+    await loaded(title);
+    const value = (label: string) =>
+      screen.getByText(label, { selector: "dt" }).nextElementSibling;
+    expect(totals.map((label) => value(label)?.textContent)).toEqual(["7", "8", "9"]);
+    expect(periods.map((label) => value(label)?.textContent)).toEqual(["16", "18"]);
+    expect(screen.getByText(generated)).toBeVisible();
+
+    const region = screen.getByRole("region", {
+      name: new RegExp(`^(Tableau|Scrollable).*: ${totals[0]}$`),
+    });
+    expect(region).toHaveAttribute("tabindex", "0");
+    const table = within(region).getByRole("table", { name: totals[0] });
+    const cells = within(table).getAllByRole("row")[1].children;
+    expect(
+      [...cells].map((cell) => cell.textContent?.replace(/\s/g, " ")),
+    ).toEqual(row);
+    expect(document.title).toBe(`${title} | CréneauLibre`);
+  },
+);
+
+it("fills the days without a session with 0 in the chart", async () => {
+  renderPage();
+  await loaded();
+  expect(
+    screen.getByRole("img", {
+      name: /^Diagramme .* du 1 déc\. au 30 déc\. \(maximum\s: 3 par jour\)$/,
+    }),
+  ).toBeVisible();
+  const bars = [...document.querySelectorAll<HTMLElement>("[data-bar]")];
+  expect(bars).toHaveLength(30);
+  // Out of 4, the top of the axis.
+  expect(bars.at(-1)?.style.height).toBe("75%");
+  expect(bars.filter((bar) => bar.style.height === "0%")).toHaveLength(28);
+  const empty = screen.getByText("Mardi 29 décembre");
+  expect(empty.nextElementSibling).toHaveTextContent(/^0$/);
+});
+
+it("keeps the internal clinics collapsed, with a dash for missing values", async () => {
+  renderPage();
+  await loaded();
+  const summary = screen.getByText("Cliniques internes / tests", {
+    selector: "summary *",
+  });
+  const details = summary.closest("details");
+  expect(details).not.toHaveAttribute("open");
+  expect(screen.getByText("Clinique Interne")).not.toBeVisible();
+
+  await userEvent.click(summary);
+  expect(details).toHaveAttribute("open");
+  const cells = screen.getByText("Clinique Interne").closest("tr")?.children;
+  expect(cells?.[2]).toHaveTextContent(/^—$/);
+  expect(cells?.[9]).toHaveTextContent(/^—$/);
+});
+
+it.each([
+  ["fr", "Statistiques", "Aucune clinique réelle pour l'instant", "Aucune clinique interne ou de test."],
+  ["en", "Statistics", "No real clinics yet", "No internal or test clinics."],
+] as const)("says that there are no clinics (%s)", async (lang, title, real, internal) => {
+  getStats.mockResolvedValue({ ...STATS, realClinics: [], internalClinics: [] });
+  renderPage(lang);
+  await loaded(title);
+  expect(screen.getByText(real)).toBeVisible();
+  expect(screen.getByText(internal)).toBeInTheDocument();
+  expect(screen.queryByRole("table")).toBeNull();
+});
+
+it.each([404, 403])("is a page that does not exist on a %s", async (status) => {
+  // React reports the errors that reach a boundary.
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  getStats.mockRejectedValue(failure(status));
+  renderPage();
+  expect(
+    await screen.findByRole("heading", { name: "Cette page est introuvable" }),
+  ).toBeVisible();
+  expect(document.body).not.toHaveTextContent(/admin|statisti/i);
+  await waitFor(() => expect(document.title).toBe(NOT_FOUND_TITLE));
+  expect(currentUrl()).toBe("/admin/stats");
+  log.mockRestore();
+});
+
+it("names nothing before the API has answered, nor after a failure", async () => {
+  let fail: (cause: unknown) => void = () => {};
+  getStats.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+  renderPage();
+  expect(screen.getByRole("status")).toHaveTextContent("Chargement…");
+  expect(document.body).not.toHaveTextContent(/admin|statisti/i);
+  expect(document.title).toBe(DEFAULT_TITLE);
+  await act(async () => fail(failure(500)));
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(document.body).not.toHaveTextContent(/admin|statisti/i);
+  expect(document.title).toBe(DEFAULT_TITLE);
+});
+
+it("sends an anonymous visitor to /login, without reading the figures", async () => {
+  vi.mocked(getMe).mockRejectedValue(failure(401));
+  await refreshSession();
+  renderPage();
+  await waitFor(() => expect(currentUrl()).toBe("/login"));
+  expect(getStats).not.toHaveBeenCalled();
+});
+
+it("ends the session on a 401, which leads to /login", async () => {
+  getStats.mockRejectedValue(failure(401));
+  renderPage();
+  await waitFor(() => expect(currentUrl()).toBe("/login"));
+});
+
+it("reads the figures again, and keeps the old ones meanwhile", async () => {
+  renderPage();
+  await loaded();
+  let resolve: (stats: AdminStatsResponse) => void = () => {};
+  getStats.mockReturnValueOnce(new Promise((done) => (resolve = done)));
+  await userEvent.click(button("Actualiser"));
+  expect(getStats).toHaveBeenCalledTimes(2);
+  expect(button("Actualisation…")).toBeDisabled();
+  expect(screen.getByText("Clinique Réelle")).toBeVisible();
+
+  await act(async () =>
+    resolve({ ...STATS, realClinics: [{ ...REAL, name: "Nouvelle" }] }),
+  );
+  expect(screen.getByText("Nouvelle")).toBeVisible();
+  expect(button("Actualiser")).toBeEnabled();
+});
+
+it("keeps the figures when a refresh fails", async () => {
+  renderPage();
+  await loaded();
+  getStats.mockRejectedValueOnce(failure(500));
+  await userEvent.click(button("Actualiser"));
+  expect(await screen.findByText(/^L'actualisation a échoué/)).toBeVisible();
+  expect(screen.getByText("Clinique Réelle")).toBeVisible();
+
+  await userEvent.click(button("Actualiser"));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+it.each([
+  [0, /^Impossible de charger cette page/],
+  [500, /^Impossible de charger cette page/],
+  [429, /^Trop de/],
+])("offers to retry when the first read fails (%s)", async (status, message) => {
+  getStats.mockRejectedValueOnce(failure(status));
+  renderPage();
+  expect(await screen.findByText(message)).toBeVisible();
+  await userEvent.click(button("Réessayer"));
+  await loaded();
+  expect(getStats).toHaveBeenCalledTimes(2);
+});
+
+it("is not indexed, and its metadata does not name it", () => {
+  expect(metadata.robots).toEqual({ index: false, follow: false });
+  expect(metadata.title).toBeUndefined();
+});
+
+it("has no link in the header, the footer or the dashboard", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  visit("/dashboard");
+  renderInLanguage(
+    "fr",
+    <>
+      <DashboardLayout>Contenu</DashboardLayout>
+      <Footer />
+    </>,
+  );
+  await userEvent.click(button("Plus"));
+  const hrefs = [...document.querySelectorAll("a")].map((link) =>
+    link.getAttribute("href"),
+  );
+  expect(hrefs).toContain("/dashboard/audit");
+  expect(hrefs.filter((href) => href?.includes("admin"))).toEqual([]);
+  vi.unstubAllGlobals();
+});

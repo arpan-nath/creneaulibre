@@ -54,6 +54,18 @@ describe("titles", () => {
     );
   });
 
+  it("keep the default title on the stats page until the API confirms an admin", () => {
+    const { fr, en } = dictionaries;
+    expect(pageTitle("/admin/stats", null, fr)).toBe(pageTitle("/", null, fr));
+    expect(pageTitle("/admin/stats", null, en)).toBe(pageTitle("/", null, en));
+    expect(pageTitle("/admin/stats", null, fr, true)).toBe(
+      "Statistiques | CréneauLibre",
+    );
+    expect(pageTitle("/admin/stats", null, en, true)).toBe(
+      "Statistics | CréneauLibre",
+    );
+  });
+
   it("are the ones of the metadata on the home page", () => {
     expect(root.title).toMatchObject({
       default: pageTitle("/", null, dictionaries.fr),

@@ -1,5 +1,6 @@
 import type {
   AcceptInvitationRequest,
+  AdminStatsResponse,
   ApiErrorCode,
   AuditLogPageResponse,
   AuditLogParams,
@@ -539,4 +540,11 @@ export function getAuditLogs(
     cache: "no-store",
     signal,
   });
+}
+
+// Admin statistics (session cookie, admins only: 404 for anyone else)
+export function getAdminStats(
+  signal?: AbortSignal,
+): Promise<AdminStatsResponse> {
+  return request("/admin/stats", { cache: "no-store", signal });
 }

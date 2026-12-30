@@ -371,6 +371,47 @@ export interface ClinicContactResponse {
   phone: string | null;
 }
 
+// 14. Admin statistics (404 unless the signed-in user is an admin)
+export interface AdminClinicStats {
+  id: number;
+  name: string;
+  slug: string;
+  createdAt: IsoDateString;
+  /** Null without a subscription. May hold values unknown to this frontend. */
+  plan: SubscriptionPlan | (string & {}) | null;
+  subscriptionStatus: SubscriptionStatus | (string & {}) | null;
+  users: number;
+  services: number;
+  slots: number;
+  waitlistEntries: number;
+  offersSent: number;
+  offersClaimed: number;
+  lastActivityAt: IsoDateString | null;
+}
+
+export interface AdminDailySessions {
+  /** Calendar day in Toronto, ex. "2026-12-30". */
+  date: string;
+  sessions: number;
+}
+
+export interface AdminStatsResponse {
+  generatedAt: IsoDateString;
+  totals: {
+    realClinics: number;
+    internalClinics: number;
+    activeDemoClinics: number;
+  };
+  demoSessions: {
+    last7Days: number;
+    last30Days: number;
+    /** May skip the days without a session, in any order. */
+    daily: AdminDailySessions[];
+  };
+  realClinics: AdminClinicStats[];
+  internalClinics: AdminClinicStats[];
+}
+
 // Erreurs
 export type KnownApiErrorCode =
   // 400
