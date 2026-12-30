@@ -70,12 +70,13 @@ public class AdminStatsService {
                 internal);
     }
 
+    /** Clinics owned by an administrator; a listed STAFF member does not make a clinic internal. */
     private Set<Long> internalClinicIds() {
         Set<String> emails = admin.normalizedEmails();
         if (emails.isEmpty()) {
             return Set.of();
         }
-        return repository.findUsersByEmails(emails).stream()
+        return repository.findOwnersByEmails(emails).stream()
                 .filter(user -> admin.isAdminEmail(user.email()))
                 .map(ClinicEmail::clinicId)
                 .collect(Collectors.toSet());

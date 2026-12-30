@@ -5,7 +5,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-/** Requests allowed per minute and per client address. Each path has its own counter. */
+/**
+ * Requests allowed per minute and per client address. Each path has its own counter. The admin
+ * routes are limited by AdminRateLimitFilter instead, in the security filters.
+ */
 @Configuration
 @ConditionalOnProperty(name = "app.rate-limit.enabled", matchIfMissing = true)
 class RateLimitConfig implements WebMvcConfigurer {

@@ -43,8 +43,10 @@ app:
     # Access to GET /api/admin/stats; without them, nobody has access. Never log these values.
     # ADMIN_EMAILS: emails of the administrators, separated by commas. Emails are not verified at registration: only
     # list the ones of accounts that already exist, otherwise anyone could register them and become administrator.
+    # Each one must be the OWNER of a clinic that is not a demo; the others are ignored, with a warning at startup.
     emails: ${ADMIN_EMAILS:}
     # ADMIN_STATS_TOKEN: secret accepted in the X-Admin-Token header, e.g. "openssl rand -hex 32". Empty: disabled.
+    # Ignored, with a warning at startup, if it has fewer than 32 characters.
     stats-token: ${ADMIN_STATS_TOKEN:}
   rate-limit:
     # RATE_LIMIT_ENABLED: limits per client address on login, registration and the public forms.
@@ -52,6 +54,8 @@ app:
     # of the proxy, and therefore its limit. Never set it when clients can reach the application directly from a
     # private network, as they could then forge their address.
     enabled: ${RATE_LIMIT_ENABLED:true}
+    # ADMIN_RATE_LIMIT_PER_MINUTE: requests per minute and per client address on /api/admin/**, whatever their answer.
+    admin-requests-per-minute: ${ADMIN_RATE_LIMIT_PER_MINUTE:30}
   stripe:
     # All optional: without them, billing answers 503 BILLING_NOT_CONFIGURED and the rest of the API works.
     secret-key: ${STRIPE_SECRET_KEY:}

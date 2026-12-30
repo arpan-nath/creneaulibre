@@ -218,16 +218,18 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
   - Audit log (see section 12): `CLINIC_CONTACT_UPDATED`, or nothing if neither value changed.
 
 ## 14. Admin Usage Statistics (administrators only)
-- `GET /api/admin/stats`
+- `GET /api/admin/stats` (rate-limited: 30 req/min/IP by default, `ADMIN_RATE_LIMIT_PER_MINUTE`)
   - Two credentials are accepted. The `X-Admin-Token` header has priority: when it is present, even blank, it alone decides and any session is ignored.
     1. **`X-Admin-Token` header present**:
-       - equal to a non-empty `ADMIN_STATS_TOKEN` -> `200 OK`, even without a session or with a stale cookie;
-       - otherwise -> `404 NOT_FOUND`: wrong or blank header, or any value when `ADMIN_STATS_TOKEN` is blank or unset, whether the caller is anonymous or authenticated, administrators included.
+       - equal to an `ADMIN_STATS_TOKEN` of at least 32 characters -> `200 OK`, even without a session or with a stale cookie;
+       - otherwise -> `404 NOT_FOUND`: wrong or blank header, or any value when `ADMIN_STATS_TOKEN` is unset, blank or shorter than 32 characters (it is then ignored), whether the caller is anonymous or authenticated, administrators included.
     2. **No `X-Admin-Token` header**: the session decides (`Authorization: Bearer <jwt>` or `creneaulibre_session` cookie, checked as in section 2):
        - no valid session (anonymous, malformed, invalid or expired JWT, or deleted user) -> `401 UNAUTHORIZED`;
-       - valid session of a user whose **current** email in the database is not listed in `ADMIN_EMAILS`, `OWNER` or `STAFF` -> `404 NOT_FOUND`;
-       - valid session of a user whose current email is listed in `ADMIN_EMAILS` (comma-separated, case-insensitive), whatever their role -> `200 OK`.
-  - Emails are not verified at registration: `ADMIN_EMAILS` must only list emails that already have an account.
+       - valid session of a user whose **current** email in the database is listed in `ADMIN_EMAILS` (comma-separated, case-insensitive), whose current role is `OWNER` and whose clinic is not a demo -> `200 OK`;
+       - any other valid session -> `404 NOT_FOUND`, including a listed `STAFF` member and the listed `OWNER` of a demo clinic.
+  - Emails are not verified at registration: `ADMIN_EMAILS` must only list accounts that already exist, and that are `OWNER`s of non-demo clinics. Otherwise, whoever registers a listed email becomes an administrator. At startup, the backend logs a warning for each entry without such an account, by its position in the list and without the email.
+  - Emails are compared without any Unicode normalization: a look-alike of a listed email gives no access.
+  - `429 TOO_MANY_REQUESTS`: the limit is shared by all the methods and paths under `/api/admin`, and is checked before the credentials: every `200`, `401` and `404` counts, and beyond the limit even an administrator gets a `429`. CORS preflights and refused origins are answered earlier and do not count.
   - `401 UNAUTHORIZED`: same response as the other protected routes, `{ "code": "UNAUTHORIZED", "message": "Authentification requise : jeton absent, invalide ou expiré." }` with `WWW-Authenticate: Bearer`.
   - `404 NOT_FOUND`: same body as an unknown route, `{ "code": "NOT_FOUND", "message": "Ressource introuvable." }`, without `WWW-Authenticate`. Never `403`.
   - These `401` and `404` apply to any method and any path under `/api/admin`, so that they never reveal which routes exist.
@@ -269,7 +271,7 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
   - `daily` always has **30 entries** (shortened above): consecutive days in ascending order, ending today, with `0` for the days without any demo.
   - `last7Days` and `last30Days` include today.
 - `totals.activeDemoClinics`: demo clinics not deleted yet. Demo clinics appear nowhere else.
-- `internalClinics`: non-demo clinics with at least one user, `OWNER` or `STAFF`, listed in `ADMIN_EMAILS`. `realClinics`: all the other non-demo clinics. Both have the same shape, and are sorted by descending `lastActivityAt`, then descending `id`.
+- `internalClinics`: non-demo clinics with at least one `OWNER` listed in `ADMIN_EMAILS`; a listed `STAFF` member does not count. `realClinics`: all the other non-demo clinics. Both have the same shape, and are sorted by descending `lastActivityAt`, then descending `id`.
 - `plan`: `TRIAL`, `SOLO` or `CLINIC`. `subscriptionStatus`: `TRIALING`, `ACTIVE`, `PAST_DUE` or `CANCELED`.
 - `offersSent`: all the offers of the clinic, whatever their status. `offersClaimed`: those with the `CLAIMED` status.
 - `lastActivityAt`: latest of the creation of the clinic, the creation or update of a slot, the creation of a waitlist entry, the sending or claim of an offer, and the audit log. Never `null`.

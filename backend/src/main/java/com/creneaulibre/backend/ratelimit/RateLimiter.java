@@ -52,6 +52,11 @@ public class RateLimiter {
         return Math.ceilDiv(waitMillis[0], 1000L);
     }
 
+    /** @param retryAfter in seconds, from {@link #tryAcquire} */
+    public static String refusalMessage(long retryAfter) {
+        return "Trop de requêtes. Veuillez réessayer dans " + retryAfter + " s.";
+    }
+
     /** Forgets all requests; meant for tests. */
     public void reset() {
         accepted.clear();

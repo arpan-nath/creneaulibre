@@ -2,6 +2,7 @@ package com.creneaulibre.backend.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Locale;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
@@ -12,7 +13,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 class AdminPropertiesTest {
 
-    private static final String TOKEN = "s3cret-stats-token";
+    private static final String TOKEN = "s3cret-stats-token-of-32-letters";
 
     @EnableConfigurationProperties(AdminProperties.class)
     static class Config {
@@ -65,6 +66,42 @@ class AdminPropertiesTest {
         assertThat(admin.matchesToken("")).isFalse();
         assertThat(admin.matchesToken(null)).isFalse();
         assertThat(admin.matchesToken("null")).isFalse();
+    }
+
+    @Test
+    void ignoresATokenShorterThan32Characters() {
+        String tooShort = "x".repeat(31);
+        String shortest = "x".repeat(32);
+
+        assertThat(new AdminProperties("", tooShort).matchesToken(tooShort)).isFalse();
+        assertThat(new AdminProperties("", shortest).matchesToken(shortest)).isTrue();
+    }
+
+    /** Whatever the default locale, "I" becomes "i" and not the dotless "\u0131" of Turkish. */
+    @Test
+    void ignoresTheDefaultLocale() {
+        Locale initial = Locale.getDefault();
+        Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+        try {
+            AdminProperties admin = new AdminProperties("ADMIN@EXAMPLE.COM", "");
+
+            assertThat(admin.isAdminEmail("admin@example.com")).isTrue();
+            assertThat(admin.isAdminEmail("adm\u0131n@example.com")).isFalse();
+        } finally {
+            Locale.setDefault(initial);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "\u0430dmin@example.com", "adm\u0456n@example.com", "adm\u0131n@example.com", "ADM\u0130N@example.com",
+            "ad\u200Bmin@example.com", "admin\u200D@example.com", "\uFEFFadmin@example.com",
+            "\uFF41dmin@example.com", "admin@example\uFF0Ecom", "andre\u0301@example.com", "andre@example.com"})
+    void refusesLookAlikes(String email) {
+        AdminProperties admin = new AdminProperties("admin@example.com,andr\u00E9@example.com", "");
+
+        assertThat(admin.isAdminEmail(email)).isFalse();
+        assertThat(admin.isAdminEmail("andr\u00E9@example.com")).isTrue();
     }
 
     @Test

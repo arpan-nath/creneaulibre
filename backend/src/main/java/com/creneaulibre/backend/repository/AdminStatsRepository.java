@@ -43,12 +43,17 @@ public interface AdminStatsRepository extends Repository<Clinic, Long> {
             """)
     List<Count> countUsers();
 
-    /** @param emails in lower case; the database may match more of them, for example if it ignores the accents */
+    /**
+     * The OWNER accounts, outside the demos, that have one of the emails.
+     *
+     * @param emails in lower case; the database may match more of them, for example if it ignores the accents
+     */
     @Query("""
             select new com.creneaulibre.backend.repository.AdminStatsRepository$ClinicEmail(u.clinic.id, u.email)
-            from User u where u.clinic.demo = false and lower(u.email) in :emails
+            from User u where u.clinic.demo = false and u.role = com.creneaulibre.backend.domain.UserRole.OWNER
+                and lower(u.email) in :emails
             """)
-    List<ClinicEmail> findUsersByEmails(Collection<String> emails);
+    List<ClinicEmail> findOwnersByEmails(Collection<String> emails);
 
     @Query("""
             select new com.creneaulibre.backend.repository.AdminStatsRepository$Count(s.clinic.id, count(s))

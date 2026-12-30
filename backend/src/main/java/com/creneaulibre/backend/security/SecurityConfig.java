@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.security;
 
+import com.creneaulibre.backend.ratelimit.RateLimiter;
 import jakarta.servlet.DispatcherType;
 import java.io.IOException;
 import java.time.Duration;
@@ -63,16 +64,22 @@ class SecurityConfig {
     /**
      * Admin routes: AdminAccessFilter answers 401 without a session, and 404 to the other callers who are not
      * administrators. There is deliberately no oauth2ResourceServer here, as it would answer an invalid JWT with a 401
-     * even with a valid X-Admin-Token.
+     * even with a valid X-Admin-Token. AdminRateLimitFilter comes first, and counts the requests whatever their answer.
      */
     @Bean
     @Order(2)
-    SecurityFilterChain adminApi(HttpSecurity http, AdminAuthorizer authorizer) throws Exception {
-        return stateless(http)
+    SecurityFilterChain adminApi(HttpSecurity http, AdminAuthorizer authorizer, RateLimiter limiter,
+            @Value("${app.rate-limit.enabled:true}") boolean rateLimited,
+            @Value("${app.rate-limit.admin-requests-per-minute:30}") int requestsPerMinute) throws Exception {
+        stateless(http)
                 .securityMatcher("/api/admin/**")
                 .addFilterBefore(new AdminAccessFilter(authorizer, unauthorized(), errors), AuthorizationFilter.class)
-                .authorizeHttpRequests(requests -> requests.anyRequest().permitAll())
-                .build();
+                .authorizeHttpRequests(requests -> requests.anyRequest().permitAll());
+        if (rateLimited) {
+            http.addFilterBefore(
+                    new AdminRateLimitFilter(limiter, requestsPerMinute, errors), AdminAccessFilter.class);
+        }
+        return http.build();
     }
 
     /**

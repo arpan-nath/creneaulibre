@@ -50,7 +50,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 @ExtendWith(OutputCaptureExtension.class)
 class AdminStatsApiTest extends ApiTestSupport {
 
-    static final String TOKEN = "test-stats-token-0123456789";
+    static final String TOKEN = "test-stats-token-0123456789-abcd";
 
     private static final String STATS = "/api/admin/stats";
     private static final String TOKEN_HEADER = "X-Admin-Token";
@@ -158,7 +158,7 @@ class AdminStatsApiTest extends ApiTestSupport {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", " ", "wrong", TOKEN + "x", "TEST-STATS-TOKEN-0123456789"})
+    @ValueSource(strings = {"", " ", "wrong", TOKEN + "x", "TEST-STATS-TOKEN-0123456789-ABCD"})
     void isHiddenFromAWrongAdminToken(String token) throws Exception {
         mockMvc.perform(get(STATS).header(TOKEN_HEADER, token)).andExpect(hidden());
         mockMvc.perform(post(STATS).header(TOKEN_HEADER, token)).andExpect(hidden());
@@ -194,12 +194,45 @@ class AdminStatsApiTest extends ApiTestSupport {
     }
 
     @Test
-    void isOpenToAnAdminStaffMember() throws Exception {
+    void isHiddenFromAListedStaffMember() throws Exception {
         Session owner = register("Clinique Rosemont", "admin@rosemont.ca");
         Session ops = addStaff(owner, OPS);
 
-        getAs(ops.token(), STATS).andExpect(status().isOk());
+        getAs(ops.token(), STATS).andExpect(hidden());
+        mockMvc.perform(get(STATS).cookie(cookie(ops.token()))).andExpect(hidden());
         getAs(owner.token(), STATS).andExpect(hidden());
+    }
+
+    @Test
+    void isHiddenFromTheListedOwnerOfADemo() throws Exception {
+        Session demo = demo();
+        jdbc.update("UPDATE users SET email = ? WHERE clinic_id = ?", BOSS, demo.clinicId());
+
+        getAs(demo.token(), STATS).andExpect(hidden());
+        mockMvc.perform(get(STATS).cookie(cookie(demo.token()))).andExpect(hidden());
+        statsWithToken().andExpect(jsonPath("$.totals.internalClinics").value(0))
+                .andExpect(jsonPath("$.totals.realClinics").value(0));
+    }
+
+    /** The role and the clinic are those of the database, not the claims of the token. */
+    @Test
+    void followsTheCurrentRoleOfTheUser() throws Exception {
+        Session boss = register("CreneauLibre", BOSS);
+        getAs(boss.token(), STATS).andExpect(status().isOk());
+
+        jdbc.update("UPDATE users SET role = 'STAFF' WHERE email = ?", BOSS);
+
+        getAs(boss.token(), STATS).andExpect(hidden());
+    }
+
+    /** BOSS and OPS are listed, but have no account: nobody gets access through them. */
+    @Test
+    void listedEmailsWithoutAnAccountGiveNoAccess() throws Exception {
+        Session owner = register("Clinique Rosemont", "admin@rosemont.ca");
+
+        getAs(owner.token(), STATS).andExpect(hidden());
+        statsWithToken().andExpect(jsonPath("$.totals.internalClinics").value(0))
+                .andExpect(jsonPath("$.totals.realClinics").value(1));
     }
 
     @Test
@@ -272,19 +305,19 @@ class AdminStatsApiTest extends ApiTestSupport {
     }
 
     @Test
-    void aClinicWithAnyAdminIsInternal() throws Exception {
+    void onlyAClinicOwnedByAnAdminIsInternal() throws Exception {
         register("Owned By Admin", BOSS);
-        addStaff(register("Staffed By Admin", "owner@staffed.example"), OPS);
+        addStaff(register("Staffed By Listed Email", "owner@staffed.example"), OPS);
         addStaff(register("Real", "owner@real.example"), "staff@real.example");
 
         JsonNode stats = read(statsWithToken().andExpect(status().isOk()));
 
         assertThat(stats.get("realClinics")).extracting(clinic -> clinic.get("slug").asText())
-                .containsExactly("real");
+                .containsExactlyInAnyOrder("real", "staffed-by-listed-email");
         assertThat(stats.get("internalClinics")).extracting(clinic -> clinic.get("slug").asText())
-                .containsExactlyInAnyOrder("owned-by-admin", "staffed-by-admin");
-        assertThat(stats.at("/totals/realClinics").asInt()).isEqualTo(1);
-        assertThat(stats.at("/totals/internalClinics").asInt()).isEqualTo(2);
+                .containsExactly("owned-by-admin");
+        assertThat(stats.at("/totals/realClinics").asInt()).isEqualTo(2);
+        assertThat(stats.at("/totals/internalClinics").asInt()).isEqualTo(1);
         assertThat(stats.at("/internalClinics/0").properties()).hasSameSizeAs(stats.at("/realClinics/0").properties());
     }
 

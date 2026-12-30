@@ -1,6 +1,8 @@
 package com.creneaulibre.backend.security;
 
+import com.creneaulibre.backend.domain.UserRole;
 import com.creneaulibre.backend.repository.UserRepository;
+import com.creneaulibre.backend.repository.UserRepository.Account;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Optional;
 import org.springframework.security.core.AuthenticationException;
@@ -11,8 +13,9 @@ import org.springframework.security.oauth2.server.resource.web.BearerTokenResolv
 import org.springframework.stereotype.Component;
 
 /**
- * Recognizes the administrators, by the X-Admin-Token header or by the session of a user listed in ADMIN_EMAILS. When
- * the header is present, even blank, it alone decides and the session is ignored.
+ * Recognizes the administrators, by the X-Admin-Token header or by the session of a user listed in ADMIN_EMAILS, who
+ * must also be the OWNER of a clinic that is not a demo. When the header is present, even blank, it alone decides and
+ * the session is ignored.
  */
 @Component
 class AdminAuthorizer {
@@ -43,9 +46,13 @@ class AdminAuthorizer {
         if (token != null) {
             return allowIf(admin.matchesToken(token));
         }
-        return sessionEmail(request)
-                .map(email -> allowIf(admin.isAdminEmail(email)))
+        return sessionAccount(request)
+                .map(account -> allowIf(isAdmin(account)))
                 .orElse(Decision.UNAUTHORIZED);
+    }
+
+    private boolean isAdmin(Account account) {
+        return account.role() == UserRole.OWNER && !account.demo() && admin.isAdminEmail(account.email());
     }
 
     private static Decision allowIf(boolean isAdmin) {
@@ -53,17 +60,17 @@ class AdminAuthorizer {
     }
 
     /**
-     * Current email of the user of the session, from the database, or empty without a valid session. Same checks as on
-     * the protected routes.
+     * Current account of the user of the session, from the database, or empty without a valid session. Same checks as
+     * on the protected routes.
      */
-    private Optional<String> sessionEmail(HttpServletRequest request) {
+    private Optional<Account> sessionAccount(HttpServletRequest request) {
         try {
             String token = sessionToken.resolve(request);
             if (token == null) {
                 return Optional.empty();
             }
             Jwt jwt = jwtDecoder.decode(token);
-            return users.findEmailByIdAndClinicId(
+            return users.findAccountByIdAndClinicId(
                     CurrentUserJwtConverter.userId(jwt), CurrentUserJwtConverter.clinicId(jwt));
         } catch (JwtException | AuthenticationException e) {
             return Optional.empty();
