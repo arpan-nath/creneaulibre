@@ -94,16 +94,16 @@ export function ClinicTable({
 
 const cell = "px-3 py-3 first:pl-4 last:pr-4";
 
-function DateCell({ iso }: { iso: string | null }) {
+function DateCell({ iso }: { iso: string }) {
   const { lang } = useLanguage();
   return (
     <td className={`${cell} whitespace-nowrap tabular-nums`}>
-      {iso ? <time dateTime={iso}>{formatShortDate(iso, lang)}</time> : NONE}
+      <time dateTime={iso}>{formatShortDate(iso, lang)}</time>
     </td>
   );
 }
 
-function statusTone(status: string | null): BadgeTone {
+function statusTone(status: AdminClinicStats["subscriptionStatus"]): BadgeTone {
   switch (status) {
     case "ACTIVE":
       return "success";

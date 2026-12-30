@@ -3,6 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type FormEvent,
@@ -17,6 +18,7 @@ import {
   loginClinic,
   registerClinic,
 } from "@/lib/api";
+import { loginUrl, safeNextPath } from "@/lib/nextPath";
 import { signIn, useSession } from "@/lib/session";
 import { EMAIL_PATTERN, MIN_PASSWORD_LENGTH } from "@/lib/validation";
 import { FormAlert, PasswordField, TextField } from "./fields";
@@ -76,24 +78,23 @@ function toMessageKey(error: unknown, mode: Mode): MessageKey {
 
 /**
  * The mode lives in the URL, so that a link to ?mode=register always works,
- * even when Next shows again a page it had kept mounted.
+ * even when Next shows again a page it had kept mounted. So does the page to
+ * open afterwards, which a change of mode keeps.
  */
 function setMode(mode: Mode) {
   // The visitor may have left while a request was running.
   if (window.location.pathname !== "/login") return;
-  window.history.replaceState(
-    null,
-    "",
-    mode === "register" ? "/login?mode=register" : "/login",
-  );
+  const next = new URLSearchParams(window.location.search).get("next");
+  window.history.replaceState(null, "", loginUrl(safeNextPath(next), mode));
 }
 
 export function AuthForm() {
   const { t } = useLanguage();
   const router = useRouter();
   const signedIn = useSession().status === "authenticated";
-  const mode: Mode =
-    useSearchParams().get("mode") === "register" ? "register" : "login";
+  const params = useSearchParams();
+  const mode: Mode = params.get("mode") === "register" ? "register" : "login";
+  const destination = safeNextPath(params.get("next")) ?? "/dashboard";
   const [values, setValues] = useState<Record<Field, string>>({
     clinicName: "",
     email: "",
@@ -102,16 +103,19 @@ export function AuthForm() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<MessageKey | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  // Once signed in, the effect below opens the dashboard.
+  // Once signed in, the effect below opens the destination.
   const demo = useDemoLogin();
   const loading = submitting || demo.pending;
   const formRef = useRef<HTMLFormElement>(null);
   const submittingRef = useRef(false);
 
+  // Not a dependency below: leaving clears ?next, which must not redirect again.
+  const leave = useEffectEvent(() => router.replace(destination));
+
   // Covers arriving signed in, a successful sign-in, and another tab.
   useEffect(() => {
-    if (signedIn) router.replace("/dashboard");
-  }, [signedIn, router]);
+    if (signedIn) leave();
+  }, [signedIn]);
 
   function changeMode(next: Mode) {
     if (next === mode || loading) return;

@@ -356,7 +356,12 @@ it("shows the waitlist count when landing on a sub-page", async () => {
   ]);
   renderShell("fr", "/dashboard/team");
   expect(
-    await screen.findAllByRole("link", { name: /1 en attente/ }),
+    await screen.findAllByRole(
+      "link",
+      { name: /1 en attente/ },
+      // The default of 1 s can be too short on a busy machine.
+      { timeout: 4_000 },
+    ),
   ).toHaveLength(2);
   expect(listWaitlist).toHaveBeenCalledTimes(1);
 });

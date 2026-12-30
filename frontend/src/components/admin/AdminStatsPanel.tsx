@@ -52,7 +52,7 @@ export function AdminStatsPanel({ epoch }: { epoch: number }) {
       (cause: unknown) => {
         if (signal.aborted) return;
         if (isAuthError(cause)) {
-          // RequireSession then sends the visitor to /login.
+          // RequireSession then sends the visitor to /login, and back here after.
           expireSession(epoch);
           return;
         }

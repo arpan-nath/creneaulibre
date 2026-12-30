@@ -62,27 +62,79 @@ const REAL: AdminClinicStats = {
   offersClaimed: 6,
   lastActivityAt: "2026-12-30T04:00:00Z",
 };
+/**
+ * In the order of the API, the latest activity first. No other column is in
+ * ascending or descending order, so sorting by any of them would show.
+ */
+const REAL_CLINICS: AdminClinicStats[] = [
+  REAL,
+  {
+    id: 9,
+    name: "Clinique Villeray",
+    slug: "clinique-villeray",
+    createdAt: "2026-10-05T14:00:00Z",
+    plan: "CLINIC",
+    subscriptionStatus: "ACTIVE",
+    users: 2,
+    services: 4,
+    slots: 9,
+    waitlistEntries: 0,
+    offersSent: 0,
+    offersClaimed: 0,
+    lastActivityAt: "2026-12-29T16:00:00Z",
+  },
+  {
+    id: 2,
+    name: "Clinique Ahuntsic",
+    slug: "clinique-ahuntsic",
+    createdAt: "2026-12-20T14:00:00Z",
+    plan: "TRIAL",
+    subscriptionStatus: "CANCELED",
+    users: 1,
+    services: 0,
+    slots: 1,
+    waitlistEntries: 8,
+    offersSent: 2000,
+    offersClaimed: 9,
+    lastActivityAt: "2026-12-28T16:00:00Z",
+  },
+];
 const INTERNAL: AdminClinicStats = {
   ...REAL,
   id: 1,
   name: "Clinique Interne",
+  slug: "clinique-interne",
   plan: null,
   subscriptionStatus: null,
-  lastActivityAt: null,
 };
+const INTERNAL_CLINICS: AdminClinicStats[] = [
+  INTERNAL,
+  {
+    ...INTERNAL,
+    id: 7,
+    name: "Clinique Bêta",
+    slug: "clinique-beta",
+    lastActivityAt: "2026-12-15T16:00:00Z",
+  },
+];
+/** December 1 to 30: 16 sessions in the last 7 days, 18 in all. */
+const DAILY = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  3, 3, 3, 2, 2, 0, 3,
+].map((sessions, index) => ({
+  date: `2026-12-${String(index + 1).padStart(2, "0")}`,
+  sessions,
+}));
 const STATS: AdminStatsResponse = {
   generatedAt: "2026-12-30T15:00:00Z",
-  totals: { realClinics: 7, internalClinics: 8, activeDemoClinics: 9 },
+  totals: { realClinics: 3, internalClinics: 2, activeDemoClinics: 9 },
   demoSessions: {
     last7Days: 16,
     last30Days: 18,
-    daily: [
-      { date: "2026-12-30", sessions: 3 },
-      { date: "2026-12-10", sessions: 1 },
-    ],
+    daily: DAILY,
   },
-  realClinics: [REAL],
-  internalClinics: [INTERNAL],
+  realClinics: REAL_CLINICS,
+  internalClinics: INTERNAL_CLINICS,
 };
 
 /** Stands in for the not-found boundary of Next. */
@@ -156,7 +208,7 @@ it.each([
     await loaded(title);
     const value = (label: string) =>
       screen.getByText(label, { selector: "dt" }).nextElementSibling;
-    expect(totals.map((label) => value(label)?.textContent)).toEqual(["7", "8", "9"]);
+    expect(totals.map((label) => value(label)?.textContent)).toEqual(["3", "2", "9"]);
     expect(periods.map((label) => value(label)?.textContent)).toEqual(["16", "18"]);
     expect(screen.getByText(generated)).toBeVisible();
 
@@ -173,7 +225,7 @@ it.each([
   },
 );
 
-it("fills the days without a session with 0 in the chart", async () => {
+it("shows the 30 days in the chart, with 0 for those without a session", async () => {
   renderPage();
   await loaded();
   expect(
@@ -182,15 +234,17 @@ it("fills the days without a session with 0 in the chart", async () => {
     }),
   ).toBeVisible();
   const bars = [...document.querySelectorAll<HTMLElement>("[data-bar]")];
-  expect(bars).toHaveLength(30);
+  expect(bars.map((bar) => bar.dataset.bar)).toEqual(
+    DAILY.map(({ date }) => date),
+  );
   // Out of 4, the top of the axis.
   expect(bars.at(-1)?.style.height).toBe("75%");
-  expect(bars.filter((bar) => bar.style.height === "0%")).toHaveLength(28);
+  expect(bars.filter((bar) => bar.style.height === "0%")).toHaveLength(23);
   const empty = screen.getByText("Mardi 29 décembre");
   expect(empty.nextElementSibling).toHaveTextContent(/^0$/);
 });
 
-it("keeps the internal clinics collapsed, with a dash for missing values", async () => {
+it("keeps the internal clinics collapsed, with a dash without a subscription", async () => {
   renderPage();
   await loaded();
   const summary = screen.getByText("Cliniques internes / tests", {
@@ -204,14 +258,69 @@ it("keeps the internal clinics collapsed, with a dash for missing values", async
   expect(details).toHaveAttribute("open");
   const cells = screen.getByText("Clinique Interne").closest("tr")?.children;
   expect(cells?.[2]).toHaveTextContent(/^—$/);
-  expect(cells?.[9]).toHaveTextContent(/^—$/);
+  expect(cells?.[9]).toHaveTextContent("29 déc. 2026");
+});
+
+// Any sort in the browser would change at least one of the two orders.
+it.each([
+  ["as sent", (clinics: AdminClinicStats[]) => clinics],
+  ["reversed", (clinics: AdminClinicStats[]) => clinics.toReversed()],
+])("keeps the clinics in the order of the API (%s)", async (_, order) => {
+  const realClinics = order(REAL_CLINICS);
+  const internalClinics = order(INTERNAL_CLINICS);
+  getStats.mockResolvedValue({ ...STATS, realClinics, internalClinics });
+  renderPage();
+  await loaded();
+  await userEvent.click(
+    screen.getByText("Cliniques internes / tests", { selector: "summary *" }),
+  );
+  const names = (table: string) =>
+    within(screen.getByRole("table", { name: table }))
+      .getAllByRole("rowheader")
+      .map((cell) => cell.textContent);
+  expect(names("Cliniques réelles")).toEqual(realClinics.map((c) => c.name));
+  expect(names("Cliniques internes / tests")).toEqual(
+    internalClinics.map((c) => c.name),
+  );
+});
+
+it("never sends the X-Admin-Token header, reserved for servers", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+  getStats.mockImplementation(actual.getAdminStats);
+  vi.mocked(getMe).mockImplementation(actual.getMe);
+  const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+    void init;
+    return Response.json(url.endsWith("/admin/stats") ? STATS : ME);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    await signIn();
+    renderPage();
+    await loaded();
+    await userEvent.click(button("Actualiser"));
+    await waitFor(() => expect(button("Actualiser")).toBeEnabled());
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  const paths = fetchMock.mock.calls.map(([url]) => new URL(url).pathname);
+  expect(paths).toEqual(["/api/auth/me", "/api/admin/stats", "/api/admin/stats"]);
+  for (const [, init] of fetchMock.mock.calls) {
+    // Headers ignores the case of the names.
+    expect(new Headers(init.headers).has("X-Admin-Token")).toBe(false);
+    expect(init.credentials).toBe("include");
+  }
 });
 
 it.each([
   ["fr", "Statistiques", "Aucune clinique réelle pour l'instant", "Aucune clinique interne ou de test."],
   ["en", "Statistics", "No real clinics yet", "No internal or test clinics."],
 ] as const)("says that there are no clinics (%s)", async (lang, title, real, internal) => {
-  getStats.mockResolvedValue({ ...STATS, realClinics: [], internalClinics: [] });
+  getStats.mockResolvedValue({
+    ...STATS,
+    totals: { ...STATS.totals, realClinics: 0, internalClinics: 0 },
+    realClinics: [],
+    internalClinics: [],
+  });
   renderPage(lang);
   await loaded(title);
   expect(screen.getByText(real)).toBeVisible();
@@ -250,14 +359,14 @@ it("sends an anonymous visitor to /login, without reading the figures", async ()
   vi.mocked(getMe).mockRejectedValue(failure(401));
   await refreshSession();
   renderPage();
-  await waitFor(() => expect(currentUrl()).toBe("/login"));
+  await waitFor(() => expect(currentUrl()).toBe("/login?next=/admin/stats"));
   expect(getStats).not.toHaveBeenCalled();
 });
 
-it("ends the session on a 401, which leads to /login", async () => {
+it("ends the session on a 401, which leads to /login and back", async () => {
   getStats.mockRejectedValue(failure(401));
   renderPage();
-  await waitFor(() => expect(currentUrl()).toBe("/login"));
+  await waitFor(() => expect(currentUrl()).toBe("/login?next=/admin/stats"));
 });
 
 it("reads the figures again, and keeps the old ones meanwhile", async () => {
@@ -271,7 +380,10 @@ it("reads the figures again, and keeps the old ones meanwhile", async () => {
   expect(screen.getByText("Clinique Réelle")).toBeVisible();
 
   await act(async () =>
-    resolve({ ...STATS, realClinics: [{ ...REAL, name: "Nouvelle" }] }),
+    resolve({
+      ...STATS,
+      realClinics: [{ ...REAL, name: "Nouvelle" }, ...REAL_CLINICS.slice(1)],
+    }),
   );
   expect(screen.getByText("Nouvelle")).toBeVisible();
   expect(button("Actualiser")).toBeEnabled();

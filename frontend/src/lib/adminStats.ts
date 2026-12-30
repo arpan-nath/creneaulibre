@@ -6,7 +6,8 @@ const CHART_DAYS = 30;
 
 /**
  * The 30 calendar days that end on the day of `generatedAt` in Toronto, oldest
- * first, with 0 for the days the API left out. Empty if that date is invalid.
+ * first. Empty if that date is invalid. The API already sends exactly these days:
+ * this only keeps the chart right, with 0, if one were missing.
  */
 export function fillDailySessions(
   daily: readonly AdminDailySessions[],
@@ -33,7 +34,7 @@ export function axisMax(highest: number): number {
 
 type BillingTexts = Dictionary["billing"];
 
-/** An unknown value is shown as is, a missing one as null. */
+/** Null without a subscription. */
 export function planLabel(
   plan: AdminClinicStats["plan"],
   b: BillingTexts,
@@ -46,7 +47,7 @@ export function planLabel(
     case "CLINIC":
       return b.planClinic;
     default:
-      return plan || null;
+      return null;
   }
 }
 
@@ -64,6 +65,6 @@ export function statusLabel(
     case "CANCELED":
       return b.statusCanceled;
     default:
-      return status || null;
+      return null;
   }
 }

@@ -51,15 +51,13 @@ it.each([
   expect(axisMax(highest)).toBe(top);
 });
 
-it("names the plans and statuses, and shows unknown ones as they are", () => {
+it("names the plans and statuses, and nothing without a subscription", () => {
   const { billing } = dictionaries.fr;
   expect(planLabel("TRIAL", billing)).toBe("Essai");
   expect(planLabel("CLINIC", billing)).toBe("Clinique");
-  expect(planLabel("GOLD", billing)).toBe("GOLD");
   expect(planLabel(null, billing)).toBeNull();
   expect(statusLabel("PAST_DUE", billing)).toBe("Paiement en retard");
   expect(statusLabel("CANCELED", dictionaries.en.billing)).toBe("Canceled");
-  expect(statusLabel("PAUSED", billing)).toBe("PAUSED");
   expect(statusLabel(null, billing)).toBeNull();
 });
 

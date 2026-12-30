@@ -377,16 +377,17 @@ export interface AdminClinicStats {
   name: string;
   slug: string;
   createdAt: IsoDateString;
-  /** Null without a subscription. May hold values unknown to this frontend. */
-  plan: SubscriptionPlan | (string & {}) | null;
-  subscriptionStatus: SubscriptionStatus | (string & {}) | null;
+  /** Null without a subscription, like its status. */
+  plan: SubscriptionPlan | null;
+  subscriptionStatus: SubscriptionStatus | null;
   users: number;
   services: number;
   slots: number;
   waitlistEntries: number;
   offersSent: number;
   offersClaimed: number;
-  lastActivityAt: IsoDateString | null;
+  /** Never null: at least the creation of the clinic. */
+  lastActivityAt: IsoDateString;
 }
 
 export interface AdminDailySessions {
@@ -405,9 +406,13 @@ export interface AdminStatsResponse {
   demoSessions: {
     last7Days: number;
     last30Days: number;
-    /** May skip the days without a session, in any order. */
+    /**
+     * Always 30 consecutive days in ascending order, ending today in Toronto,
+     * with 0 for the days without a session.
+     */
     daily: AdminDailySessions[];
   };
+  /** Both lists: latest activity first, then highest id. */
   realClinics: AdminClinicStats[];
   internalClinics: AdminClinicStats[];
 }
