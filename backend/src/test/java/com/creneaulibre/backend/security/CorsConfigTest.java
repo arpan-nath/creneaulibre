@@ -16,6 +16,8 @@ class CorsConfigTest {
         assertThat(cors.getAllowedOrigins()).containsExactly("https://a.example", "https://b.example");
         assertThat(cors.getAllowedMethods())
                 .containsExactlyInAnyOrder("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
+        assertThat(cors.getAllowedHeaders())
+                .containsExactlyInAnyOrder("Authorization", "Content-Type", "Accept", "X-Admin-Token");
     }
 
     @Test

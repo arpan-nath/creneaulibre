@@ -33,7 +33,8 @@ class CurrentUserJwtConverter implements Converter<Jwt, AbstractAuthenticationTo
                 jwt, AuthorityUtils.createAuthorityList(TokenService.authority(role)));
     }
 
-    private static Long userId(Jwt jwt) {
+    /** @throws BadCredentialsException if the claim is missing or malformed */
+    static Long userId(Jwt jwt) {
         try {
             return Long.valueOf(jwt.getSubject());
         } catch (NumberFormatException e) {
@@ -42,7 +43,8 @@ class CurrentUserJwtConverter implements Converter<Jwt, AbstractAuthenticationTo
         }
     }
 
-    private static Long clinicId(Jwt jwt) {
+    /** @throws BadCredentialsException if the claim is missing or malformed */
+    static Long clinicId(Jwt jwt) {
         // Integers are always decoded as Long; anything else (text, decimal, too large) is malformed.
         if (jwt.getClaim(TokenService.CLINIC_ID_CLAIM) instanceof Long clinicId) {
             return clinicId;

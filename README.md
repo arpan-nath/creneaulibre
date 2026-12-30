@@ -71,7 +71,7 @@ creneaulibre/
 ├── backend/                  # Spring Boot 3.5 API + Flyway + 705 tests + Dockerfile
 ├── frontend/                 # Next.js 16 App Router EN/FR app + Dockerfile
 ├── docs/
-│   ├── SCHEMA.sql            # Reference MySQL 8 schema (7 tables)
+│   ├── SCHEMA.sql            # Reference MySQL 8 schema (9 tables)
 │   └── API_CONTRACT.md       # REST API contract v1.5
 ├── .github/workflows/ci.yml  # GitHub Actions CI (Backend H2 + MySQL 8, Frontend)
 ├── docker-compose.yml        # Full stack: MySQL 8 + Backend + Frontend
@@ -101,6 +101,8 @@ docker compose up --build
 > **Calendar feeds**: set `APP_API_PUBLIC_BASE_URL` to the public address of the API (default `http://localhost:8080`) so that the `.ics` subscription links point to the deployed backend.
 >
 > **Billing (optional)**: set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID_SOLO` and `STRIPE_PRICE_ID_CLINIC` (all four are required for Checkout), and point a Stripe webhook endpoint at `/api/webhooks/stripe`. Behind a trusted reverse proxy, set `SERVER_FORWARD_HEADERS_STRATEGY=native` so that rate limiting uses the real client address. If the frontend and the API are served from different sites, the session cookie must be `SameSite=None; Secure`.
+>
+> **Usage statistics (optional)**: `GET /api/admin/stats` is restricted to the users listed in `ADMIN_EMAILS` (comma-separated, existing accounts only) and to requests whose `X-Admin-Token` header matches `ADMIN_STATS_TOKEN`; it answers `404` to everyone else, and to everyone when neither is set. See [the API contract](docs/API_CONTRACT.md).
 
 ### 2. Local Development (without Docker)
 

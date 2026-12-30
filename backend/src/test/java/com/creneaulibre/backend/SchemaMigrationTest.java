@@ -40,7 +40,7 @@ class SchemaMigrationTest {
         assertThat(flyway.info().applied())
                 .allSatisfy(migration -> assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS))
                 .extracting(migration -> migration.getVersion().getVersion()).containsExactly(
-                        "1", "2", "3", "4", "5", "6");
+                        "1", "2", "3", "4", "5", "6", "7");
     }
 
     @Test
@@ -165,6 +165,27 @@ class SchemaMigrationTest {
                 .containsEntry("address", null).containsEntry("phone", null);
     }
 
+    @Test
+    void v7AddsTheDailyCountOfDemoSessions() {
+        assertThat(columnsOf("demo_session_daily")).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "day", "NO",
+                "sessions", "NO"));
+    }
+
+    @Test
+    void v7KeepsOneRowPerDayStartingAtZero() {
+        String url = "jdbc:h2:mem:migration-demo-sessions;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
+                + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
+        JdbcTemplate fresh = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
+        assertThat(Flyway.configure().dataSource(url, "sa", "").load().migrate().migrationsExecuted).isEqualTo(7);
+        String insert = "INSERT INTO demo_session_daily (`day`) VALUES ('2026-12-30')";
+
+        fresh.update(insert);
+
+        assertThat(fresh.queryForObject("SELECT sessions FROM demo_session_daily", Integer.class)).isZero();
+        assertThatThrownBy(() -> fresh.update(insert)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"stripe_customer_id", "stripe_subscription_id", "calendar_feed_token"})
     void externalIdentifiersAreUniqueButOptional(String column) {
@@ -234,11 +255,11 @@ class SchemaMigrationTest {
     }
 
     @Test
-    void createsTheEightTables() {
+    void createsTheNineTables() {
         assertThat(jdbc.queryForList(
                 "SELECT LOWER(table_name) FROM information_schema.tables WHERE table_schema = SCHEMA()",
                 String.class))
                 .contains("clinics", "users", "services", "waitlist_entries", "slots", "slot_offers",
-                        "staff_invitations", "audit_logs");
+                        "staff_invitations", "audit_logs", "demo_session_daily");
     }
 }

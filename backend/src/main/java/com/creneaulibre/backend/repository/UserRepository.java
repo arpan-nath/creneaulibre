@@ -20,6 +20,10 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("select u.role from User u where u.id = :id and u.clinic.id = :clinicId")
     Optional<UserRole> findRoleByIdAndClinicId(Long id, Long clinicId);
 
+    /** Current email of the user, or empty if they are not, or no longer, in the clinic. */
+    @Query("select u.email from User u where u.id = :id and u.clinic.id = :clinicId")
+    Optional<String> findEmailByIdAndClinicId(Long id, Long clinicId);
+
     /** SELECT ... FOR UPDATE, limited to the users of the clinic. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from User u where u.id = :id and u.clinic.id = :clinicId")
