@@ -221,7 +221,9 @@ it.each([
     expect(
       [...cells].map((cell) => cell.textContent?.replace(/\s/g, " ")),
     ).toEqual(row);
-    expect(document.title).toBe(`${title} | CréneauLibre`);
+    await waitFor(() =>
+      expect(document.title).toBe(`${title} | CréneauLibre`),
+    );
   },
 );
 
