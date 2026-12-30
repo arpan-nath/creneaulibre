@@ -61,15 +61,16 @@ class SecurityConfig {
     }
 
     /**
-     * Admin routes: AdminAccessFilter answers 404 to everyone but the administrators. There is deliberately no
-     * oauth2ResourceServer here, as it would answer an invalid JWT with a 401 and reveal these routes.
+     * Admin routes: AdminAccessFilter answers 401 without a session, and 404 to the other callers who are not
+     * administrators. There is deliberately no oauth2ResourceServer here, as it would answer an invalid JWT with a 401
+     * even with a valid X-Admin-Token.
      */
     @Bean
     @Order(2)
     SecurityFilterChain adminApi(HttpSecurity http, AdminAuthorizer authorizer) throws Exception {
         return stateless(http)
                 .securityMatcher("/api/admin/**")
-                .addFilterBefore(new AdminAccessFilter(authorizer, errors), AuthorizationFilter.class)
+                .addFilterBefore(new AdminAccessFilter(authorizer, unauthorized(), errors), AuthorizationFilter.class)
                 .authorizeHttpRequests(requests -> requests.anyRequest().permitAll())
                 .build();
     }
@@ -83,11 +84,7 @@ class SecurityConfig {
     @Bean
     @Order(3)
     SecurityFilterChain protectedApi(HttpSecurity http) throws Exception {
-        AuthenticationEntryPoint unauthorized = (request, response, e) -> {
-            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
-            errors.write(new ServletServerHttpResponse(response), HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
-                    "Authentification requise : jeton absent, invalide ou expiré.");
-        };
+        AuthenticationEntryPoint unauthorized = unauthorized();
         AccessDeniedHandler forbidden = (request, response, e) ->
                 errors.write(new ServletServerHttpResponse(response), HttpStatus.FORBIDDEN, "FORBIDDEN",
                         "Vous n'avez pas les droits nécessaires pour cette opération.");
@@ -114,6 +111,15 @@ class SecurityConfig {
                         .authenticationEntryPoint(unauthorized)
                         .accessDeniedHandler(forbidden))
                 .build();
+    }
+
+    /** The 401 of all the routes that require a session. */
+    private AuthenticationEntryPoint unauthorized() {
+        return (request, response, e) -> {
+            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+            errors.write(new ServletServerHttpResponse(response), HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
+                    "Authentification requise : jeton absent, invalide ou expiré.");
+        };
     }
 
     /**

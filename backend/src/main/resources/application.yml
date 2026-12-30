@@ -40,7 +40,7 @@ app:
     # APP_COOKIE_SECURE: forces the Secure attribute of the session cookie in dev and test; always set elsewhere.
     secure: ${APP_COOKIE_SECURE:false}
   admin:
-    # Access to GET /api/admin/stats; without them, it answers 404 to everyone. Never log these values.
+    # Access to GET /api/admin/stats; without them, nobody has access. Never log these values.
     # ADMIN_EMAILS: emails of the administrators, separated by commas. Emails are not verified at registration: only
     # list the ones of accounts that already exist, otherwise anyone could register them and become administrator.
     emails: ${ADMIN_EMAILS:}

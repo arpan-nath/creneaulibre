@@ -43,7 +43,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-/** GET /api/admin/stats: hidden behind a 404 for everyone but the administrators. */
+/** GET /api/admin/stats: 401 without a session, and a 404 for any other caller who is not an administrator. */
 @TestPropertySource(properties = {
         "app.admin.emails=  Boss@CreneauLibre.example , ,ops@creneaulibre.example",
         "app.admin.stats-token=" + AdminStatsApiTest.TOKEN})
@@ -79,15 +79,23 @@ class AdminStatsApiTest extends ApiTestSupport {
     // --- Access ---
 
     @Test
-    void isHiddenFromAnonymousRequests() throws Exception {
-        mockMvc.perform(get(STATS)).andExpect(hidden());
-        mockMvc.perform(get(STATS).header(HttpHeaders.AUTHORIZATION, "Basic Ym9zczpib3Nz")).andExpect(hidden());
-        // Other methods and spellings must not reveal the route either, for example with a 405.
-        mockMvc.perform(post(STATS)).andExpect(hidden());
-        mockMvc.perform(options(STATS)).andExpect(hidden());
-        mockMvc.perform(head(STATS)).andExpect(status().isNotFound());
-        mockMvc.perform(get("/api/admin")).andExpect(hidden());
-        mockMvc.perform(get("/api/admin/unknown")).andExpect(hidden());
+    void requiresASessionOrTheAdminToken() throws Exception {
+        mockMvc.perform(get(STATS)).andExpect(unauthorized());
+        mockMvc.perform(get(STATS).header(HttpHeaders.AUTHORIZATION, "Basic Ym9zczpib3Nz")).andExpect(unauthorized());
+        // Same answer for other methods and paths, which must not reveal the routes, for example with a 405.
+        mockMvc.perform(post(STATS)).andExpect(unauthorized());
+        mockMvc.perform(options(STATS)).andExpect(unauthorized());
+        mockMvc.perform(head(STATS)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/admin")).andExpect(unauthorized());
+        mockMvc.perform(get("/api/admin/unknown")).andExpect(unauthorized());
+    }
+
+    @Test
+    void answersLikeAnyProtectedRouteWithoutASession() throws Exception {
+        String expected = getAs(null, "/api/auth/me").andExpect(unauthorized())
+                .andReturn().getResponse().getContentAsString();
+
+        getAs(null, STATS).andExpect(content().string(expected));
     }
 
     @Test
@@ -98,41 +106,46 @@ class AdminStatsApiTest extends ApiTestSupport {
         for (Session session : List.of(owner, staff, demo())) {
             getAs(session.token(), STATS).andExpect(hidden());
             mockMvc.perform(get(STATS).cookie(cookie(session.token()))).andExpect(hidden());
+            // Neither do other methods and paths reveal the routes, for example with a 405.
+            postAs(session.token(), STATS, null).andExpect(hidden());
+            getAs(session.token(), "/api/admin/unknown").andExpect(hidden());
         }
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"not-a-jwt", "a.b.c", "", "with space", "é@!"})
-    void isHiddenFromMalformedTokens(String token) throws Exception {
-        getAs(token, STATS).andExpect(hidden());
-        mockMvc.perform(get(STATS).cookie(cookie(token))).andExpect(hidden());
+    void refusesMalformedTokens(String token) throws Exception {
+        getAs(token, STATS).andExpect(unauthorized());
+        mockMvc.perform(get(STATS).cookie(cookie(token))).andExpect(unauthorized());
     }
 
     @Test
-    void isHiddenFromForgedOrExpiredTokensOfAnAdmin() throws Exception {
+    void refusesForgedOrExpiredTokensOfAnAdmin() throws Exception {
         Session boss = register("CreneauLibre", BOSS);
         String[] parts = boss.token().split("\\.");
         String forged = parts[0] + "." + parts[1] + "." + "A".repeat(43);
         String unsigned = "eyJhbGciOiJub25lIn0." + parts[1] + ".";
 
-        getAs(forged, STATS).andExpect(hidden());
-        getAs(unsigned, STATS).andExpect(hidden());
-        getAs(expiredToken(boss), STATS).andExpect(hidden());
+        getAs(forged, STATS).andExpect(unauthorized());
+        getAs(unsigned, STATS).andExpect(unauthorized());
+        getAs(expiredToken(boss), STATS).andExpect(unauthorized());
+        mockMvc.perform(get(STATS).cookie(cookie(expiredToken(boss)))).andExpect(unauthorized());
         // Like everywhere else, a refused header is not made up for by a valid cookie.
         mockMvc.perform(get(STATS).header(HttpHeaders.AUTHORIZATION, "Bearer " + forged)
-                .cookie(cookie(boss.token()))).andExpect(hidden());
+                .cookie(cookie(boss.token()))).andExpect(unauthorized());
     }
 
     @Test
-    void isHiddenFromAnAdminWhoIsDeletedOrNoLongerInTheClinicOfTheToken() throws Exception {
+    void refusesAnAdminWhoIsDeletedOrNoLongerInTheClinicOfTheToken() throws Exception {
         Session boss = register("CreneauLibre", BOSS);
         Session other = register("Clinique Rosemont", "admin@rosemont.ca");
-        getAs(tokens.issue(userId(BOSS), other.clinicId(), UserRole.OWNER), STATS).andExpect(hidden());
+        getAs(tokens.issue(userId(BOSS), other.clinicId(), UserRole.OWNER), STATS).andExpect(unauthorized());
         getAs(boss.token(), STATS).andExpect(status().isOk());
 
         jdbc.update("DELETE FROM users WHERE email = ?", BOSS);
 
-        getAs(boss.token(), STATS).andExpect(hidden());
+        getAs(boss.token(), STATS).andExpect(unauthorized());
+        mockMvc.perform(get(STATS).cookie(cookie(boss.token()))).andExpect(unauthorized());
     }
 
     @Test
@@ -148,12 +161,22 @@ class AdminStatsApiTest extends ApiTestSupport {
     @ValueSource(strings = {"", " ", "wrong", TOKEN + "x", "TEST-STATS-TOKEN-0123456789"})
     void isHiddenFromAWrongAdminToken(String token) throws Exception {
         mockMvc.perform(get(STATS).header(TOKEN_HEADER, token)).andExpect(hidden());
+        mockMvc.perform(post(STATS).header(TOKEN_HEADER, token)).andExpect(hidden());
+
+        // The header alone decides: no session makes up for it, not even the one of an administrator.
+        Session boss = register("CreneauLibre", BOSS);
+        Session owner = register("Clinique Rosemont", "admin@rosemont.ca");
+        for (String jwt : List.of(boss.token(), owner.token(), "stale")) {
+            mockMvc.perform(get(STATS).header(TOKEN_HEADER, token)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + jwt)).andExpect(hidden());
+            mockMvc.perform(get(STATS).header(TOKEN_HEADER, token).cookie(cookie(jwt))).andExpect(hidden());
+        }
     }
 
     @Test
     void theAdminTokenIsNotAcceptedElsewhere() throws Exception {
-        getAs(TOKEN, STATS).andExpect(hidden());
-        mockMvc.perform(get(STATS).param(TOKEN_HEADER, TOKEN)).andExpect(hidden());
+        getAs(TOKEN, STATS).andExpect(unauthorized());
+        mockMvc.perform(get(STATS).param(TOKEN_HEADER, TOKEN)).andExpect(unauthorized());
         mockMvc.perform(get("/api/auth/me").header(TOKEN_HEADER, TOKEN)).andExpect(error(401, "UNAUTHORIZED"));
     }
 
@@ -182,12 +205,13 @@ class AdminStatsApiTest extends ApiTestSupport {
     @Test
     void isOpenToTheAdminToken() throws Exception {
         statsWithToken().andExpect(status().isOk());
-        // Either credential is enough, whatever the other one.
-        mockMvc.perform(withToken(get(STATS)).header(HttpHeaders.AUTHORIZATION, "Bearer stale"))
-                .andExpect(status().isOk());
-        Session boss = register("CreneauLibre", BOSS);
-        mockMvc.perform(get(STATS).header(TOKEN_HEADER, "wrong")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + boss.token())).andExpect(status().isOk());
+        // Whatever the session: stale, or of an ordinary user.
+        Session owner = register("Clinique Rosemont", "admin@rosemont.ca");
+        for (String jwt : List.of("stale", owner.token())) {
+            mockMvc.perform(withToken(get(STATS)).header(HttpHeaders.AUTHORIZATION, "Bearer " + jwt))
+                    .andExpect(status().isOk());
+            mockMvc.perform(withToken(get(STATS)).cookie(cookie(jwt))).andExpect(status().isOk());
+        }
     }
 
     @Test
@@ -416,6 +440,15 @@ class AdminStatsApiTest extends ApiTestSupport {
 
     private Long userId(String email) {
         return jdbc.queryForObject("SELECT id FROM users WHERE email = ?", Long.class, email);
+    }
+
+    /** Exactly the 401 of the protected routes. */
+    private static ResultMatcher unauthorized() {
+        return ResultMatcher.matchAll(
+                error(401, "UNAUTHORIZED"),
+                jsonPath("$.message").value("Authentification requise : jeton absent, invalide ou expiré."),
+                header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"),
+                header().doesNotExist(HttpHeaders.ALLOW));
     }
 
     /** Exactly the 404 of an unknown route, without any hint of an authentication. */

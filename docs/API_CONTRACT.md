@@ -217,13 +217,20 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
   - `401 UNAUTHORIZED` without a valid session; `403 FORBIDDEN` for `STAFF` and on foreign `{clinicId}`.
   - Audit log (see section 12): `CLINIC_CONTACT_UPDATED`, or nothing if neither value changed.
 
-## 14. Admin Usage Statistics (administrators only, hidden)
+## 14. Admin Usage Statistics (administrators only)
 - `GET /api/admin/stats`
-  - Allowed if **either** credential is valid, whatever the other one:
-    1. a session (`Authorization: Bearer <jwt>` or `creneaulibre_session` cookie, checked as in section 2) of a user whose **current** email in the database is listed in `ADMIN_EMAILS` (comma-separated, case-insensitive), whatever their role;
-    2. the `X-Admin-Token` header, equal to `ADMIN_STATS_TOKEN`. When that variable is empty, no token is accepted.
+  - Two credentials are accepted. The `X-Admin-Token` header has priority: when it is present, even blank, it alone decides and any session is ignored.
+    1. **`X-Admin-Token` header present**:
+       - equal to a non-empty `ADMIN_STATS_TOKEN` -> `200 OK`, even without a session or with a stale cookie;
+       - otherwise -> `404 NOT_FOUND`: wrong or blank header, or any value when `ADMIN_STATS_TOKEN` is blank or unset, whether the caller is anonymous or authenticated, administrators included.
+    2. **No `X-Admin-Token` header**: the session decides (`Authorization: Bearer <jwt>` or `creneaulibre_session` cookie, checked as in section 2):
+       - no valid session (anonymous, malformed, invalid or expired JWT, or deleted user) -> `401 UNAUTHORIZED`;
+       - valid session of a user whose **current** email in the database is not listed in `ADMIN_EMAILS`, `OWNER` or `STAFF` -> `404 NOT_FOUND`;
+       - valid session of a user whose current email is listed in `ADMIN_EMAILS` (comma-separated, case-insensitive), whatever their role -> `200 OK`.
   - Emails are not verified at registration: `ADMIN_EMAILS` must only list emails that already have an account.
-  - **Hidden route**: anyone else always gets `404 NOT_FOUND`, with the body of an unknown route (`{ "code": "NOT_FOUND", "message": "Ressource introuvable." }`); never `401`, `403` nor a `WWW-Authenticate` header. This covers anonymous requests, ordinary `OWNER` and `STAFF` users, an invalid or expired JWT, the JWT of a deleted user and a wrong token, for any method and any path under `/api/admin`.
+  - `401 UNAUTHORIZED`: same response as the other protected routes, `{ "code": "UNAUTHORIZED", "message": "Authentification requise : jeton absent, invalide ou expiré." }` with `WWW-Authenticate: Bearer`.
+  - `404 NOT_FOUND`: same body as an unknown route, `{ "code": "NOT_FOUND", "message": "Ressource introuvable." }`, without `WWW-Authenticate`. Never `403`.
+  - These `401` and `404` apply to any method and any path under `/api/admin`, so that they never reveal which routes exist.
   - `200 OK` ->
 ```json
 {
@@ -258,6 +265,7 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
 }
 ```
 - `demoSessions` counts the successful `POST /api/auth/demo` per calendar day in `America/Toronto`, and is kept after the demo clinics are deleted.
+  - `daily[].date` is a `YYYY-MM-DD` calendar date in `America/Toronto`, the same timezone as the one used to increment the counter. It is not a UTC instant: do not convert it to another timezone.
   - `daily` always has **30 entries** (shortened above): consecutive days in ascending order, ending today, with `0` for the days without any demo.
   - `last7Days` and `last30Days` include today.
 - `totals.activeDemoClinics`: demo clinics not deleted yet. Demo clinics appear nowhere else.

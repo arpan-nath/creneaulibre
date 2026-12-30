@@ -6,7 +6,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Only reached by the administrators: AdminAccessFilter hides /api/admin/** from everyone else. */
+/** Only reached by the administrators: AdminAccessFilter refuses everyone else on /api/admin/**. */
 @RestController
 @RequestMapping("/api/admin")
 public class AdminStatsController {

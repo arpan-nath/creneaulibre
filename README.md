@@ -102,7 +102,7 @@ docker compose up --build
 >
 > **Billing (optional)**: set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID_SOLO` and `STRIPE_PRICE_ID_CLINIC` (all four are required for Checkout), and point a Stripe webhook endpoint at `/api/webhooks/stripe`. Behind a trusted reverse proxy, set `SERVER_FORWARD_HEADERS_STRATEGY=native` so that rate limiting uses the real client address. If the frontend and the API are served from different sites, the session cookie must be `SameSite=None; Secure`.
 >
-> **Usage statistics (optional)**: `GET /api/admin/stats` is restricted to the users listed in `ADMIN_EMAILS` (comma-separated, existing accounts only) and to requests whose `X-Admin-Token` header matches `ADMIN_STATS_TOKEN`; it answers `404` to everyone else, and to everyone when neither is set. See [the API contract](docs/API_CONTRACT.md).
+> **Usage statistics (optional)**: `GET /api/admin/stats` is restricted to the users listed in `ADMIN_EMAILS` (comma-separated, existing accounts only) and to requests whose `X-Admin-Token` header matches `ADMIN_STATS_TOKEN`; without a valid session nor that header it answers `401`, and to everyone else `404`. When neither variable is set, nobody has access. See [the API contract](docs/API_CONTRACT.md).
 
 ### 2. Local Development (without Docker)
 
