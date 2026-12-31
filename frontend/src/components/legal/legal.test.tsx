@@ -273,3 +273,35 @@ it.each(PRIVACY_CONSENT)(
     expect(rendered.nextElementSibling).toBe(section(next));
   },
 );
+
+const PRIVACY_WITHDRAWAL: {
+  lang: Lang;
+  title: string;
+  term: string;
+  text: string;
+}[] = [
+  {
+    lang: "fr",
+    title: "Vos droits",
+    term: "Retrait du consentement",
+    text: "vous désinscrire d'un canal (STOP pour les SMS, dans toutes les cliniques utilisant ce service; lien de désinscription pour les courriels de la clinique concernée) ou demander à la clinique de vous retirer de la liste d'attente.",
+  },
+  {
+    lang: "en",
+    title: "Your rights",
+    term: "Withdrawal of consent",
+    text: "unsubscribe from a channel (STOP for text messages, for every clinic using this service; unsubscribe link for that clinic's emails) or ask the clinic to remove you from the waitlist.",
+  },
+];
+
+it.each(PRIVACY_WITHDRAWAL)(
+  "pins the right to withdraw consent in the privacy policy ($lang)",
+  ({ lang, title, term, text }) => {
+    const rights = privacy[lang].sections.find((item) => item.title === title);
+    expect(rights?.blocks.flat()).toContainEqual({ term, text });
+
+    renderInLanguage(lang, <PrivacyContent />);
+    const items = within(section(title)).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toContain(`${term} – ${text}`);
+  },
+);

@@ -134,7 +134,7 @@ export const privacy: Record<Lang, LegalContent> = {
             },
             {
               term: "Retrait du consentement",
-              text: "cesser de recevoir des alertes et quitter la liste d'attente.",
+              text: "vous désinscrire d'un canal (STOP pour les SMS, dans toutes les cliniques utilisant ce service; lien de désinscription pour les courriels de la clinique concernée) ou demander à la clinique de vous retirer de la liste d'attente.",
             },
           ],
           `Pour exercer ces droits, adressez-vous à votre clinique ou écrivez à ${CONTACT_EMAIL}. Pour ne plus recevoir de SMS, vous pouvez aussi répondre STOP à l'un de nos messages.`,
@@ -266,7 +266,7 @@ export const privacy: Record<Lang, LegalContent> = {
             { term: "Deletion", text: "have your information deleted." },
             {
               term: "Withdrawal of consent",
-              text: "stop receiving alerts and leave the waitlist.",
+              text: "unsubscribe from a channel (STOP for text messages, for every clinic using this service; unsubscribe link for that clinic's emails) or ask the clinic to remove you from the waitlist.",
             },
           ],
           `To exercise these rights, contact your clinic or write to ${CONTACT_EMAIL}. To stop receiving text messages, you can also reply STOP to any of them.`,
