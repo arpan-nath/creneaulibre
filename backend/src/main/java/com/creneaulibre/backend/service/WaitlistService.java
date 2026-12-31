@@ -65,14 +65,12 @@ public class WaitlistService {
 
     @Transactional(readOnly = true)
     public List<WaitlistEntryDto> list(Long clinicId) {
-        return entries.findByClinicIdOrderByCreatedAtAscIdAsc(clinicId).stream()
-                .map(WaitlistEntryDto::from)
-                .toList();
+        return optOuts.toDtos(entries.findByClinicIdOrderByCreatedAtAscIdAsc(clinicId));
     }
 
     /**
      * Adds a patient whose consent is attested by the clinic, for each contact entered. An earlier opt-out of these
-     * contacts in the clinic still applies. That of an SMS in another clinic is not shown: see {@link ContactOptOuts}.
+     * contacts in the clinic still applies.          * contacts in the clinic still applies. That of an SMS in another clinic is shown as UNAVAILABLE: see {@link ContactOptOuts}.
      */
     @Transactional
     public WaitlistEntryDto create(Long clinicId, CreateWaitlistEntryRequest request) {
@@ -102,7 +100,7 @@ public class WaitlistService {
                         "consentSource", ConsentSource.CLINIC_ATTESTED,
                         "consentTextVersion", ConsentTexts.CURRENT_VERSION,
                         "channels", channels));
-        return WaitlistEntryDto.from(entry);
+        return optOuts.toDto(entry);
     }
 
     /**
@@ -130,18 +128,22 @@ public class WaitlistService {
         }
         // Entries stored before the contacts were validated may hold anything.
         ContactValidation.requireValid(channel, entry.contact(channel));
-        // Not the SMS opt-outs of the other clinics, which this refusal would reveal; they still block the messages.
-        if (status == ChannelConsentStatus.OPTED_OUT
-                || optOuts.isOptedOutInClinic(channel, clinicId, entry.contact(channel))) {
+        ChannelConsentStatus visible = optOuts.visibleStatus(entry, channel);
+        if (visible == ChannelConsentStatus.OPTED_OUT) {
             throw new ApiException(HttpStatus.CONFLICT, "CHANNEL_OPTED_OUT",
                     "Ce patient s'est désinscrit de ce canal. Lui seul peut le réactiver.");
+        }
+        if (visible == ChannelConsentStatus.UNAVAILABLE) {
+            // Neither the reason nor another clinic.
+            throw new ApiException(HttpStatus.CONFLICT, "CHANNEL_UNAVAILABLE",
+                    "Ce canal n'est pas disponible pour cette inscription.");
         }
         recordAttestation(entry, channel, clock.instant());
         audit.record(clinicId, AuditAction.WAITLIST_CONSENT_ATTESTED, AuditEntityType.WAITLIST_ENTRY, entryId,
                 Map.of("channel", channel,
                         "consentSource", ConsentSource.CLINIC_ATTESTED,
                         "consentTextVersion", ConsentTexts.CURRENT_VERSION));
-        return WaitlistEntryDto.from(entry);
+        return optOuts.toDto(entry);
     }
 
     private void recordAttestation(WaitlistEntry entry, ContactChannel channel, Instant now) {
@@ -193,7 +195,7 @@ public class WaitlistService {
         // In the transaction of this attempt: those that are retried leave no log.
         audit.record(clinicId, AuditAction.WAITLIST_ENTRY_DELETED, AuditEntityType.WAITLIST_ENTRY, entryId,
                 Map.of("serviceId", entry.getService().getId(), "previousStatus", previousStatus));
-        return WaitlistEntryDto.from(entry);
+        return optOuts.toDto(entry);
     }
 
     private static ApiException entryClosed() {

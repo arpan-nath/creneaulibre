@@ -2,15 +2,23 @@ package com.creneaulibre.backend.consent;
 
 import com.creneaulibre.backend.domain.AuditAction;
 import com.creneaulibre.backend.domain.AuditEntityType;
+import com.creneaulibre.backend.domain.ChannelConsentStatus;
 import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.domain.ContactNormalizer;
 import com.creneaulibre.backend.domain.WaitlistEntry;
+import com.creneaulibre.backend.dto.WaitlistEntryDto;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository.IdentifiedContact;
+import com.creneaulibre.backend.repository.WaitlistEntryRepository.SmsOptOut;
 import com.creneaulibre.backend.service.AuditService;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,6 +26,8 @@ import java.util.TreeSet;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.springframework.dao.ConcurrencyFailureException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -29,8 +39,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <li>an SMS opt-out applies to all the clinics, because they share the Twilio number that receives the STOP;
  * <li>an email one only applies to the clinic that sent the email with the link.
  * </ul>
- * A clinic must not learn that a patient replied STOP to another one. Such an opt-out is therefore never written on its
- * new entries nor returned to it: only {@link #isOptedOut}, called right before sending, takes it into account.
+ * A clinic must not learn that a patient replied STOP to another one. Only the clinic that sent the last SMS, or whose
+ * SMS received the error 21610, sees OPTED_OUT and gets an audit event; every other clinic sees UNAVAILABLE.
  *
  * <p>The database only narrows down the candidates: contacts are compared in their canonical form, in Java, since those
  * stored before v1.4 or typed by a clinic are not in that form.
@@ -44,9 +54,13 @@ public class ContactOptOuts {
     private final AuditService audit;
     private final Clock clock;
     private final TransactionTemplate newTransaction;
+    private final JdbcTemplate jdbc;
+    private final NamedParameterJdbcTemplate namedJdbc;
 
     public ContactOptOuts(WaitlistEntryRepository entries, AuditService audit, Clock clock,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager, JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+        this.namedJdbc = new NamedParameterJdbcTemplate(jdbc);
         this.entries = entries;
         this.audit = audit;
         this.clock = clock;
@@ -67,29 +81,169 @@ public class ContactOptOuts {
 
     /** Same as {@link #isOptedOut}, but only from the entries of this clinic, which may know the result. */
     public boolean isOptedOutInClinic(ContactChannel channel, Long clinicId, String contact) {
+        String normalized = ContactNormalizer.normalize(channel, contact);
+        if (normalized == null) {
+            return false;
+        }
+        if (channel == ContactChannel.SMS) {
+            return entries.findSmsOptOuts(digitsOf(normalized)).stream()
+                    .anyMatch(found -> found.clinicId().equals(clinicId) && !found.hidden()
+                            && normalized.equals(ContactNormalizer.phone(found.phone())));
+        }
         return optedOutEntries(channel, clinicId, contact).anyMatch(found -> found.clinicId().equals(clinicId));
     }
 
-    /** Copies the earlier opt-outs of its contacts, in the same clinic only, to a new entry. */
+    /** Status that the clinic of the entry may see, taking into account the opt-outs of every entry of its phone. */
+    public ChannelConsentStatus visibleStatus(WaitlistEntry entry, ContactChannel channel) {
+        ChannelConsentStatus own = entry.consentStatus(channel);
+        if (channel == ContactChannel.EMAIL && own != ChannelConsentStatus.NOT_PROVIDED
+                && isOptedOutInClinic(channel, entry.getClinic().getId(), entry.contact(channel))) {
+            return ChannelConsentStatus.OPTED_OUT;
+        }
+        if (channel != ContactChannel.SMS || own == ChannelConsentStatus.NOT_PROVIDED
+                || own == ChannelConsentStatus.OPTED_OUT) {
+            return own;
+        }
+        String normalized = ContactNormalizer.phone(entry.getPatientPhone());
+        if (normalized == null) {
+            return own;
+        }
+        return combine(entry, own, entries.findSmsOptOuts(digitsOf(normalized)));
+    }
+
+    /** The same for a list of entries, with a single query. */
+    public List<WaitlistEntryDto> toDtos(Collection<WaitlistEntry> list) {
+        Map<Long, ChannelConsentStatus> statuses = smsStatuses(list);
+        return list.stream().map(entry -> WaitlistEntryDto.from(entry, statuses.get(entry.getId()))).toList();
+    }
+
+    public WaitlistEntryDto toDto(WaitlistEntry entry) {
+        return WaitlistEntryDto.from(entry, visibleStatus(entry, ContactChannel.SMS));
+    }
+
+    public Map<Long, ChannelConsentStatus> smsStatuses(Collection<WaitlistEntry> list) {
+        Set<String> digits = new HashSet<>();
+        for (WaitlistEntry entry : list) {
+            String normalized = ContactNormalizer.phone(entry.getPatientPhone());
+            if (normalized != null) {
+                digits.addAll(digitsOf(normalized));
+            }
+        }
+        Map<String, List<SmsOptOut>> byPhone = new HashMap<>();
+        if (!digits.isEmpty()) {
+            for (SmsOptOut found : entries.findSmsOptOuts(digits)) {
+                String normalized = ContactNormalizer.phone(found.phone());
+                if (normalized != null) {
+                    byPhone.computeIfAbsent(normalized, key -> new java.util.ArrayList<>()).add(found);
+                }
+            }
+        }
+        Map<Long, ChannelConsentStatus> statuses = new HashMap<>();
+        for (WaitlistEntry entry : list) {
+            ChannelConsentStatus own = entry.consentStatus(ContactChannel.SMS);
+            String normalized = ContactNormalizer.phone(entry.getPatientPhone());
+            statuses.put(entry.getId(), own == ChannelConsentStatus.NOT_PROVIDED || normalized == null
+                    ? own : combine(entry, own, byPhone.getOrDefault(normalized, List.of())));
+        }
+        return statuses;
+    }
+
+    private static ChannelConsentStatus combine(WaitlistEntry entry, ChannelConsentStatus own, List<SmsOptOut> found) {
+        if (own == ChannelConsentStatus.OPTED_OUT) {
+            return own;
+        }
+        String normalized = ContactNormalizer.phone(entry.getPatientPhone());
+        List<SmsOptOut> same = found.stream()
+                .filter(f -> normalized != null && normalized.equals(ContactNormalizer.phone(f.phone()))).toList();
+        if (same.stream().anyMatch(f -> !f.hidden() && f.clinicId().equals(entry.getClinic().getId()))) {
+            return ChannelConsentStatus.OPTED_OUT;
+        }
+        return same.isEmpty() ? own : ChannelConsentStatus.UNAVAILABLE;
+    }
+
+    /** Copies the earlier opt-outs of its contacts to a new entry, hidden where the clinic does not know them. */
     public void applyTo(WaitlistEntry entry, Instant now) {
         for (ContactChannel channel : ContactChannel.values()) {
-            if (isOptedOutInClinic(channel, entry.getClinic().getId(), entry.contact(channel))) {
+            Long clinicId = entry.getClinic().getId();
+            String contact = entry.contact(channel);
+            if (isOptedOutInClinic(channel, clinicId, contact)) {
                 entry.optOut(channel, now);
+            } else if (channel == ContactChannel.SMS && isOptedOut(channel, clinicId, contact)) {
+                entry.optOutSms(now, true);
             }
         }
     }
 
+    /** Remembers an SMS that the gate lets through, right before it is handed to the provider. */
+    public void recordSmsDispatch(Long entryId) {
+        newTransaction.executeWithoutResult(status -> {
+            jdbc.update("DELETE FROM sms_dispatches WHERE waitlist_entry_id = ?", entryId);
+            jdbc.update("INSERT INTO sms_dispatches (waitlist_entry_id, sent_at) VALUES (?, ?)", entryId,
+                    LocalDateTime.ofInstant(clock.instant().truncatedTo(ChronoUnit.SECONDS), ZoneOffset.UTC));
+        });
+    }
+
     /**
      * Opts out all the entries of a phone number, in all the clinics. Committed on return, in its own transaction.
+     * The clinic of the last SMS sent to this number is the one that sees OPTED_OUT.
      *
      * @return the number of entries that were not opted out yet
      */
     public int optOutSms(String phone, OptOutSource source) {
+        return optOutSms(phone, source, null);
+    }
+
+    /**
+     * @param senderEntryId the entry whose SMS received the error 21610; null for a reply of the patient
+     */
+    public int optOutSms(String phone, OptOutSource source, Long senderEntryId) {
+        Set<Long> ids = idsOfPhone(phone);
+        if (ids.isEmpty()) {
+            return 0;
+        }
         Instant now = clock.instant();
         AuditAction action = source == OptOutSource.TWILIO_21610
                 ? AuditAction.WAITLIST_SMS_CARRIER_OPT_OUT_21610 : AuditAction.WAITLIST_SMS_OPTED_OUT;
-        return update(idsOfPhone(phone), entry -> entry.optOut(ContactChannel.SMS, now),
-                action, ContactChannel.SMS, source);
+        return inNewTransaction(() -> {
+            List<WaitlistEntry> locked = entries.findAllByIdForUpdate(ids);
+            List<WaitlistEntry> known = locked.stream().filter(e -> e.getSmsOptedOutAt() != null).toList();
+            Set<Long> attributed = new HashSet<>();
+            if (!known.isEmpty()) {
+                // A repeated opt-out keeps the clinic of the first one.
+                known.stream().filter(e -> !e.isSmsOptOutHidden()).forEach(e -> attributed.add(e.getClinic().getId()));
+            } else if (source == OptOutSource.TWILIO_21610) {
+                if (senderEntryId != null) {
+                    locked.stream().filter(e -> e.getId().equals(senderEntryId))
+                            .forEach(e -> attributed.add(e.getClinic().getId()));
+                }
+            } else {
+                List<Map<String, Object>> last = namedJdbc.queryForList("""
+                        SELECT e.clinic_id AS clinic_id
+                        FROM sms_dispatches d
+                        JOIN waitlist_entries e ON e.id = d.waitlist_entry_id
+                        JOIN clinics c ON c.id = e.clinic_id
+                        WHERE e.id IN (:ids) AND c.is_demo = FALSE AND d.sent_at <= :now
+                        ORDER BY d.id DESC
+                        """, Map.of("ids", ids,
+                        "now", LocalDateTime.ofInstant(now.truncatedTo(ChronoUnit.SECONDS), ZoneOffset.UTC)));
+                if (!last.isEmpty()) {
+                    attributed.add(((Number) last.get(0).get("clinic_id")).longValue());
+                }
+            }
+            int changed = 0;
+            for (WaitlistEntry entry : locked) {
+                if (entry.getSmsOptedOutAt() != null) {
+                    continue;
+                }
+                boolean hidden = !attributed.contains(entry.getClinic().getId());
+                entry.optOutSms(now, hidden);
+                changed++;
+                if (!hidden) {
+                    recordAudit(entry, action, ContactChannel.SMS, source);
+                }
+            }
+            return changed;
+        });
     }
 
     /**
@@ -98,8 +252,42 @@ public class ContactOptOuts {
      * @return the number of entries that were opted out
      */
     public int optInSms(String phone, OptOutSource source) {
-        return update(idsOfPhone(phone), WaitlistEntry::clearSmsOptOut,
-                AuditAction.WAITLIST_SMS_OPTED_IN, ContactChannel.SMS, source);
+        Set<Long> ids = idsOfPhone(phone);
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        return inNewTransaction(() -> {
+            int changed = 0;
+            for (WaitlistEntry entry : entries.findAllByIdForUpdate(ids)) {
+                boolean hidden = entry.isSmsOptOutHidden();
+                if (entry.clearSmsOptOut()) {
+                    changed++;
+                    // The other clinics never learned of the opt-out: they get no audit event about its end either.
+                    if (!hidden) {
+                        recordAudit(entry, AuditAction.WAITLIST_SMS_OPTED_IN, ContactChannel.SMS, source);
+                    }
+                }
+            }
+            return changed;
+        });
+    }
+
+    private void recordAudit(WaitlistEntry entry, AuditAction action, ContactChannel channel, OptOutSource source) {
+        // No actor, even if somebody is signed in: the author is the patient.
+        audit.recordAs(null, entry.getClinic().getId(), action, AuditEntityType.WAITLIST_ENTRY, entry.getId(),
+                Map.of("source", source, "channel", channel));
+    }
+
+    private int inNewTransaction(java.util.function.Supplier<Integer> work) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return newTransaction.execute(status -> work.get());
+            } catch (ConcurrencyFailureException e) {
+                if (attempt == MAX_ATTEMPTS) {
+                    throw e;
+                }
+            }
+        }
     }
 
     /** Unsubscribes the email of an entry from its clinic only; just this entry if it has no valid email. */

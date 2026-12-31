@@ -2,16 +2,37 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-31 — Production API URL and rollout of migration `V8`
+- With the `prod` profile, the application refuses to start unless `APP_API_PUBLIC_BASE_URL` is an `https://` URL. Falling back to the frontend would put a wrong one-click unsubscribe URL in the emails, and HTTP would expose the tokens. Outside production, the fallback and HTTP remain allowed.
+- The rollout of `V8` is described below and in `docs/DEPLOYMENT.md`.
+
+Planned merge order: **#16** (judgment skills and CI guards), then **#17** (consent and opt-out, migration `V8`), then **#15** (consent frontend).
+
+This procedure requires Arpan's approval. Nothing in it is executed by the pull request itself.
+
+1. **Rehearsal on a MySQL 8 copy with fictitious data.** Create a disposable MySQL 8.0 database, apply `V1`–`V7`, and add fictitious entries: public self-signups with `consent_given_at`, clinic-added entries without consent, `EMAIL`/`SMS`/`BOTH` channels, and earlier offers. Apply `V8__consent_and_opt_out.sql` with Flyway. Check that every entry has a unique, non-null `unsubscribe_token`; public entries kept their consent (`PATIENT_FORM`, `v1-legacy`); clinic-added entries have no consent until attested; `sms_dispatches` contains the earlier SMS offers of real clinics only.
+2. **Backup and notice to clinics.** Take a full MySQL snapshot or backup of production. Tell the clinics that patients they added earlier without recorded consent will not be notified until they attest that consent.
+3. **Deployment without overlapping instances.** Confirm that the production `APP_API_PUBLIC_BASE_URL` is an `https://` URL, because the new version refuses to start otherwise. Stop all old backend instances before starting the new one, so that no old instance runs during or after the migration: an old instance would write entries without the new consent data. Then start the new backend, which runs `V8` at startup.
+4. **Verification.** Check that `flyway_schema_history` has version `8` with `success = 1`, that `GET /api/health` returns `200`, and that the logs show no startup error. Run `SELECT COUNT(*) FROM waitlist_entries WHERE unsubscribe_token IS NULL;` (expected: `0`) and compare `SELECT COUNT(*), COUNT(DISTINCT unsubscribe_token) FROM waitlist_entries;` (both values must be equal). Check the waitlist statuses with fictitious or internal data, without sending real messages unless approved. Configure the Twilio inbound webhook only after approval.
+5. **Rollback.** MySQL DDL cannot be rolled back as a whole; do not drop columns while the service is running. Stop the new backend. If the service was not yet reopened and no new data was written, restore the snapshot from step 2 and deploy the previous backend. If new data was written, first save the current database: restoring the snapshot loses every change since then, including opt-outs, which must be reapplied before any message is sent. Prefer fixing forward in that case.
+
 ## 2026-12-31 — Email unsubscribe per clinic, SMS `STOP` for all the clinics
 - **SMS**: all the clinics send from the same Twilio number. A `STOP` is addressed to that number and says nothing about a clinic, and Twilio blocks the number itself. It therefore applies to all the clinics, as does the error `21610`.
 - **Email**: each email names one clinic, and its link carries the token of an entry of that clinic. `POST /api/public/unsubscribe/{token}` only unsubscribes the patient from that clinic, for its current and future entries. A patient who leaves one clinic keeps the alerts of the others.
-- Each entry that changes gets an audit log without personal data nor actor, in its own clinic: `WAITLIST_SMS_OPTED_OUT`, `WAITLIST_SMS_OPTED_IN`, `WAITLIST_SMS_CARRIER_OPT_OUT_21610` or `WAITLIST_EMAIL_UNSUBSCRIBED`.
+- Each entry that changes gets an audit log without personal data nor actor, in its own clinic (for SMS, only the clinic to which the opt-out is attributed; see below): `WAITLIST_SMS_OPTED_OUT`, `WAITLIST_SMS_OPTED_IN`, `WAITLIST_SMS_CARRIER_OPT_OUT_21610` or `WAITLIST_EMAIL_UNSUBSCRIBED`.
 
-## 2026-12-31 — An SMS opt-out is not revealed to another clinic
-- Showing `OPTED_OUT` on an entry that a clinic has just added would tell it that the patient is known to another clinic. The new entry therefore shows a neutral `OK`, and the attestation is accepted.
-- `ConsentGatedNotificationSender` still checks the phone number in all the clinics right before each message: after a `STOP`, no SMS is sent.
-- Consequence: the offer is created and the patient counts in `cancel-preview`, although they receive no SMS. Leaving them out would reveal the opt-out. A blocked message is only logged on the server.
-- Limit: a `STOP` received while entries exist in several clinics is written on all of them, and each of these clinics sees it, without its origin.
+## 2026-12-31 — An SMS opt-out is not revealed to another clinic: `UNAVAILABLE`
+- The Twilio number is shared, so an incoming reply does not tell which clinic the patient answers. The opt-out is attributed deterministically:
+  - **`STOP`** (and the other opt-out keywords, and `OptOutType=STOP`): to the clinic that handed the most recent SMS to that number to a provider before the `STOP`. `ConsentGatedNotificationSender` records each such SMS in `sms_dispatches`, whose auto-increment id orders them even within the same second. V8 backfills earlier offers of real clinics to patients who chose SMS. Demo clinics never send SMS and are ignored.
+  - **`21610`**: to the clinic whose SMS Twilio refused.
+  - **No clinic can be determined**: every clinic sees `UNAVAILABLE`. This is the most protective choice for the patient: no clinic is told that the patient opted out, and no SMS is sent.
+  - A repeated `STOP` or `21610` while the number is already opted out keeps the original attribution.
+  - New entries in the attributed clinic inherit `OPTED_OUT`; new entries elsewhere inherit `UNAVAILABLE`.
+- Only the attributed clinic sees `OPTED_OUT` and receives audit events for the opt-out and for the later `START`. Every other clinic sees `UNAVAILABLE`, both for entries created after the opt-out and for entries that already existed, replacing the previous behavior (a misleading `OK` for new entries, and `OPTED_OUT` revealed to every clinic that already had the patient).
+- The response gives neither the reason, nor a clinic, nor a date. An SMS attestation for `UNAVAILABLE` returns `409 CHANNEL_UNAVAILABLE` with a neutral message.
+- `UNAVAILABLE` entries are left out of SMS offers and of `cancel-preview`, while a consented email can still be used. `ConsentGatedNotificationSender` also checks the phone number in all the clinics right before each message: after a `STOP`, no SMS is sent.
+- `START`/`UNSTOP`/`YES` clears the opt-out and restores the statuses in every clinic.
+- Remaining limit: the other clinics can see that SMS is unavailable for this number, which may suggest an opt-out, but not where or when it happened. If the entry of the last SMS has been deleted, the attribution of a later `STOP` can fall back to an earlier recorded SMS.
 
 ## 2026-12-31 — `OptOutType` and more keywords for Twilio
 - With [Advanced Opt-Out](https://www.twilio.com/docs/messaging/tutorials/advanced-opt-out), Twilio adds `OptOutType` (`STOP`, `START` or `HELP`) to the webhook when it recognizes a keyword. It prevails over the text, so that customized keywords work and the application agrees with Twilio. `HELP` changes nothing.
@@ -42,7 +63,7 @@ Newest first. Each entry says what was decided and why.
 
 ## 2026-12-31 — One consent gate right before the providers
 - `ConsentGatedNotificationSender` is the only user of the providers (Twilio, Resend, webhook, log). It reads the consent again for each message, since the patient may opt out while the message is queued. When it cannot check, it does not send.
-- `OfferEligibility` applies the same rules earlier, so that patients who cannot be reached keep their turn. The only exception is an SMS opt-out known from another clinic, which must not be revealed (see above).
+- `OfferEligibility` applies the same rules earlier, so that patients who cannot be reached keep their turn. It also excludes SMS for `UNAVAILABLE` entries.
 - An opt-out is about a phone number or an email, not an entry: it applies whatever the spelling, including to entries created later, in all the clinics for SMS and in one clinic for emails (see above). Neither a clinic nor the public form can cancel it, since anyone can type the contact of somebody else.
 - Consequence: only a `START` reply cancels an SMS opt-out, and **nothing in the application cancels an email one**. For a patient who changes their mind, it takes a manual change in the database.
 - The opt-outs are stored on the waitlist entries. Deleting all the entries of a contact, for example with a clinic, also deletes its opt-out. Twilio keeps its own list for SMS.

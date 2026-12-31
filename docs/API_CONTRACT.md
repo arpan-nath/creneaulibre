@@ -2,7 +2,7 @@
 
 Local base URL: `http://localhost:8080/api`
 Public frontend URL (for `claimUrl`, `inviteUrl`, and Stripe redirects): `http://localhost:3000` by default (configurable via `APP_PUBLIC_BASE_URL`).
-Public API base URL (for subscribable `.ics` calendar feeds, one-click unsubscribe links, and the Twilio webhook signature): `http://localhost:8080` by default (configurable via `APP_API_PUBLIC_BASE_URL`).
+Public API base URL (for subscribable `.ics` calendar feeds, one-click unsubscribe links, and the Twilio webhook signature): `http://localhost:8080` by default (configurable via `APP_API_PUBLIC_BASE_URL`). With the `prod` profile, `APP_API_PUBLIC_BASE_URL` must be an `https://` URL; otherwise the application refuses to start.
 Format: JSON (`Content-Type: application/json`), ISO-8601 UTC timestamps (`2027-01-15T14:30:00Z`).
 CORS: allows `http://localhost:3000` by default with `allowCredentials: true` (explicit origins via `CORS_ALLOWED_ORIGINS`, never `*`) and methods `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`. Allowed request headers: `Authorization`, `Content-Type`, `Accept`, `X-Admin-Token`.
 
@@ -17,7 +17,7 @@ Standard codes:
 - `403`: `FORBIDDEN`, `INVALID_SIGNATURE` (Twilio webhook)
 - `404`: `NOT_FOUND`, `OFFER_NOT_FOUND`, `SERVICE_NOT_FOUND`
 - `405`: `METHOD_NOT_ALLOWED`
-- `409`: `CONFLICT`, `EMAIL_ALREADY_EXISTS`, `CLINIC_SLUG_EXISTS`, `SLOT_ALREADY_CLAIMED`, `OFFER_NOT_CLAIMED`, `WAITLIST_ENTRY_INELIGIBLE`, `WAITLIST_ALREADY_JOINED`, `CHANNEL_OPTED_OUT`, `CONTACT_NOT_PROVIDED`, `SLOT_NOT_BOOKED`, `SUBSCRIPTION_ALREADY_ACTIVE`, `INVITATION_ALREADY_PENDING`, `INVITATION_ALREADY_USED`
+- `409`: `CONFLICT`, `EMAIL_ALREADY_EXISTS`, `CLINIC_SLUG_EXISTS`, `SLOT_ALREADY_CLAIMED`, `OFFER_NOT_CLAIMED`, `WAITLIST_ENTRY_INELIGIBLE`, `WAITLIST_ALREADY_JOINED`, `CHANNEL_OPTED_OUT`, `CHANNEL_UNAVAILABLE`, `CONTACT_NOT_PROVIDED`, `SLOT_NOT_BOOKED`, `SUBSCRIPTION_ALREADY_ACTIVE`, `INVITATION_ALREADY_PENDING`, `INVITATION_ALREADY_USED`
 - `410`: `OFFER_EXPIRED`, `INVITATION_EXPIRED`
 - `429`: `TOO_MANY_REQUESTS` (with `Retry-After` header in seconds)
 - `502`: `BILLING_PROVIDER_ERROR`
@@ -104,7 +104,9 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
 ## 5. Waitlist (protected, `OWNER` & `STAFF`)
 `WaitlistEntryDto`:
 `{ "id": 1, "clinicId": 1, "serviceId": 1, "patientName": "Marie Gagnon", "patientEmail": "marie@example.com", "patientPhone": "+15145550199", "notifyChannel": "EMAIL" | "SMS" | "BOTH", "status": "WAITING" | "NOTIFIED" | "CLAIMED" | "CANCELLED", "consentGivenAt": "2027-01-15T12:00:00Z", "smsStatus": "OK", "emailStatus": "NO_CONSENT", "createdAt": "..." }`
-- `smsStatus`, `emailStatus`: `"OK" | "NO_CONSENT" | "OPTED_OUT" | "NOT_PROVIDED"`. The first that applies: `NOT_PROVIDED` (no phone or email), `OPTED_OUT` (the patient replied STOP or unsubscribed), `OK` (consent recorded), `NO_CONSENT`. **Only `OK` allows a message**, but it does not guarantee one: see the opt-out scope below.
+- `smsStatus`: `"OK" | "NO_CONSENT" | "OPTED_OUT" | "UNAVAILABLE" | "NOT_PROVIDED"`. The first that applies: `NOT_PROVIDED` (no phone), `OPTED_OUT` (SMS opt-out attributed to this clinic), `UNAVAILABLE` (SMS cannot be sent to this number; neutral, shown whatever the consent), `OK` (consent recorded), `NO_CONSENT`.
+- `emailStatus`: `"OK" | "NO_CONSENT" | "OPTED_OUT" | "NOT_PROVIDED"`. The first that applies: `NOT_PROVIDED` (no email), `OPTED_OUT` (unsubscribed from this clinic), `OK` (consent recorded), `NO_CONSENT`.
+- **Only `OK` allows a message.**
 - `consentGivenAt`: first consent recorded, whatever the channel; `null` if there is none.
 - **Contact format** (creation, attestation and public signup, section 8): a phone or an email that cannot be normalized returns `400 INVALID_CONTACT`, `{ "code": "INVALID_CONTACT", "message": "Le téléphone du patient est invalide." }` (or `"Le courriel du patient est invalide."`). The phone is checked first. A blank contact counts as missing, not as invalid.
   - Phone: spaces, dashes, dots and parentheses are removed, and the number is stored in E.164.
@@ -114,20 +116,20 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
 - **Opt-out scope**: an opt-out is about a contact, whatever its spelling, and also applies to the entries created later.
   - **SMS: global.** All the clinics share the same Twilio sender number, so a `STOP` blocks the SMS of all of them.
   - **Email: per clinic.** The unsubscribe link only concerns the clinic that sent the email (section 8).
-  - **Privacy**: a new entry only shows the opt-outs of its own clinic. If the patient replied `STOP` before another clinic added them, that clinic sees `smsStatus: "OK"`, can attest the consent, and its offers and `cancel-preview` include the patient, but **no SMS is sent**: the opt-out is checked globally right before each message. A `STOP` received while the entry exists marks it `OPTED_OUT` in every clinic.
+  - **Privacy**: a `STOP` is attributed to the clinic that sent the last SMS to the number before it; a `21610` is attributed to the clinic whose SMS was refused. Only that clinic sees `OPTED_OUT`. Every other clinic sees `UNAVAILABLE`, for existing and future entries, and all clinics see `UNAVAILABLE` if no clinic can be determined. `UNAVAILABLE` gives neither the reason, nor another clinic, nor a date. These entries are not sent SMS messages, and `cancel-preview` shows only the channels that can be used (an email may still be sent). `START`, `UNSTOP` and `YES` restore SMS sending and the statuses everywhere.
 - `GET /api/clinics/{clinicId}/waitlist` -> `200 OK` `WaitlistEntryDto[]`
 - `POST /api/clinics/{clinicId}/waitlist`
   - Body: `{ "serviceId": 1, "patientName": "Marie Gagnon", "patientEmail": "marie@example.com", "patientPhone": "+15145550199", "notifyChannel": "BOTH", "smsConsentAttested": true, "emailConsentAttested": true }`
   - Contact validation: `EMAIL` requires `patientEmail`; `SMS` requires `patientPhone`; `BOTH` requires both (`400 VALIDATION_ERROR` if missing). Any contact given must be valid, even if `notifyChannel` does not use it (`400 INVALID_CONTACT`, checked before the consent).
   - Consent: `smsConsentAttested` must be `true` whenever `patientPhone` is given, and `emailConsentAttested` whenever `patientEmail` is given, even for a channel that `notifyChannel` does not use (`400 CONSENT_REQUIRED` otherwise). The consent is recorded as `CLINIC_ATTESTED`, with its author.
-  - A phone number or an email that opted out in this clinic stays opted out: the entry is created with the status `OPTED_OUT` for that channel. An SMS opt-out known only from another clinic is not shown (`smsStatus: "OK"`), but still blocks the SMS.
+  - A phone number or an email that opted out in this clinic stays opted out: the entry is created with the status `OPTED_OUT` for that channel. An SMS opt-out attributed to another clinic, or to no clinic, creates the entry with `smsStatus: "UNAVAILABLE"`, and still blocks the SMS.
   - `201 Created` -> `WaitlistEntryDto`
 - `POST /api/clinics/{clinicId}/waitlist/{entryId}/consent`
   - The clinic attests, for an entry already on the list, that the patient agreed to be contacted on one channel.
   - Body: `{ "channel": "SMS" | "EMAIL", "consentAttested": true }`
   - `200 OK` -> `WaitlistEntryDto`
   - `400 CONSENT_REQUIRED` unless `consentAttested` is `true`; `400 VALIDATION_ERROR` without a `channel`; `400 INVALID_CONTACT` if the stored contact of this channel cannot be normalized (older entries); `403 FORBIDDEN` on foreign `{clinicId}`; `404 NOT_FOUND` if `{entryId}` does not exist or belongs to another clinic.
-  - `409 WAITLIST_ENTRY_INELIGIBLE` if already `CLAIMED` or `CANCELLED`; `409 CONTACT_NOT_PROVIDED` if the entry has no contact for this channel; `409 CHANNEL_OPTED_OUT` if the patient opted out of it, in this entry or in any other of the same clinic: a clinic can never reactivate a channel. An opt-out known only from another clinic is not revealed: the answer is `200 OK`, and a global SMS opt-out still blocks the messages.
+  - `409 WAITLIST_ENTRY_INELIGIBLE` if already `CLAIMED` or `CANCELLED`; `409 CONTACT_NOT_PROVIDED` if the entry has no contact for this channel; `409 CHANNEL_OPTED_OUT` if the patient opted out of it, in this entry or in any other of the same clinic: a clinic can never reactivate a channel. `409 CHANNEL_UNAVAILABLE`, `{ "code": "CHANNEL_UNAVAILABLE", "message": "Ce canal n'est pas disponible pour cette inscription." }`, if `smsStatus` is `UNAVAILABLE`; it does not reveal the reason.
   - The attestation never replaces the consent given by the patient in the public form: the source `PATIENT_FORM`, its text version and the existing dates are kept, and only a channel without consent gets a date. The audit log records the attestation and its author.
 - `POST /api/clinics/{clinicId}/waitlist/{entryId}/cancel`
   - Transitions a `WAITING` or `NOTIFIED` entry to `CANCELLED` and marks any of its `PENDING` offers as `EXPIRED`.
@@ -234,7 +236,7 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
   - `SERVICE_UPDATED`: `serviceName` (current name) and only the changed pairs among `oldName`/`newName` and `oldDurationMinutes`/`newDurationMinutes`; never the price.
   - `SERVICE_PRICE_CHANGED`: `oldPriceCents`, `newPriceCents` (`null` for no price) and `serviceName`.
 - For `WAITLIST_CONSENT_RECORDED`, `metadata` is `{ "serviceId": 1, "consentSource": "CLINIC_ATTESTED", "consentTextVersion": "2026-12-31.v1", "channels": ["EMAIL", "SMS"] }`; for `WAITLIST_CONSENT_ATTESTED`, `{ "channel": "SMS", "consentSource": "CLINIC_ATTESTED", "consentTextVersion": "2026-12-31.v1" }`.
-- For the four choices of the patient, `metadata` is exactly `{ "source": "TWILIO_WEBHOOK", "channel": "SMS" }` (`WAITLIST_SMS_OPTED_OUT`, `WAITLIST_SMS_OPTED_IN`), `{ "source": "TWILIO_21610", "channel": "SMS" }` (`WAITLIST_SMS_CARRIER_OPT_OUT_21610`) or `{ "source": "PUBLIC_UNSUBSCRIBE", "channel": "EMAIL" }` (`WAITLIST_EMAIL_UNSUBSCRIBED`), without any personal data. `entityType` is `WAITLIST_ENTRY`, `entityId` the id of the entry, and the `actor*` fields are always `null`. There is one log per entry that really changed, in the log of its own clinic: a repeated request adds none.
+- For the four choices of the patient, `metadata` is exactly `{ "source": "TWILIO_WEBHOOK", "channel": "SMS" }` (`WAITLIST_SMS_OPTED_OUT`, `WAITLIST_SMS_OPTED_IN`), `{ "source": "TWILIO_21610", "channel": "SMS" }` (`WAITLIST_SMS_CARRIER_OPT_OUT_21610`) or `{ "source": "PUBLIC_UNSUBSCRIBE", "channel": "EMAIL" }` (`WAITLIST_EMAIL_UNSUBSCRIBED`), without any personal data. `entityType` is `WAITLIST_ENTRY`, `entityId` the id of the entry, and the `actor*` fields are always `null`. There is one log per entry that really changed, in the log of its own clinic: a repeated request adds none. For SMS, only the clinic that sees `OPTED_OUT` gets the opt-out and opt-in audit events; clinics that see `UNAVAILABLE` get none.
 - For `CLINIC_CONTACT_UPDATED`, `metadata` is `{ "addressSet": true, "phoneSet": false, "fieldsChanged": ["phone"] }`: whether each value is set after the update, and which ones changed. It never contains the address nor the phone themselves.
 - The three `actor*` fields are `null` when nobody was signed in, and for the choices of the patient. `actorUserId` also becomes `null` once the user is removed; `actorEmail` and `actorRole` are kept.
 - **Append-only**: logs are written in the same transaction as the operation they describe, and no route can create, change or delete one. For an `OWNER`, `POST`, `PUT`, `PATCH` and `DELETE` on `/api/v1/audit-logs` return `405 METHOD_NOT_ALLOWED`.

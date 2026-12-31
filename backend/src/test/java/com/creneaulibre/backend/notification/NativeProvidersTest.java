@@ -223,7 +223,7 @@ class NativeProvidersTest {
         responseBody = "{\"code\": 21610, \"message\": \"Attempt to send to unsubscribed recipient +15145550199\"}";
         withProviders(baseUrl, "", sender -> sender.send(notification(Channel.SMS)));
 
-        verify(optOuts).optOutSms("+15145550199", OptOutSource.TWILIO_21610);
+        verify(optOuts).optOutSms("+15145550199", OptOutSource.TWILIO_21610, 7L);
         assertThat(output).contains("21610", "entry 7");
         assertNothingLeaked(output);
     }
@@ -232,7 +232,7 @@ class NativeProvidersTest {
     void aFailureToRecordTheOptOutLeaksNothing(CapturedOutput output) {
         responseStatus = 400;
         responseBody = "{\"code\": 21610}";
-        doThrow(new IllegalStateException("+15145550199")).when(optOuts).optOutSms(any(), any());
+        doThrow(new IllegalStateException("+15145550199")).when(optOuts).optOutSms(any(), any(), any());
         withProviders(baseUrl, "", sender ->
                 assertThatCode(() -> sender.send(notification(Channel.SMS))).doesNotThrowAnyException());
 

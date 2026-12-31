@@ -65,6 +65,19 @@ public interface WaitlistEntryRepository extends JpaRepository<WaitlistEntry, Lo
             """)
     List<IdentifiedContact> findOptedOutPhones(Collection<String> digits);
 
+    /** An entry that blocks an SMS, and whether its clinic may know why. */
+    record SmsOptOut(Long clinicId, String phone, boolean hidden) {
+    }
+
+    @Query("""
+            select new com.creneaulibre.backend.repository.WaitlistEntryRepository$SmsOptOut(
+                e.clinic.id, e.patientPhone, e.smsOptOutHidden)
+            from WaitlistEntry e
+            where e.smsOptedOutAt is not null
+                and cast(function('regexp_replace', e.patientPhone, '[^0-9]', '') as string) in :digits
+            """)
+    List<SmsOptOut> findSmsOptOuts(Collection<String> digits);
+
     /**
      * Candidates only, in one clinic, to be compared by ContactNormalizer: the collation of MySQL ignores accents.
      *

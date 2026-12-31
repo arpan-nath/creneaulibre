@@ -113,7 +113,7 @@ class WaitlistConsentApiTest extends ApiTestSupport {
         Session other = register("Clinique Laurier", "admin@laurier.ca");
 
         long added = createdId(add(other, body(EMAIL, PHONE, "BOTH", true, true))
-                .andExpect(jsonPath("$.smsStatus").value("OK")).andExpect(jsonPath("$.emailStatus").value("OK")));
+                .andExpect(jsonPath("$.smsStatus").value("UNAVAILABLE")).andExpect(jsonPath("$.emailStatus").value("OK")));
         jdbc.update("UPDATE waitlist_entries SET status = 'CANCELLED' WHERE id = ?", added);
         createdId(postAs(null, "/api/public/clinics/clinique-laurier/waitlist",
                 body(EMAIL, PHONE, "BOTH", null, null).put("serviceId", other.serviceId()).put("consent", true)
@@ -121,11 +121,11 @@ class WaitlistConsentApiTest extends ApiTestSupport {
 
         getAs(other.token(), other.path("/waitlist"))
                 .andExpect(jsonPath("$.length()").value(2))
-                .andExpect(jsonPath("$[*].smsStatus", contains("OK", "OK")))
+                .andExpect(jsonPath("$[*].smsStatus", contains("UNAVAILABLE", "UNAVAILABLE")))
                 .andExpect(jsonPath("$[*].emailStatus", contains("OK", "OK")));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries WHERE clinic_id = ? AND "
-                + "(sms_opted_out_at IS NOT NULL OR email_unsubscribed_at IS NOT NULL)", Integer.class,
-                other.clinicId())).isZero();
+                + "((sms_opted_out_at IS NOT NULL AND sms_opt_out_hidden = FALSE) OR email_unsubscribed_at IS NOT NULL)",
+                Integer.class, other.clinicId())).isZero();
     }
 
     @ParameterizedTest
@@ -279,7 +279,7 @@ class WaitlistConsentApiTest extends ApiTestSupport {
         assertUnchanged(id);
     }
 
-    /** A refusal would reveal the opt-out to the other clinic. No SMS is sent anyway: see ConsentNotificationGuardTest. */
+    /** Another clinic is refused with a neutral error, which does not reveal the opt-out. */
     @ParameterizedTest
     @CsvSource({"SMS, sms_opted_out_at", "EMAIL, email_unsubscribed_at"})
     void anOptOutInAnotherClinicIsNotRevealed(String channel, String column) throws Exception {
@@ -288,8 +288,13 @@ class WaitlistConsentApiTest extends ApiTestSupport {
         long id = withoutConsent();
         jdbc.update("UPDATE waitlist_entries SET " + column + " = created_at WHERE id <> ?", id);
 
-        attest(owner, id, channel, "true").andExpect(status().isOk())
-                .andExpect(jsonPath("$." + channel.toLowerCase(Locale.ROOT) + "Status").value("OK"));
+        if (channel.equals("SMS")) {
+            attest(owner, id, channel, "true").andExpect(error(409, "CHANNEL_UNAVAILABLE"));
+            assertUnchanged(id);
+        } else {
+            attest(owner, id, channel, "true").andExpect(status().isOk())
+                    .andExpect(jsonPath("$.emailStatus").value("OK"));
+        }
     }
 
     /** Stored before the contacts were validated. */

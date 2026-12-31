@@ -64,11 +64,12 @@ public class WaitlistEntry {
     /** User of the clinic who attested that consent; null for the public form, and once the user is deleted. */
     private Long consentRecordedByUserId;
 
-    /**
-     * Date of the STOP. The consent is kept, but no longer has any effect. Null does not mean that the number is not
-     * opted out: that of an entry of another clinic is not copied here, see ContactOptOuts.
-     */
+    /** Date of the STOP. The consent is kept, but no longer has any effect. */
     private Instant smsOptedOutAt;
+
+    /** The SMS opt-out is not attributed to this clinic, which only sees UNAVAILABLE. Never returned. */
+    @Column(nullable = false)
+    private boolean smsOptOutHidden;
 
     private Instant emailUnsubscribedAt;
 
@@ -158,6 +159,23 @@ public class WaitlistEntry {
     }
 
     /**
+     * Records an SMS opt-out. Only the clinic to which it is attributed sees OPTED_OUT; the others see UNAVAILABLE.
+     *
+     * @return whether the entry changed for its clinic, which is when that clinic gets an audit event
+     */
+    public boolean optOutSms(Instant now, boolean hidden) {
+        if (!optOut(ContactChannel.SMS, now)) {
+            return false;
+        }
+        this.smsOptOutHidden = hidden;
+        return !hidden;
+    }
+
+    public boolean isSmsOptOutHidden() {
+        return smsOptOutHidden;
+    }
+
+    /**
      * Only at the request of the patient (START). The row must be locked.
      *
      * @return whether anything changed
@@ -165,6 +183,7 @@ public class WaitlistEntry {
     public boolean clearSmsOptOut() {
         boolean optedOut = smsOptedOutAt != null;
         this.smsOptedOutAt = null;
+        this.smsOptOutHidden = false;
         return optedOut;
     }
 
@@ -182,6 +201,9 @@ public class WaitlistEntry {
             return ChannelConsentStatus.NOT_PROVIDED;
         }
         boolean sms = channel == ContactChannel.SMS;
+        if (sms && smsOptedOutAt != null && smsOptOutHidden) {
+            return ChannelConsentStatus.UNAVAILABLE;
+        }
         if ((sms ? smsOptedOutAt : emailUnsubscribedAt) != null) {
             return ChannelConsentStatus.OPTED_OUT;
         }
@@ -198,8 +220,13 @@ public class WaitlistEntry {
 
     /** Chosen channels on which the patient can really be notified; null if there is none. */
     public NotifyChannel notifiableChannel() {
+        return notifiableChannel(consentStatus(ContactChannel.SMS));
+    }
+
+    /** @param smsStatus computed over all the entries of the phone number */
+    public NotifyChannel notifiableChannel(ChannelConsentStatus smsStatus) {
         boolean email = isNotifiableBy(ContactChannel.EMAIL);
-        boolean sms = isNotifiableBy(ContactChannel.SMS);
+        boolean sms = isNotifiableBy(ContactChannel.SMS) && smsStatus == ChannelConsentStatus.OK;
         if (email && sms) {
             return NotifyChannel.BOTH;
         }

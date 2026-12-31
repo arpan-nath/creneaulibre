@@ -68,6 +68,7 @@ app:
   public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:3000}
   # APP_API_PUBLIC_BASE_URL: public address of this API, used to build the links of the .ics calendar feeds
   # and the one-click unsubscribe links of the emails, and to check the signature of the Twilio webhook.
+  # Required as an https:// URL with the prod profile: the application refuses to start otherwise.
   api-public-base-url: ${APP_API_PUBLIC_BASE_URL:http://localhost:8080}
   notifications:
     # NOTIFICATION_WEBHOOK_URL : reçoit un POST JSON par SMS ou courriel à envoyer.

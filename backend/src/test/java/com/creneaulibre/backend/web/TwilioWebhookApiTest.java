@@ -135,7 +135,11 @@ class TwilioWebhookApiTest extends ApiTestSupport {
 
     @Test
     void recordsAnAuditLogWithoutPersonalDataForEachEntry() throws Exception {
-        List<Long> marie = jdbc.queryForList("SELECT id FROM waitlist_entries WHERE patient_name = 'Marie'", Long.class);
+        // Rosemont was not the last one: Laurier sent the last SMS, and only Laurier gets the audit events.
+        List<Long> marie = jdbc.queryForList("SELECT id FROM waitlist_entries WHERE patient_name = 'Marie' "
+                + "AND clinic_id = ?", Long.class, laurier.clinicId());
+        jdbc.update("INSERT INTO sms_dispatches (waitlist_entry_id, sent_at) "
+                + "SELECT id, created_at FROM waitlist_entries WHERE id = ?", marie.get(0));
 
         for (String[] event : new String[][] {
                 {"STOP", "WAITLIST_SMS_OPTED_OUT"}, {"START", "WAITLIST_SMS_OPTED_IN"},

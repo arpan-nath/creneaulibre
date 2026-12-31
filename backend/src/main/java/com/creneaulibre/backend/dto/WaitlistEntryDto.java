@@ -22,6 +22,11 @@ public record WaitlistEntryDto(
         Instant createdAt) {
 
     public static WaitlistEntryDto from(WaitlistEntry entry) {
+        return from(entry, entry.consentStatus(ContactChannel.SMS));
+    }
+
+    /** @param smsStatus the status that the clinic may see, computed over all the entries of the phone number */
+    public static WaitlistEntryDto from(WaitlistEntry entry, ChannelConsentStatus smsStatus) {
         return new WaitlistEntryDto(
                 entry.getId(),
                 entry.getClinic().getId(),
@@ -32,7 +37,7 @@ public record WaitlistEntryDto(
                 entry.getNotifyChannel(),
                 entry.getStatus(),
                 entry.getConsentGivenAt(),
-                entry.consentStatus(ContactChannel.SMS),
+                smsStatus,
                 entry.consentStatus(ContactChannel.EMAIL),
                 entry.getCreatedAt());
     }

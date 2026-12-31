@@ -48,6 +48,16 @@ public class ConsentGatedNotificationSender {
                     notification.waitlistEntryId(), notification.channel());
             return;
         }
+        if (notification.channel() == OfferNotification.Channel.SMS) {
+            // Before the provider: a patient may reply STOP as soon as the message arrives.
+            try {
+                optOuts.recordSmsDispatch(notification.waitlistEntryId());
+            } catch (RuntimeException e) {
+                log.error("SMS not sent, its dispatch could not be recorded: entry {}, {}",
+                        notification.waitlistEntryId(), e.getClass().getSimpleName());
+                return;
+            }
+        }
         provider.send(notification);
     }
 

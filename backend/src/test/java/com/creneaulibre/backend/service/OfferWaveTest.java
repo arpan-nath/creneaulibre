@@ -336,7 +336,7 @@ class OfferWaveTest {
 
     @Test
     void theWaveSizeMustBePositive() {
-        assertThatThrownBy(() -> new OfferExpirationService(slots, offers, entries, null, null, null, 0))
+        assertThatThrownBy(() -> new OfferExpirationService(slots, offers, entries, null, null, null, null, 0))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("app.offers.wave-size");
     }
 

@@ -3,7 +3,9 @@ package com.creneaulibre.backend.dto;
 import com.creneaulibre.backend.domain.NotifyChannel;
 import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.WaitlistEntry;
+import com.creneaulibre.backend.domain.ChannelConsentStatus;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Who would be notified if the slot was cancelled now.
@@ -22,10 +24,12 @@ public record CancelPreviewResponse(Long slotId, Long serviceId, String serviceN
     public record Recipient(Long waitlistEntryId, String patientName, NotifyChannel channel) {
     }
 
-    public static CancelPreviewResponse from(Slot slot, int waveSize, List<WaitlistEntry> eligible) {
+    public static CancelPreviewResponse from(Slot slot, int waveSize, List<WaitlistEntry> eligible,
+            Map<Long, ChannelConsentStatus> smsStatuses) {
         return new CancelPreviewResponse(slot.getId(), slot.getService().getId(), slot.getService().getName(),
                 waveSize, eligible.size(), eligible.stream()
-                        .map(entry -> new Recipient(entry.getId(), entry.getPatientName(), entry.notifiableChannel()))
+                        .map(entry -> new Recipient(entry.getId(), entry.getPatientName(),
+                                entry.notifiableChannel(smsStatuses.get(entry.getId()))))
                         .toList());
     }
 }

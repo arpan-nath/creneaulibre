@@ -318,29 +318,36 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         assertThat(RECIPIENTS).isEmpty();
     }
 
-    /** Clinic B sees an ordinary patient, everywhere, but the patient receives nothing. */
+    /** Clinic B sees a neutral status, everywhere, but the patient receives nothing. */
     @Test
     void aStopInAnotherClinicIsAppliedWithoutBeingRevealed() throws Exception {
-        addMarieTo(clinic, "SMS");
+        Session rosemont = clinic;
+        long first = add("marie", "SMS");
+        gate.send(notification(Channel.SMS, first, phone(1)));
+        RECIPIENTS.clear();
         stop(phone(1));
         clinic = register("Clinique Laurier", "admin@laurier.ca");
 
         String created = postAs(clinic.token(), clinic.path("/waitlist"), entry(clinic, "marie", "SMS", 1))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.smsStatus").value("OK"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.smsStatus").value("UNAVAILABLE"))
                 .andReturn().getResponse().getContentAsString();
         assertThat(created).doesNotContain("OPTED_OUT");
         getAs(clinic.token(), clinic.path("/waitlist")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].smsStatus").value("OK"));
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].smsStatus").value("UNAVAILABLE"));
         long slot = bookedSlot();
         getAs(clinic.token(), clinic.path("/slots/" + slot + "/cancel-preview")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalEligible").value(1));
-        cancel(slot, 1);
+                .andExpect(jsonPath("$.totalEligible").value(0));
+        cancel(slot, 0);
+        long id = idsIn(clinic).get(0);
+        gate.send(notification(Channel.SMS, id, phone(1)));
 
         assertThat(RECIPIENTS).isEmpty();
 
-        // A new STOP is about the entry of clinic B too, which then sees it.
+        // A repeated STOP does not reveal the opt-out to clinic B.
         stop(phone(1));
-        getAs(clinic.token(), clinic.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OPTED_OUT"));
+        getAs(clinic.token(), clinic.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("UNAVAILABLE"));
+        getAs(rosemont.token(), rosemont.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OPTED_OUT"));
     }
 
     /** Such a contact cannot be compared with the opt-outs, even if it is the one of the entry. */
@@ -397,7 +404,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         assertThat(RECIPIENTS).containsExactly(phone(1));
         assertThat(jdbc.update("DELETE FROM audit_logs WHERE action = 'SLOT_CANCELLED'")).isEqualTo(1);
         assertOptOutAudit(jdbc, "WAITLIST_SMS_CARRIER_OPT_OUT_21610", "TWILIO_21610", "SMS",
-                jdbc.queryForList("SELECT id FROM waitlist_entries", Long.class));
+                idsIn(clinic));
         assertThat(allAuditLogs(jdbc)).doesNotContain("555010", "@", "marie");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries WHERE sms_opted_out_at IS NOT NULL "
                 + "AND email_unsubscribed_at IS NULL", Integer.class)).isEqualTo(2);
@@ -415,6 +422,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         String token = jdbc.queryForObject("SELECT unsubscribe_token FROM waitlist_entries", String.class);
         Session other = register("Clinique Laurier", "admin@laurier.ca");
 
+        gate.send(notification(Channel.SMS, id, phone(1)));
         reply(phone(1), "STOP");
         reply(phone(1), "START");
         twilioError = "{\"code\": 21610}";
@@ -455,6 +463,170 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
 
     private static void assertOnlyConsentingChannelsNotified() {
         assertThat(RECIPIENTS).containsExactlyInAnyOrder(email(1), phone(1), phone(2), email(3), phone(4));
+    }
+
+
+    // Neutral SMS status: only the clinic that sent the last SMS sees OPTED_OUT
+
+    @ParameterizedTest
+    @CsvSource({"STOP, SMS", "STOP, BOTH", "21610, SMS", "21610, BOTH"})
+    void onlyTheClinicOfTheLastSmsSeesWhoOptedOut(String origin, String channelAtB) throws Exception {
+        Session a = register("Clinique Alpha Secrete", "alpha@example.ca");
+        Session b = register("Clinique Beta", "beta@example.ca");
+        long aEntry = createdId(postAs(a.token(), a.path("/waitlist"), entry(a, "marie", "SMS", 1)));
+        long bBefore = createdId(postAs(b.token(), b.path("/waitlist"), entry(b, "marie", channelAtB, 1)));
+
+        // B sent an earlier SMS, then A sent the last one: A is the clinic of the STOP.
+        gate.send(notification(Channel.SMS, bBefore, phone(1)));
+        if (origin.equals("21610")) {
+            twilioError = "{\"code\": 21610}";
+        }
+        gate.send(notification(Channel.SMS, aEntry, phone(1)));
+        twilioError = null;
+        if (origin.equals("STOP")) {
+            stop(phone(1));
+        }
+        RECIPIENTS.clear();
+
+        String date = "2027-01-03T04:05:06Z";
+        jdbc.update("UPDATE waitlist_entries SET sms_opted_out_at = '2027-01-03 04:05:06' "
+                + "WHERE sms_opted_out_at IS NOT NULL");
+
+        getAs(a.token(), a.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OPTED_OUT"));
+
+        List<String> bodies = new ArrayList<>();
+        bodies.add(postAs(b.token(), b.path("/waitlist"), entry(b, "marie", "SMS", 1))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.smsStatus").value("UNAVAILABLE"))
+                .andReturn().getResponse().getContentAsString());
+        String list = getAs(b.token(), b.path("/waitlist")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[*].smsStatus").value(org.hamcrest.Matchers.everyItem(
+                        org.hamcrest.Matchers.is("UNAVAILABLE"))))
+                .andReturn().getResponse().getContentAsString();
+        bodies.add(list);
+
+        // A future entry of A keeps OPTED_OUT.
+        postAs(a.token(), a.path("/waitlist"), entry(a, "marie", "SMS", 1))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.smsStatus").value("OPTED_OUT"));
+
+        bodies.add(postAs(b.token(), b.path("/waitlist/" + bBefore + "/consent"),
+                "{\"channel\":\"SMS\",\"consentAttested\":true}")
+                .andExpect(error(409, "CHANNEL_UNAVAILABLE"))
+                .andReturn().getResponse().getContentAsString());
+        postAs(a.token(), a.path("/waitlist/" + aEntry + "/consent"),
+                "{\"channel\":\"SMS\",\"consentAttested\":true}")
+                .andExpect(error(409, "CHANNEL_OPTED_OUT"));
+
+        clinic = b;
+        long slot = bookedSlot();
+        ResultActionsPreview preview = preview(b, slot);
+        bodies.add(preview.body());
+        if (channelAtB.equals("BOTH")) {
+            assertThat(json.readTree(preview.body()).get("recipients")).singleElement()
+                    .satisfies(r -> assertThat(r.get("channel").asText()).isEqualTo("EMAIL"));
+        } else {
+            assertThat(json.readTree(preview.body()).get("totalEligible").asInt()).isZero();
+        }
+
+        bodies.add(getAs(b.token(), "/api/v1/audit-logs").andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs WHERE clinic_id = ? AND action IN "
+                + "('WAITLIST_SMS_OPTED_OUT','WAITLIST_SMS_OPTED_IN','WAITLIST_SMS_CARRIER_OPT_OUT_21610')",
+                Integer.class, b.clinicId())).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs WHERE clinic_id = ? AND action IN "
+                + "('WAITLIST_SMS_OPTED_OUT','WAITLIST_SMS_CARRIER_OPT_OUT_21610')",
+                Integer.class, a.clinicId())).isEqualTo(1);
+
+        for (long id : idsIn(b)) {
+            gate.send(notification(Channel.SMS, id, phone(1)));
+        }
+        postAs(b.token(), b.path("/slots/" + slot + "/cancel"), null).andExpect(status().isOk());
+        if (channelAtB.equals("BOTH")) {
+            assertThat(RECIPIENTS).containsExactly(email(1));
+        } else {
+            assertThat(RECIPIENTS).isEmpty();
+        }
+        assertThat(RECIPIENTS).doesNotContain(phone(1));
+
+        bodies.add(postAs(b.token(), b.path("/waitlist/" + bBefore + "/cancel"), null)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.smsStatus").value("UNAVAILABLE"))
+                .andReturn().getResponse().getContentAsString());
+        bodies.add(getAs(b.token(), b.path("/slots/" + slot)).andReturn().getResponse().getContentAsString());
+
+        for (String body : bodies) {
+            assertThat(body).doesNotContain("Clinique Alpha Secrete", date, "2027-01-03", "smsOptedOut",
+                    "sms_opted_out", "OPTED_OUT", "CHANNEL_OPTED_OUT");
+            assertNoOtherClinic(json.readTree(body), b.clinicId());
+        }
+
+        RECIPIENTS.clear();
+        reply(phone(1), "START");
+        getAs(a.token(), a.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OK"))
+                .andExpect(jsonPath("$[1].smsStatus").value("OK"));
+        getAs(b.token(), b.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OK"))
+                .andExpect(jsonPath("$[1].smsStatus").value("OK"));
+        for (long id : idsIn(b)) {
+            gate.send(notification(Channel.SMS, id, phone(1)));
+        }
+        assertThat(RECIPIENTS).containsExactly(phone(1), phone(1));
+    }
+
+    @Test
+    void anOptOutWithoutAKnownLastSmsIsUnavailableInEveryClinic() throws Exception {
+        Session a = clinic;
+        Session b = register("Clinique Beta", "beta@example.ca");
+        long aEntry = add("marie", "EMAIL");
+        long bEntry = createdId(postAs(b.token(), b.path("/waitlist"), entry(b, "marie", "SMS", 1)));
+        // An email says nothing about which SMS the patient replied to.
+        gate.send(notification(Channel.EMAIL, aEntry, email(1)));
+        RECIPIENTS.clear();
+
+        stop(phone(1));
+        for (Session session : List.of(a, b)) {
+            getAs(session.token(), session.path("/waitlist"))
+                    .andExpect(jsonPath("$[0].smsStatus").value("UNAVAILABLE"));
+        }
+        gate.send(notification(Channel.SMS, bEntry, phone(1)));
+        assertThat(RECIPIENTS).isEmpty();
+
+        // A repeated STOP does not make any clinic the one that received the first one.
+        stop(phone(1));
+        getAs(b.token(), b.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("UNAVAILABLE"));
+
+        reply(phone(1), "UNSTOP");
+        getAs(a.token(), a.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OK"));
+        getAs(b.token(), b.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OK"));
+
+        // After START, the next STOP is attributed to the clinic of the next last SMS.
+        gate.send(notification(Channel.SMS, bEntry, phone(1)));
+        stop(phone(1));
+        getAs(b.token(), b.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OPTED_OUT"));
+        getAs(a.token(), a.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("UNAVAILABLE"));
+    }
+
+    private record ResultActionsPreview(String body) {
+    }
+
+    private ResultActionsPreview preview(Session session, long slot) throws Exception {
+        return new ResultActionsPreview(getAs(session.token(), session.path("/slots/" + slot + "/cancel-preview"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    }
+
+    /** The only clinic that a response may name by its identifier is the one that reads it. */
+    private static void assertNoOtherClinic(JsonNode node, long ownClinic) {
+        if (node.isObject()) {
+            node.fields().forEachRemaining(field -> {
+                String name = field.getKey().toLowerCase(java.util.Locale.ROOT);
+                if (name.contains("clinic")) {
+                    assertThat(name).isEqualTo("clinicid");
+                    assertThat(field.getValue().asLong()).isEqualTo(ownClinic);
+                }
+                assertThat(name).doesNotContain("optedout", "optout");
+                assertNoOtherClinic(field.getValue(), ownClinic);
+            });
+        } else if (node.isArray()) {
+            node.forEach(child -> assertNoOtherClinic(child, ownClinic));
+        }
     }
 
     private void set(long id, String assignments) {

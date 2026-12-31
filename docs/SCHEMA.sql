@@ -56,8 +56,9 @@ CREATE TABLE services (
 
 -- Consent and opt-out per channel (V8). An opt-out is about a contact, not only about its entry:
 --   sms_opted_out_at: global. All the clinics share one Twilio number, so a STOP is written on the entries of the phone
---     number in all of them. An entry added later by another clinic stays NULL, so that the opt-out is not revealed to
---     it; the other entries of the number are checked right before each SMS.
+--     number in all of them, including entries added later.
+--   sms_opt_out_hidden: internal. TRUE when the SMS opt-out is not attributed to the clinic of the entry, which then
+--     sees UNAVAILABLE; FALSE, with sms_opted_out_at, means OPTED_OUT. Never returned by the API.
 --   email_unsubscribed_at: per clinic. Only written on, and only checked among, the entries of the clinic of the link.
 CREATE TABLE waitlist_entries (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -76,6 +77,7 @@ CREATE TABLE waitlist_entries (
   consent_recorded_by_user_id BIGINT NULL,
   sms_opted_out_at DATETIME NULL,
   email_unsubscribed_at DATETIME NULL,
+  sms_opt_out_hidden BOOLEAN NOT NULL DEFAULT FALSE,
   unsubscribe_token VARCHAR(64) NOT NULL UNIQUE, -- link of the emails, for the clinic of this entry
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_waitlist_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
@@ -145,4 +147,14 @@ CREATE TABLE audit_logs (
 CREATE TABLE demo_session_daily (
   `day` DATE PRIMARY KEY,
   sessions INT NOT NULL DEFAULT 0
+);
+
+-- SMS messages handed to a provider, to know which clinic sent the last one before a STOP. The id gives the order,
+-- even when two messages have the same time. No phone number of its own: the entry holds it.
+CREATE TABLE sms_dispatches (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  waitlist_entry_id BIGINT NOT NULL,
+  sent_at DATETIME NOT NULL,
+  CONSTRAINT fk_sms_dispatches_entry FOREIGN KEY (waitlist_entry_id) REFERENCES waitlist_entries(id) ON DELETE CASCADE,
+  INDEX idx_sms_dispatches_entry (waitlist_entry_id)
 );
