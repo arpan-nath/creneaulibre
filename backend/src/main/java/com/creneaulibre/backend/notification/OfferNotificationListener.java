@@ -27,6 +27,11 @@ class OfferNotificationListener {
     /**
      * Jamais appelé en cas de rollback. À ce stade la connexion à la base n'est pas encore rendue et la réponse HTTP
      * attend : l'envoi, potentiellement lent, est donc confié à un autre fil.
+     *
+     * <p>An Exception is logged and does not stop the other notifications. An Error is never caught here, since the JVM
+     * may be in an inconsistent state: it is logged once, without its message, by what stops it. In a thread of the
+     * executor, that is UncaughtErrorConfig. Here, it is Spring, after the commit (FrameworkExceptionFilter), and the
+     * next notifications are not submitted.
      */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     void onOffersCreated(OffersCreatedEvent event) {
@@ -36,8 +41,7 @@ class OfferNotificationListener {
             } catch (TaskRejectedException e) {
                 // Sans la pile : une file pleine peut provoquer des centaines de rejets d'affilée.
                 log.error("Envoi {} rejeté : file des notifications pleine ou arrêt en cours", notification.channel());
-            } catch (Throwable e) {
-                // Errors included: Spring would log them with their message, and the next notifications would be lost.
+            } catch (Exception e) {
                 log.error("Envoi {} abandonné{}", notification.channel(), StackTraces.withoutMessages(e));
             }
         }
@@ -46,8 +50,7 @@ class OfferNotificationListener {
     private void send(OfferNotification notification) {
         try {
             sender.send(notification);
-        } catch (Throwable e) {
-            // Errors included, and not thrown again: the JVM would print them with their message on the error stream.
+        } catch (Exception e) {
             log.error("Échec d'envoi {}{}", notification.channel(), StackTraces.withoutMessages(e));
         }
     }

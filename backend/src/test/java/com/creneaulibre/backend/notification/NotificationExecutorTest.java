@@ -2,6 +2,7 @@ package com.creneaulibre.backend.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import java.time.Instant;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.core.task.SyncTaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.util.StringUtils;
 
@@ -86,47 +88,63 @@ class NotificationExecutorTest {
         assertThat(output).doesNotContain("Marie", "+15145550199", "/claim/abc");
     }
 
-    /** Uncaught, the JVM would print it with its message on the standard error stream, outside the logs. */
+    /**
+     * Synchronous: the error reaches the test instead of killing a thread. The listener does not log it: that is left to
+     * the default handler, so that it is logged once (UncaughtErrorLogTest).
+     */
     @Test
-    @Timeout(30)
-    void anErrorOfTheSenderIsLoggedWithoutItsMessagesAndDoesNotStopTheOthers(CapturedOutput output) throws Exception {
-        AtomicInteger calls = new AtomicInteger();
-        NotificationSender failing = notification -> {
-            if (calls.incrementAndGet() == 1) {
-                throw new NoClassDefFoundError("Refused: Marie, +15145550199");
-            }
-        };
-        ThreadPoolTaskExecutor executor = new NotificationConfig().notificationExecutor();
-        executor.afterPropertiesSet();
-        try {
-            new OfferNotificationListener(failing, executor)
-                    .onOffersCreated(new OffersCreatedEvent(List.of(NOTIFICATION, NOTIFICATION)));
-        } finally {
-            // Waits for the end of the accepted tasks.
-            executor.shutdown();
-        }
+    void anErrorOfTheSenderIsThrownAgain(CapturedOutput output) {
+        Error error = new NoClassDefFoundError("Refused: Marie, +15145550199");
+        OfferNotificationListener listener = new OfferNotificationListener(notification -> {
+            throw error;
+        }, new SyncTaskExecutor());
 
-        assertThat(executor.getThreadPoolExecutor().awaitTermination(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(calls).hasValue(2);
-        assertThat(output).contains("Échec d'envoi SMS", "java.lang.NoClassDefFoundError", "\tat ");
-        assertThat(output).doesNotContain("Marie", "+15145550199", "Exception in thread");
+        assertThatThrownBy(() -> listener.onOffersCreated(new OffersCreatedEvent(List.of(NOTIFICATION))))
+                .isSameAs(error);
+
+        assertThat(output).doesNotContain("Marie", "+15145550199", "java.lang.NoClassDefFoundError");
     }
 
-    /** For example when the JVM cannot create a thread. Spring would log it with its message. */
+    /** For example when the JVM cannot create a thread. The next notifications are not submitted to a broken JVM. */
     @Test
-    void anErrorOfTheExecutorIsLoggedWithoutItsMessagesAndDoesNotStopTheOthers(CapturedOutput output) {
+    void anErrorOfTheExecutorIsThrownAgain(CapturedOutput output) {
+        Error error = new OutOfMemoryError("Refused: Marie, +15145550199");
         AtomicInteger calls = new AtomicInteger();
+        // The sender is never reached.
         OfferNotificationListener listener = new OfferNotificationListener(null, task -> {
-            if (calls.incrementAndGet() == 1) {
-                throw new OutOfMemoryError("Refused: Marie, +15145550199");
-            }
+            calls.incrementAndGet();
+            throw error;
         });
 
-        assertThatCode(() -> listener.onOffersCreated(new OffersCreatedEvent(List.of(NOTIFICATION, NOTIFICATION))))
+        assertThatThrownBy(() -> listener.onOffersCreated(new OffersCreatedEvent(List.of(NOTIFICATION, NOTIFICATION))))
+                .isSameAs(error);
+
+        assertThat(calls).hasValue(1);
+        assertThat(output).doesNotContain("Marie", "+15145550199", "java.lang.OutOfMemoryError");
+    }
+
+    @Test
+    void anExceptionOfTheSenderOrOfTheExecutorDoesNotStopTheOthers(CapturedOutput output) {
+        AtomicInteger sent = new AtomicInteger();
+        AtomicInteger submitted = new AtomicInteger();
+        OfferNotificationListener listener = new OfferNotificationListener(notification -> {
+            if (sent.incrementAndGet() == 1) {
+                throw new IllegalStateException("Refused: Marie, +15145550199");
+            }
+        }, task -> {
+            if (submitted.incrementAndGet() == 1) {
+                throw new UnsupportedOperationException("Refused: Marie, +15145550199");
+            }
+            task.run();
+        });
+
+        assertThatCode(() -> listener.onOffersCreated(new OffersCreatedEvent(Collections.nCopies(3, NOTIFICATION))))
                 .doesNotThrowAnyException();
 
-        assertThat(calls).hasValue(2);
-        assertThat(output).contains("Envoi SMS abandonné", "java.lang.OutOfMemoryError", "\tat ");
+        assertThat(submitted).hasValue(3);
+        assertThat(sent).hasValue(2);
+        assertThat(output).contains("Envoi SMS abandonné", "java.lang.UnsupportedOperationException",
+                "Échec d'envoi SMS", "java.lang.IllegalStateException");
         assertThat(output).doesNotContain("Marie", "+15145550199");
     }
 }

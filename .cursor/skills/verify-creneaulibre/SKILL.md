@@ -71,7 +71,10 @@ GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31.
 - `CrossClinicIsolationGuardTest#theSameRequestIsAcceptedFromTheVictimItself`: a new route needs a path variable or a body field that the test does not know. Add a real id to `victim()` or a valid value to `body()`.
 - `NoPatientPiiInLogsGuardTest`: a log contains patient data. Remove it from the log. It also covers the scheduled tasks and real SQL errors: if one of those fails, look at `ScheduledTaskErrorConfig` or `SqlErrorMessageFilter`. A SQL error must stay visible (type, code, SQLState): never fix it by turning the logger off.
 - `SqlErrorLogTest`: `SqlExceptionHelper` logs the message of the database, or no longer logs the error. After an upgrade of Hibernate, check that it still logs a DEBUG event with the exception, which is where `SqlErrorMessageFilter` reads the type.
-- `HikariExceptionLogTest`: `HikariExceptionFilter` is not registered in `logback-spring.xml`, or HikariCP logs its exceptions differently. Never fix it by turning the logger off.
+- `HikariExceptionLogTest`: `FrameworkExceptionFilter` is not registered in `logback-spring.xml`, or HikariCP logs its exceptions differently. Never fix it by turning the logger off.
+- `NotificationExecutorTest`, `ScheduledTaskErrorTest`: an `Error` is swallowed. Let it through; never catch `Throwable` to make the test pass.
+- `UncaughtErrorLogTest`: the default handler of `UncaughtErrorConfig` is not installed, or an `Error` is logged twice or with its message.
+- `CancelNotificationTest#anErrorOfTheExecutorIsLoggedOnceWithoutAnyPatientData`: `FrameworkExceptionFilter` no longer covers the transaction callbacks of Spring. After an upgrade of Spring, check the name of that logger.
 - `SlowQueryLogTest`: the slow query log of Hibernate can be enabled again. Look at `SlowQueryLogConfig`.
 - `FrameworkLogLevelFloorTest`: `logback-spring.xml` is not loaded, writes elsewhere than to the console, or no longer stops the DEBUG and TRACE events of the frameworks. Fix the configuration or `FrameworkLogLevelFloorFilter`.
 
@@ -88,18 +91,23 @@ At DEBUG and TRACE, frameworks log patient data (bound SQL values, request bodie
 The message of an exception can quote patient data (`Duplicate entry '...'`). The first three protections are tested by `NoPatientPiiInLogsGuardTest`, the others by the test that they name:
 
 - **Application code**: log `StackTraces.withoutMessages(e)`, never `e` nor `e.getMessage()`. It keeps the types and the frames of the causes and of the suppressed exceptions, at any depth (`StackTracesTest`).
-- **Scheduled tasks**: `ScheduledTaskErrorConfig` replaces the error handler of the scheduler of Spring Boot, for all the `@Scheduled` methods, including new ones. A `TaskScheduler` bean declared by hand would bypass it.
+- **Scheduled tasks**: `ScheduledTaskErrorConfig` replaces the error handler of the scheduler of Spring Boot, for all the `@Scheduled` methods, including new ones. After an exception, the task runs again; an `Error` is logged, then thrown again, and the task does not run again until the application restarts (`ScheduledTaskErrorTest`). A `TaskScheduler` bean declared by hand would bypass it.
 - **SQL errors of Hibernate**: `SqlErrorMessageFilter`, a TurboFilter on `org.hibernate.engine.jdbc.spi.SqlExceptionHelper`, denies the message of the database and logs `SQL Error: 1062, SQLState: 23000, type: java.sql.SQLIntegrityConstraintViolationException` instead, at ERROR. It holds whatever level is set on that logger, and must stay before `FrameworkLogLevelFloorFilter` in `logback-spring.xml`. Only `OFF` silences the errors: do not use it. An exception given as an argument, or without any message, is denied (`SqlErrorLogTest`).
-- **HikariCP**: it logs the full `SQLException` at WARN when a connection breaks during a query. `HikariExceptionFilter`, a TurboFilter on `com.zaxxer.hikari`, logs the same event with `StackTraces.withoutMessages` instead (`HikariExceptionLogTest`).
+- **HikariCP**: it logs the full `SQLException` at WARN when a connection breaks during a query. `FrameworkExceptionFilter`, a TurboFilter on `com.zaxxer.hikari`, logs the same event with `StackTraces.withoutMessages` instead (`HikariExceptionLogTest`).
 - **Slow queries**: `hibernate.log_slow_query` logs the SQL with its values at INFO. `SlowQueryLogConfig` forces it to 0 (disabled), over any property or environment variable (`SlowQueryLogTest`). To look for slow queries, use the tools of the database.
-- **Errors in the notification executor**: `OfferNotificationListener` catches every `Throwable`, logs it without its message and does not throw it again: uncaught, the JVM prints it with its message on the standard error stream, outside Logback (`NotificationExecutorTest`).
+- **An `Error` is never swallowed**: the JVM may be in an inconsistent state. Catch `Exception`, never `Throwable`, and do not log an `Error` before letting it through: it is logged once, without its message, where it stops.
+  - **In any thread**, including those of the notification executor: `UncaughtErrorConfig` installs the default handler of the JVM at startup. Without it, the JVM prints the message on the standard error stream, outside Logback (`UncaughtErrorLogTest`, `NotificationExecutorTest`). A thread or an executor with its own handler would bypass it.
+  - **When a notification is submitted**, after the commit: Spring stops the `Error` and logs it, in a message that quotes the whole event. `FrameworkExceptionFilter` also covers that logger, `TransactionSynchronizationUtils` (`CancelNotificationTest`).
+  - **In a scheduled task**: the `Error` ends in a `Future` that nobody reads, so `ScheduledTaskErrorConfig` logs it (see above).
 
 Not covered:
 
 - the other loggers that log an exception themselves, such as Spring when a rollback fails or Tomcat when a filter throws;
 - the few events where HikariCP quotes `getMessage()` as text, when it opens, validates or configures a connection (`Failed to validate connection`, `Default transaction isolation level detection failed`...): no statement of the application is running then;
-- an `Error` in any other thread or executor added later: catch `Throwable` there too, or the JVM prints its message;
-- an `Error` thrown while logging another one, for example when the memory is exhausted.
+- an `Error` in a task given to `submit()` or to a `CompletableFuture`: it stays in the `Future`, and no handler sees it. Use `execute()`, or read the result;
+- an `Error` before the default handler is installed, while the application starts;
+- an `Error` thrown while logging another one, for example when the memory is exhausted: that log is lost. The JVM then prints the type of the new `Error` only, without any message;
+- an `Error` in a scheduled task with a fixed rate or a cron expression, on virtual threads: logged without its message, but several times. All the tasks use a fixed delay today.
 
 ## What the cross-clinic guard does not cover
 

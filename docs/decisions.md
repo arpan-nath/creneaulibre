@@ -73,19 +73,36 @@ One entry per choice settled by empirical research. Keep it short.
 - Question: three other paths can write the message of an exception, or SQL with its values. Neutralize them, or only document them?
   - `hibernate.log_slow_query` logs the SQL of the slow queries, values included, at INFO. Disabled by default, but one environment variable enables it.
   - HikariCP logs the full `SQLException` at WARN when a connection breaks during a query.
-  - An `Error` (not a `RuntimeException`) thrown in the notification executor was not caught: the JVM printed it with its message on the standard error stream. Thrown by the executor itself, it also lost the next notifications of the same cancellation.
+  - An `Error` (not a `RuntimeException`) thrown in the notification executor: the JVM printed it with its message on the standard error stream. See the next entry.
 - Options: A / document the limits. B / neutralize them.
 - Measurement: each path was reproduced by a test, which failed before the change: the message, or the query, was logged.
-- Choice: B for the three.
+- Choice: B.
   - `SlowQueryLogConfig` forces the property to 0, after all the configured ones.
-  - `HikariExceptionFilter`, a TurboFilter, logs the same event at the same level, with the types and the frames only.
-  - `OfferNotificationListener` catches `Throwable`, logs it without its message, and does not throw it again.
-- Why:
-  - Each one is a few lines, and none hides a failure: a broken connection and an `Error` stay visible.
-  - Throwing the `Error` again would bring the leak back, and nothing above would handle it: the thread of the pool would only be replaced.
+  - `FrameworkExceptionFilter`, a TurboFilter, logs the same event at the same level, with the types and the frames only.
+- Why: each one is a few lines, and none hides a failure: a broken connection stays visible.
 - Limits:
   - Hibernate can no longer log the slow queries: use the tools of the database.
   - HikariCP quotes `getMessage()` as text in a few events, when it opens, validates or configures a connection. They are left as they are: no statement of the application is running then.
-  - An `Error` in another thread or executor added later, or thrown while logging another one, is not covered.
 - Also: `SqlErrorMessageFilter` now denies an exception given as an argument or without any message, and no longer reports as errors the warnings that Hibernate could not read or clear. `StackTraces` also gives the types of the causes of the suppressed exceptions.
-- Proof: `HikariExceptionLogTest`, `SlowQueryLogTest`, `NotificationExecutorTest`, `SqlErrorLogTest`, `StackTracesTest`, `NoPatientPiiInLogsGuardTest#aSuppressedExceptionLogsNoPatientData`, on H2 and on MySQL 8.4.6. Bugs planted on purpose, one at a time: 13, each caught by one of these tests or by `DemoClinicCleanupServiceTest`.
+- Proof: `HikariExceptionLogTest`, `SlowQueryLogTest`, `SqlErrorLogTest`, `StackTracesTest`, `NoPatientPiiInLogsGuardTest#aSuppressedExceptionLogsNoPatientData`, on H2 and on MySQL 8.4.6. Bugs planted on purpose, one at a time: 13, each caught by one of these tests or by `DemoClinicCleanupServiceTest`.
+
+## 2026-12-31 — An Error is never swallowed
+
+- Question: what to do with an `Error` (`OutOfMemoryError`, `StackOverflowError`...) in the notifications and the scheduled tasks? This replaces a first version of the same day, which caught it, logged it and went on.
+- Rule, set by Arpan: never swallow an `Error`. The JVM may be in an inconsistent state, and reliability comes first. An exception is still logged without its message, and the other recipients are still notified.
+- Options, to log it only once:
+  - A / log it in `OfferNotificationListener`, throw it again, and mark it so that the handler skips it.
+  - B / do not catch it: it is logged only where it stops.
+- Measurement: with the `Error` thrown again and nothing else changed, two leaks. The JVM prints its message on the standard error stream. When a notification is submitted, Spring stops the `Error` after the commit and logs the whole event: name, email and claim link of the patient.
+- Choice: B.
+  - In any thread, `UncaughtErrorConfig` logs it: a default handler for the JVM, installed at startup. The notification executor has no thread factory or decorator of its own, so its threads use that handler.
+  - After the commit, Spring logs it, and `FrameworkExceptionFilter` (previously for HikariCP only) removes the messages.
+  - In a scheduled task, `ScheduledTaskErrorConfig` logs it, then throws it again. The executor keeps it in a `Future`, so no other handler sees it.
+- Why B: there is no state to maintain, and the JVM can throw the same `OutOfMemoryError` instance several times, so a mark on it could hide a later one. The channel (SMS, email) is no longer in the log, but the stack trace shows which sender failed.
+- Consequences, accepted with the rule:
+  - A scheduled task that throws an `Error` does not run again until the application restarts, while the rest of the application goes on. For the expiration task, the offers are no longer expired by it and the next waves are no longer sent.
+  - When the submission fails, the next notifications of the same cancellation are not sent, although their offers exist.
+- Limits:
+  - An `Error` in a request does not go up to the thread: Spring stops it after the commit, and `GlobalExceptionHandler` answers 500 otherwise. Both log it without its message.
+  - The JVM itself is not stopped. The others are listed in `verify-creneaulibre`.
+- Proof: `NotificationExecutorTest`, `UncaughtErrorLogTest`, `ScheduledTaskErrorTest`, `CancelNotificationTest#anErrorOfTheExecutorIsLoggedOnceWithoutAnyPatientData`, on H2 and on MySQL 8.4.6.

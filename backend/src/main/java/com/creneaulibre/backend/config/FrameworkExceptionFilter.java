@@ -8,20 +8,28 @@ import org.slf4j.Marker;
 import org.slf4j.helpers.MessageFormatter;
 
 /**
- * Removes the messages of the exceptions that HikariCP logs, such as the SQLException of the query that was running when
- * a connection broke (WARN): they can quote patient data. Registered in logback-spring.xml.
+ * Removes the messages of the exceptions that these loggers log themselves, since they can quote patient data.
+ * Registered in logback-spring.xml.
+ *
+ * <ul>
+ * <li>HikariCP: the SQLException of the query that was running when a connection broke (WARN).
+ * <li>The transaction callbacks of Spring: an Error of a listener called after the commit, such as
+ * OfferNotificationListener. Spring stops it there, and its message quotes the whole event: contact details and links.
+ * </ul>
  *
  * <p>The event is replaced with the same one, at the same level, where {@link StackTraces#withoutMessages} stands for the
  * exception. The events without any exception are left as they are, including the few in which HikariCP quotes the
  * message of an exception as a mere text, when it opens or validates a connection.
  */
-public class HikariExceptionFilter extends TurboFilter {
+public class FrameworkExceptionFilter extends TurboFilter {
 
-    private static final String PACKAGE = "com.zaxxer.hikari.";
+    private static final String HIKARI = "com.zaxxer.hikari.";
+    private static final String TRANSACTION_CALLBACKS =
+            "org.springframework.transaction.support.TransactionSynchronizationUtils";
 
     @Override
     public FilterReply decide(Marker marker, Logger logger, Level level, String format, Object[] params, Throwable t) {
-        if (!logger.getName().startsWith(PACKAGE)) {
+        if (!logger.getName().startsWith(HIKARI) && !logger.getName().equals(TRANSACTION_CALLBACKS)) {
             return FilterReply.NEUTRAL;
         }
         Object[] values = params == null ? new Object[0] : params.clone();
