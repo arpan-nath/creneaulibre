@@ -259,7 +259,10 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
         void run() throws Exception;
     }
 
-    /** @return everything logged meanwhile by any logger, at TRACE level */
+    /**
+     * @return everything logged meanwhile by any logger, at TRACE level; the frameworks stop at INFO, as in production
+     *         (FrameworkLogLevelFloorFilter)
+     */
     private static List<String> capture(Scenario scenario) throws Exception {
         Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
         Logger application = (Logger) LoggerFactory.getLogger(APPLICATION);
@@ -291,10 +294,6 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
     }
 
     private static void assertNoneIn(List<String> logs, List<String> secrets) {
-        try (var w = new java.io.FileWriter("/tmp/leaks.txt", true)) {
-            w.write("=== " + StackWalker.getInstance().walk(f -> f.skip(1).findFirst()).get().getMethodName() + " total=" + logs.size() + "\n");
-            for (String l : logs) { var f = leaks(List.of(l), secrets); if (!f.isEmpty()) w.write("LEAK " + f + " :: " + l.replace("\n", " | ").substring(0, Math.min(l.length(), 400)) + "\n"); }
-        } catch (java.io.IOException e) { throw new RuntimeException(e); }
         assertThat(leaks(logs, secrets)).as("patient data found in the logs, by level and logger:%n%s",
                 describeLeaks(logs, secrets)).isEmpty();
     }

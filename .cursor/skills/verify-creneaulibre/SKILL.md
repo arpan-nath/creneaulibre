@@ -35,7 +35,7 @@ MySQL 8, required for anything that touches locks, transactions, queries or migr
 
 Without a local MySQL 8, rely on the CI job `backend-mysql` and say so in the PR.
 
-Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports (it fails if they are missing or empty):
+Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports of the **whole suite**. The script fails if they are missing or empty, if a test was skipped, or if there are fewer than 1000 tests:
 
 ```bash
 ./scripts/check-no-skipped-tests.sh surefire
@@ -48,7 +48,9 @@ Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the re
 ./scripts/check-no-skipped-tests.sh vitest
 ```
 
-The second command reads `frontend/coverage/vitest.json`, written by `npm test`.
+The second command reads `frontend/coverage/vitest.json`, written by `npm test`, and requires at least 350 tests.
+
+The minimums (defaults of the script, used by CI) catch tests that never reach the reports, for example excluded with `@Tag` and `excludedGroups`. They leave a margin, so a smaller loss goes unnoticed: compare the count with the previous one, and raise the minimums as the suites grow. Locally, `mvn test` keeps the reports of deleted or excluded classes: remove `backend/target/surefire-reports` first for an exact count. Lowering a minimum weakens a protection.
 
 ## CI jobs that must be green before merge
 
@@ -57,9 +59,9 @@ Defined in `.github/workflows/ci.yml`:
 | Job | Name in GitHub | Proves |
 | --- | --- | --- |
 | `guards` | Guards (No Disabled Tests) | no test is disabled, skipped or focused; no build skips them |
-| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped |
-| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped |
-| `frontend` | Frontend (Next.js) | tests, 0 skipped or todo, lint, types and build |
+| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 1000 tests |
+| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 1000 tests |
+| `frontend` | Frontend (Next.js) | tests, 0 skipped or todo, at least 350 tests, lint, types and build |
 
 GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31. Check the four jobs before merging.
 
@@ -68,6 +70,15 @@ GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31.
 - `CrossClinicIsolationGuardTest`, refusal tests: a route reaches another clinic. Fix the route, not the test.
 - `CrossClinicIsolationGuardTest#theSameRequestIsAcceptedFromTheVictimItself`: a new route needs a path variable or a body field that the test does not know. Add a real id to `victim()` or a valid value to `body()`.
 - `NoPatientPiiInLogsGuardTest`: a log contains patient data. Remove it from the log.
+- `FrameworkLogLevelFloorTest`: `logback-spring.xml` is not loaded, writes elsewhere than to the console, or no longer stops the DEBUG and TRACE events of the frameworks. Fix the configuration or `FrameworkLogLevelFloorFilter`.
+
+## What the log level floor does not cover
+
+At DEBUG and TRACE, frameworks log patient data (bound SQL values, request bodies). Setting a level on `org.hibernate` is not enough: a more specific logger, such as `LOGGING_LEVEL_ORG_HIBERNATE_ORM_JDBC_BIND=TRACE`, bypasses it. `FrameworkLogLevelFloorFilter`, a Logback TurboFilter registered in `logback-spring.xml`, runs before the level checks and denies DEBUG and TRACE for `org.hibernate`, `org.springframework`, `_org.springframework` and `org.apache`, whatever is configured. It does not cover:
+
+- **Other packages**: the JDBC driver, HikariCP or any new library follow the configured level. Add a package to the filter if it logs patient data.
+- **INFO and above**: a framework warning or error that quotes a value is still logged.
+- **What bypasses Logback or its configuration**: `spring.jpa.show-sql` prints to the console; `LOGGING_CONFIG` can load a file without the filter.
 
 ## What the cross-clinic guard does not cover
 

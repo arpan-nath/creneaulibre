@@ -44,3 +44,13 @@ One entry per choice settled by empirical research. Keep it short.
   - `main` has no branch protection: GitHub does not block a merge when a CI job is red.
 - Side effect: the new tests add Spring contexts, whose idle connection pools exceeded the 151 connections of MySQL. The test profile now releases idle connections (peak of 28 instead of 152); the maximum per pool is unchanged.
 - Proof: `./scripts/check-no-disabled-tests.sh`; `cd backend && mvn -B test`: 1117 tests, 0 failures, 0 skipped, on H2 and on MySQL 8.4.6; `cd frontend && npm test`: 386 tests passed.
+
+## 2026-12-31 — Framework logs: a filter, not only levels
+
+- Question: how to keep the DEBUG and TRACE logs of the frameworks, which contain patient data, out of the technical logs?
+- Options: A / INFO level on the parent loggers. B / A, plus a Logback TurboFilter that denies these events.
+- Measurement: with `org.hibernate.orm.jdbc.bind` set to TRACE, A logs the bound SQL values; B logs nothing.
+- Choice: B (`FrameworkLogLevelFloorFilter`), and logs on the console only: the previous configuration also wrote them to `/tmp/spring.log`.
+- Why: a level is only a default, which a more specific logger bypasses. The filter runs before the level checks.
+- Limits: other packages, events at INFO and above, `spring.jpa.show-sql`, and a configuration replaced with `LOGGING_CONFIG` are not covered (`verify-creneaulibre`).
+- Proof: `FrameworkLogLevelFloorTest`; without the filter, 10 of its 14 cases fail, including the one that runs a real query.
