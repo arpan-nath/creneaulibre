@@ -73,7 +73,7 @@ app:
     # Sert de repli pour les canaux sans fournisseur natif (Twilio pour les SMS, Resend pour les courriels).
     # Hors des profils dev et test, les deux canaux doivent être couverts et toutes les URL être en https:// :
     # sinon l'application refuse de démarrer. En dev et en test, http:// est accepté ; un canal non couvert est
-    # seulement journalisé, lien de réclamation compris.
+    # seulement journalisé, sans destinataire ni lien de réclamation.
     webhook-url: ${NOTIFICATION_WEBHOOK_URL:}
     # NOTIFICATION_ALLOW_LOG_FALLBACK : opt-in temporaire. false par défaut : hors dev et test, un canal sans
     # fournisseur refuse toujours le démarrage. true : ce canal est seulement journalisé, avec un avertissement.

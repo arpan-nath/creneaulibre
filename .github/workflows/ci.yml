@@ -7,6 +7,14 @@ on:
     branches: [main]
 
 jobs:
+  guards:
+    name: Guards (No Disabled Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse disabled tests and builds that skip them
+        run: ./scripts/check-no-disabled-tests.sh
+
   backend:
     name: Backend (Spring Boot — H2)
     runs-on: ubuntu-latest
