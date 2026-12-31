@@ -65,9 +65,13 @@ function javaStrings(source: string): Record<string, string> {
   );
 }
 
-// The file comes with the backend part: there is nothing to compare before.
-describe.runIf(existsSync(BACKEND_FILE))("ConsentTexts.java", () => {
+// The file comes with PR #17, which merges before this change.
+describe("ConsentTexts.java", () => {
   it("has the same version and texts", () => {
+    expect(
+      existsSync(BACKEND_FILE),
+      "backend ConsentTexts.java not found — merge PR #17 first",
+    ).toBe(true);
     expect(javaStrings(readFileSync(BACKEND_FILE, "utf8"))).toMatchObject({
       CURRENT_VERSION: VERSION,
       ...APPROVED,
