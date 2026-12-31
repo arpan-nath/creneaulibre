@@ -1,13 +1,15 @@
 package com.creneaulibre.backend.ratelimit;
 
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.function.Function;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
- * Requests allowed per minute and per client address. Each path has its own counter. The admin
- * routes are limited by AdminRateLimitFilter instead, in the security filters.
+ * Requests allowed per minute and per client address, or per token to unsubscribe. Each path has its own counter. The
+ * admin routes are limited by AdminRateLimitFilter instead, in the security filters.
  */
 @Configuration
 @ConditionalOnProperty(name = "app.rate-limit.enabled", matchIfMissing = true)
@@ -28,11 +30,17 @@ class RateLimitConfig implements WebMvcConfigurer {
         limit(registry, "/api/auth/demo", 15);
         limit(registry, "/api/public/invitations/{token}/accept", 15);
         limit(registry, "/api/public/offers/{token}/claim", 20);
-        limit(registry, "/api/public/unsubscribe/{token}", 20);
+        // Mail providers send the one-click requests of many patients from a few addresses.
+        limit(registry, "/api/public/unsubscribe/{token}", 20, RateLimitKeys.hashedPathVariable("token"));
     }
 
     private void limit(InterceptorRegistry registry, String pattern, int requestsPerMinute) {
-        registry.addInterceptor(new RateLimitInterceptor(limiter, pattern, requestsPerMinute))
+        limit(registry, pattern, requestsPerMinute, RateLimitKeys.CLIENT_ADDRESS);
+    }
+
+    private void limit(InterceptorRegistry registry, String pattern, int requestsPerMinute,
+            Function<HttpServletRequest, String> key) {
+        registry.addInterceptor(new RateLimitInterceptor(limiter, pattern, requestsPerMinute, key))
                 .addPathPatterns(pattern);
     }
 }

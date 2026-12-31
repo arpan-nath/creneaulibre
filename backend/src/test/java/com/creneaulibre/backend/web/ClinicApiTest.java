@@ -196,7 +196,7 @@ class ClinicApiTest extends ApiTestSupport {
 
         postAs(clinic.token(), path, "{}").andExpect(error(400, "VALIDATION_ERROR"));
         postAs(clinic.token(), path, template.formatted(clinic.serviceId(), "invalide", "\"EMAIL\""))
-                .andExpect(error(400, "VALIDATION_ERROR"));
+                .andExpect(error(400, "INVALID_CONTACT"));
         postAs(clinic.token(), path, template.formatted(clinic.serviceId(), "a@b.ca", "\"PIGEON\""))
                 .andExpect(error(400, "MALFORMED_REQUEST"));
         postAs(clinic.token(), path, template.formatted(clinic.serviceId(), "a@b.ca", "0"))
@@ -247,11 +247,12 @@ class ClinicApiTest extends ApiTestSupport {
 
     /** Whatever the channel: an unused phone number must be valid too. */
     @ParameterizedTest
-    @ValueSource(strings = {"abc", "555-0199", "+0123456789", "+1234567890123456", "( ) - ."})
+    @ValueSource(strings = {"abc", "555-0199", "+0123456789", "+1234567890123456", "( ) - .", "+15140550199",
+            "514/555-0199"})
     void rejectsAnInvalidPhone(String phone) throws Exception {
         for (String channel : List.of("SMS", "EMAIL", "BOTH")) {
             postAs(clinic.token(), clinic.path("/waitlist"), phoneBody(phone, channel))
-                    .andExpect(error(400, "VALIDATION_ERROR"))
+                    .andExpect(error(400, "INVALID_CONTACT"))
                     .andExpect(jsonPath("$.message", containsString("téléphone")));
         }
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries", Integer.class)).isZero();

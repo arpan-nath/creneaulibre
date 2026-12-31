@@ -72,10 +72,11 @@ public class WaitlistService {
 
     /**
      * Adds a patient whose consent is attested by the clinic, for each contact entered. An earlier opt-out of these
-     * contacts, in any clinic, still applies.
+     * contacts in the clinic still applies. That of an SMS in another clinic is not shown: see {@link ContactOptOuts}.
      */
     @Transactional
     public WaitlistEntryDto create(Long clinicId, CreateWaitlistEntryRequest request) {
+        ContactValidation.requireValid(request.patientEmail(), request.patientPhone());
         if (!request.attestsEveryContact()) {
             throw ApiException.consentRequired();
         }
@@ -127,7 +128,11 @@ public class WaitlistService {
             throw new ApiException(HttpStatus.CONFLICT, "CONTACT_NOT_PROVIDED",
                     "Cette inscription n'a pas de coordonnée pour ce canal.");
         }
-        if (status == ChannelConsentStatus.OPTED_OUT || optOuts.isOptedOut(channel, entry.contact(channel))) {
+        // Entries stored before the contacts were validated may hold anything.
+        ContactValidation.requireValid(channel, entry.contact(channel));
+        // Not the SMS opt-outs of the other clinics, which this refusal would reveal; they still block the messages.
+        if (status == ChannelConsentStatus.OPTED_OUT
+                || optOuts.isOptedOutInClinic(channel, clinicId, entry.contact(channel))) {
             throw new ApiException(HttpStatus.CONFLICT, "CHANNEL_OPTED_OUT",
                     "Ce patient s'est désinscrit de ce canal. Lui seul peut le réactiver.");
         }
@@ -140,7 +145,7 @@ public class WaitlistService {
     }
 
     private void recordAttestation(WaitlistEntry entry, ContactChannel channel, Instant now) {
-        entry.recordConsent(channel, ConsentSource.CLINIC_ATTESTED, ConsentTexts.CURRENT_VERSION,
+        entry.attestConsent(channel, ConsentTexts.CURRENT_VERSION,
                 signedInUser.find().map(User::getId).orElse(null), now);
     }
 

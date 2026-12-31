@@ -9,8 +9,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.creneaulibre.backend.consent.ContactOptOuts;
+import com.creneaulibre.backend.consent.OptOutSource;
 import com.creneaulibre.backend.domain.ConsentTexts;
-import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -134,6 +134,21 @@ class NativeProvidersTest {
         assertNothingLeaked(output);
     }
 
+    /** One character outside of GSM-7 more than doubles the price of the message. */
+    @ParameterizedTest
+    @CsvSource({
+            "Clinique Rosemont,             Nettoyage & détartrage",
+            "Santé Où-là,                   Première visite à domicile",
+            "Clinica Niño,                  Réévaluation (50 %)"})
+    void theSmsStaysInGsm7(String clinic, String service) {
+        responseStatus = 201;
+        withProviders(baseUrl, "", sender -> sender.send(notification(Channel.SMS, clinic, service)));
+
+        String text = form(received.getFirst().body()).get("Body");
+        assertThat(text).contains(clinic, service, CLAIM_URL);
+        assertThat(Gsm7.unsupported(text)).isEmpty();
+    }
+
     @Test
     void sendsAnEmailThroughResend(CapturedOutput output) {
         withProviders(baseUrl + "/", "", sender -> sender.send(notification(Channel.EMAIL)));
@@ -208,7 +223,7 @@ class NativeProvidersTest {
         responseBody = "{\"code\": 21610, \"message\": \"Attempt to send to unsubscribed recipient +15145550199\"}";
         withProviders(baseUrl, "", sender -> sender.send(notification(Channel.SMS)));
 
-        verify(optOuts).optOut(ContactChannel.SMS, "+15145550199");
+        verify(optOuts).optOutSms("+15145550199", OptOutSource.TWILIO_21610);
         assertThat(output).contains("21610", "entry 7");
         assertNothingLeaked(output);
     }
@@ -217,7 +232,7 @@ class NativeProvidersTest {
     void aFailureToRecordTheOptOutLeaksNothing(CapturedOutput output) {
         responseStatus = 400;
         responseBody = "{\"code\": 21610}";
-        doThrow(new IllegalStateException("+15145550199")).when(optOuts).optOut(any(), any());
+        doThrow(new IllegalStateException("+15145550199")).when(optOuts).optOutSms(any(), any());
         withProviders(baseUrl, "", sender ->
                 assertThatCode(() -> sender.send(notification(Channel.SMS))).doesNotThrowAnyException());
 
@@ -273,8 +288,12 @@ class NativeProvidersTest {
     }
 
     private static OfferNotification notification(Channel channel) {
+        return notification(channel, "Clinique Rosemont", "Nettoyage & détartrage");
+    }
+
+    private static OfferNotification notification(Channel channel, String clinicName, String serviceName) {
         return new OfferNotification(channel, channel == Channel.SMS ? "+15145550199" : "marie@example.com",
-                CLAIM_URL, "Marie Gagnon", "Clinique Rosemont", "Nettoyage & détartrage",
+                CLAIM_URL, "Marie Gagnon", clinicName, serviceName,
                 Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"), 7L,
                 channel == Channel.SMS ? null : UNSUBSCRIBE_URL, channel == Channel.SMS ? null : ONE_CLICK_URL);
     }

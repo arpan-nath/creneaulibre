@@ -48,6 +48,9 @@ class OfferEligibility {
      * Rules common to a cancellation and to the waves that follow it: WAITING for the same service of the same clinic,
      * never offered this slot, and notifiable on at least one of the chosen channels: consent, and no opt-out.
      *
+     * <p>Only the opt-outs written on the entry count. A patient who replied STOP to another clinic is deliberately not
+     * left out, as the clinic would notice it: the offer is created, and ConsentGatedNotificationSender blocks the SMS.
+     *
      * @param everOffered ids of the entries that already had an offer for this slot, whatever its status
      */
     static boolean accepts(Slot slot, Set<Long> everOffered, WaitlistEntry entry) {

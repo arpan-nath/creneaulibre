@@ -1,12 +1,14 @@
 package com.creneaulibre.backend.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -89,21 +91,69 @@ class WaitlistConsentApiTest extends ApiTestSupport {
                 """.formatted(owner.serviceId(), VERSION));
     }
 
-    /** Neither another clinic nor another spelling of the contact gets around an opt-out. */
+    /** Another spelling of the contact does not get around an opt-out of the same clinic. */
     @Test
     void addingAPatientAgainKeepsTheirOptOut() throws Exception {
         add(owner, body(EMAIL, PHONE, "BOTH", true, true)).andExpect(status().isCreated());
         jdbc.update("UPDATE waitlist_entries SET sms_opted_out_at = created_at, email_unsubscribed_at = created_at, "
                 + "status = 'CANCELLED', patient_phone = '514 555-0199'");
-        Session other = register("Clinique Laurier", "admin@laurier.ca");
 
-        for (Session clinic : List.of(owner, other)) {
-            add(clinic, body("Marie@Example.com", "514.555.0199", "BOTH", true, true)).andExpect(status().isCreated())
-                    .andExpect(jsonPath("$.smsStatus").value("OPTED_OUT"))
-                    .andExpect(jsonPath("$.emailStatus").value("OPTED_OUT"));
-        }
+        add(owner, body("Marie@Example.com", "514.555.0199", "BOTH", true, true)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.smsStatus").value("OPTED_OUT"))
+                .andExpect(jsonPath("$.emailStatus").value("OPTED_OUT"));
         add(owner, body("paul@example.com", "+15145550100", "BOTH", true, true)).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.smsStatus").value("OK")).andExpect(jsonPath("$.emailStatus").value("OK"));
+    }
+
+    /** The email may still be used by another clinic; the phone may not, but that clinic must not learn why. */
+    @Test
+    void anotherClinicDoesNotLearnAboutAnOptOut() throws Exception {
+        add(owner, body(EMAIL, PHONE, "BOTH", true, true)).andExpect(status().isCreated());
+        jdbc.update("UPDATE waitlist_entries SET sms_opted_out_at = created_at, email_unsubscribed_at = created_at");
+        Session other = register("Clinique Laurier", "admin@laurier.ca");
+
+        long added = createdId(add(other, body(EMAIL, PHONE, "BOTH", true, true))
+                .andExpect(jsonPath("$.smsStatus").value("OK")).andExpect(jsonPath("$.emailStatus").value("OK")));
+        jdbc.update("UPDATE waitlist_entries SET status = 'CANCELLED' WHERE id = ?", added);
+        createdId(postAs(null, "/api/public/clinics/clinique-laurier/waitlist",
+                body(EMAIL, PHONE, "BOTH", null, null).put("serviceId", other.serviceId()).put("consent", true)
+                        .toString()));
+
+        getAs(other.token(), other.path("/waitlist"))
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[*].smsStatus", contains("OK", "OK")))
+                .andExpect(jsonPath("$[*].emailStatus", contains("OK", "OK")));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries WHERE clinic_id = ? AND "
+                + "(sms_opted_out_at IS NOT NULL OR email_unsubscribed_at IS NOT NULL)", Integer.class,
+                other.clinicId())).isZero();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "marie@example.com,  514/555-0199, INVALID_CONTACT", "marie@example.com,  555-0199,     INVALID_CONTACT",
+            "marie@example.com,  +15140550199, INVALID_CONTACT", "marie@example.com,  +10145550199, INVALID_CONTACT",
+            "marie@example.com,  +1514555019,  INVALID_CONTACT", "not-an-email,       +15145550199, INVALID_CONTACT",
+            "a@b@example.com,    +15145550199, INVALID_CONTACT", "marie@example,      +15145550199, INVALID_CONTACT",
+            "marie@example..com, +15145550199, INVALID_CONTACT"})
+    void refusesAContactThatCannotBeNormalized(String email, String phone, String code) throws Exception {
+        for (String channel : List.of("BOTH", "EMAIL", "SMS")) {
+            add(owner, body(email, phone, channel, true, true)).andExpect(error(400, code));
+            // Whether or not the consent is attested.
+            add(owner, body(email, phone, channel, null, null)).andExpect(error(400, code));
+            postAs(null, "/api/public/clinics/clinique-rosemont/waitlist", body(email, phone, channel, null, null)
+                    .put("serviceId", owner.serviceId()).put("consent", true).toString())
+                    .andExpect(error(400, code));
+        }
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries", Integer.class)).isZero();
+    }
+
+    /** The limits of the columns: an endless contact is invalid, not a server error. */
+    @Test
+    void refusesAnEndlessContact() throws Exception {
+        add(owner, body(null, "5".repeat(10_000), "SMS", true, true)).andExpect(error(400, "INVALID_CONTACT"));
+        add(owner, body("x".repeat(250) + "@example.com", null, "EMAIL", true, true))
+                .andExpect(error(400, "INVALID_CONTACT"));
     }
 
     // Public form
@@ -220,14 +270,68 @@ class WaitlistConsentApiTest extends ApiTestSupport {
 
     @ParameterizedTest
     @CsvSource({"SMS, sms_opted_out_at", "EMAIL, email_unsubscribed_at"})
-    void refusesAContactOptedOutInAnotherEntry(String channel, String column) throws Exception {
-        Session other = register("Clinique Laurier", "admin@laurier.ca");
-        add(other, body("MARIE@example.com", PHONE, "BOTH", true, true)).andExpect(status().isCreated());
+    void refusesAContactOptedOutInAnotherEntryOfTheClinic(String channel, String column) throws Exception {
+        add(owner, body("MARIE@example.com", PHONE, "BOTH", true, true)).andExpect(status().isCreated());
         long id = withoutConsent();
         jdbc.update("UPDATE waitlist_entries SET " + column + " = created_at WHERE id <> ?", id);
 
         attest(owner, id, channel, "true").andExpect(error(409, "CHANNEL_OPTED_OUT"));
         assertUnchanged(id);
+    }
+
+    /** A refusal would reveal the opt-out to the other clinic. No SMS is sent anyway: see ConsentNotificationGuardTest. */
+    @ParameterizedTest
+    @CsvSource({"SMS, sms_opted_out_at", "EMAIL, email_unsubscribed_at"})
+    void anOptOutInAnotherClinicIsNotRevealed(String channel, String column) throws Exception {
+        Session other = register("Clinique Laurier", "admin@laurier.ca");
+        add(other, body(EMAIL, PHONE, "BOTH", true, true)).andExpect(status().isCreated());
+        long id = withoutConsent();
+        jdbc.update("UPDATE waitlist_entries SET " + column + " = created_at WHERE id <> ?", id);
+
+        attest(owner, id, channel, "true").andExpect(status().isOk())
+                .andExpect(jsonPath("$." + channel.toLowerCase(Locale.ROOT) + "Status").value("OK"));
+    }
+
+    /** Stored before the contacts were validated. */
+    @ParameterizedTest
+    @CsvSource({
+            "SMS,   patient_phone, 514/555-0199, INVALID_CONTACT", "SMS,   patient_phone, 555-0199,        INVALID_CONTACT",
+            "SMS,   patient_phone, +15140550199, INVALID_CONTACT",
+            "EMAIL, patient_email, not-an-email, INVALID_CONTACT", "EMAIL, patient_email, a@b@example.com, INVALID_CONTACT"})
+    void refusesAStoredContactThatCannotBeNormalized(String channel, String column, String contact, String code)
+            throws Exception {
+        long id = withoutConsent();
+        jdbc.update("UPDATE waitlist_entries SET " + column + " = ?", contact);
+
+        attest(owner, id, channel, "true").andExpect(error(400, code));
+        assertUnchanged(id);
+        attest(owner, id, channel.equals("SMS") ? "EMAIL" : "SMS", "true").andExpect(status().isOk());
+    }
+
+    /** The consent given by the patient is a better proof than what the clinic says. */
+    @ParameterizedTest
+    @CsvSource({"SMS, EMAIL", "EMAIL, SMS"})
+    void anAttestationKeepsTheConsentOfThePatient(String chosen, String other) throws Exception {
+        long id = createdId(join(chosen));
+        jdbc.update("UPDATE waitlist_entries SET consent_given_at = '2027-01-01 00:00:00', "
+                + "consent_text_version = 'v1-legacy', " + chosen + "_consent_at = '2027-01-01 00:00:00'");
+
+        attest(owner, id, chosen, "true").andExpect(status().isOk());
+        assertPatientConsent(id, chosen, null);
+        attest(owner, id, other, "true").andExpect(status().isOk())
+                .andExpect(jsonPath("$.smsStatus").value("OK")).andExpect(jsonPath("$.emailStatus").value("OK"));
+        assertPatientConsent(id, chosen, NOW);
+    }
+
+    private void assertPatientConsent(long id, String chosen, String attestedAt) {
+        String patient = "2027-01-01 00:00:00";
+        boolean sms = chosen.equals("SMS");
+        assertThat(consentOf(id))
+                .containsEntry("source", "PATIENT_FORM").containsEntry("version", "v1-legacy")
+                .containsEntry("given", patient)
+                .containsEntry("sms", sms ? patient : attestedAt).containsEntry("email", sms ? attestedAt : patient);
+        assertThat(jdbc.queryForMap("SELECT consent_recorded_by_user_id AS author FROM waitlist_entries"))
+                .containsEntry("author", null);
     }
 
     @ParameterizedTest

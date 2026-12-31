@@ -9,7 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.creneaulibre.backend.consent.ContactOptOuts;
-import com.creneaulibre.backend.domain.ContactChannel;
+import com.creneaulibre.backend.consent.OptOutSource;
 import com.creneaulibre.backend.notification.NotificationProperties.Resend;
 import com.creneaulibre.backend.notification.NotificationProperties.Twilio;
 import com.creneaulibre.backend.service.ApiException;
@@ -80,13 +80,13 @@ class TwilioWebhookServiceTest {
 
     private void accepts(TwilioWebhookService service, MockHttpServletRequest request) {
         assertThatCode(() -> service.receive(request)).doesNotThrowAnyException();
-        verify(optOuts, org.mockito.Mockito.atLeastOnce()).optOut(ContactChannel.SMS, "+15145550199");
+        verify(optOuts, org.mockito.Mockito.atLeastOnce()).optOutSms("+15145550199", OptOutSource.TWILIO_WEBHOOK);
     }
 
     private void refuses(TwilioWebhookService service, MockHttpServletRequest request) {
         org.mockito.Mockito.clearInvocations(optOuts);
         assertThatThrownBy(() -> service.receive(request)).isInstanceOf(ApiException.class);
-        verify(optOuts, org.mockito.Mockito.never()).optOut(any(), any());
+        verify(optOuts, org.mockito.Mockito.never()).optOutSms(any(), any());
     }
 
     private static MockHttpServletRequest request(String signedUrl) throws Exception {

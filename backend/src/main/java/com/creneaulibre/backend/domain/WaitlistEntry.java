@@ -53,7 +53,7 @@ public class WaitlistEntry {
 
     private Instant emailConsentAt;
 
-    /** Name of the {@link ConsentSource} of the last consent recorded. */
+    /** Name of the {@link ConsentSource} of the last consent recorded, except that PATIENT_FORM is never replaced. */
     @Column(length = 32)
     private String consentSource;
 
@@ -64,7 +64,10 @@ public class WaitlistEntry {
     /** User of the clinic who attested that consent; null for the public form, and once the user is deleted. */
     private Long consentRecordedByUserId;
 
-    /** Date of the STOP. The consent is kept, but no longer has any effect. */
+    /**
+     * Date of the STOP. The consent is kept, but no longer has any effect. Null does not mean that the number is not
+     * opted out: that of an entry of another clinic is not copied here, see ContactOptOuts.
+     */
     private Instant smsOptedOutAt;
 
     private Instant emailUnsubscribedAt;
@@ -120,18 +123,49 @@ public class WaitlistEntry {
         this.consentRecordedByUserId = recordedByUserId;
     }
 
-    /** Keeps the date of an earlier opt-out. The row must be locked, unless it is new. */
-    public void optOut(ContactChannel channel, Instant now) {
-        Instant at = now.truncatedTo(ChronoUnit.SECONDS);
+    /**
+     * Records the consent attested by the clinic. The consent that the patient gave in the public form is a better
+     * proof: its dates, its source and its wording are kept, and only a channel without any consent gets a date. The
+     * author of the attestation is then only in the audit log.
+     */
+    public void attestConsent(ContactChannel channel, String textVersion, Long recordedByUserId, Instant givenAt) {
+        if (!ConsentSource.PATIENT_FORM.name().equals(consentSource)) {
+            recordConsent(channel, ConsentSource.CLINIC_ATTESTED, textVersion, recordedByUserId, givenAt);
+            return;
+        }
+        Instant at = givenAt.truncatedTo(ChronoUnit.SECONDS);
         switch (channel) {
-            case SMS -> smsOptedOutAt = smsOptedOutAt == null ? at : smsOptedOutAt;
-            case EMAIL -> emailUnsubscribedAt = emailUnsubscribedAt == null ? at : emailUnsubscribedAt;
+            case SMS -> smsConsentAt = smsConsentAt == null ? at : smsConsentAt;
+            case EMAIL -> emailConsentAt = emailConsentAt == null ? at : emailConsentAt;
         }
     }
 
-    /** Only at the request of the patient (START). The row must be locked. */
-    public void clearSmsOptOut() {
+    /**
+     * Keeps the date of an earlier opt-out. The row must be locked, unless it is new.
+     *
+     * @return whether anything changed
+     */
+    public boolean optOut(ContactChannel channel, Instant now) {
+        Instant at = now.truncatedTo(ChronoUnit.SECONDS);
+        if ((channel == ContactChannel.SMS ? smsOptedOutAt : emailUnsubscribedAt) != null) {
+            return false;
+        }
+        switch (channel) {
+            case SMS -> smsOptedOutAt = at;
+            case EMAIL -> emailUnsubscribedAt = at;
+        }
+        return true;
+    }
+
+    /**
+     * Only at the request of the patient (START). The row must be locked.
+     *
+     * @return whether anything changed
+     */
+    public boolean clearSmsOptOut() {
+        boolean optedOut = smsOptedOutAt != null;
         this.smsOptedOutAt = null;
+        return optedOut;
     }
 
     /** Email or phone number as stored; may be null or blank. */
@@ -155,10 +189,11 @@ public class WaitlistEntry {
                 ? ChannelConsentStatus.OK : ChannelConsentStatus.NO_CONSENT;
     }
 
-    /** Whether the patient chose this channel and can be notified on it. */
+    /** Whether the patient chose this channel and can be notified on it. An invalid contact would never be used. */
     public boolean isNotifiableBy(ContactChannel channel) {
         return (notifyChannel == NotifyChannel.BOTH || notifyChannel.name().equals(channel.name()))
-                && consentStatus(channel) == ChannelConsentStatus.OK;
+                && consentStatus(channel) == ChannelConsentStatus.OK
+                && ContactNormalizer.normalize(channel, contact(channel)) != null;
     }
 
     /** Chosen channels on which the patient can really be notified; null if there is none. */

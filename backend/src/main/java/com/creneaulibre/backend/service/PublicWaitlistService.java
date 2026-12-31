@@ -53,6 +53,7 @@ public class PublicWaitlistService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public JoinWaitlistResponse join(String slug, JoinWaitlistRequest request) {
+        ContactValidation.requireValid(request.patientEmail(), request.patientPhone());
         Clinic clinic = findClinic(slug);
         var service = services.findByIdAndClinicIdForUpdate(request.serviceId(), clinic.getId())
                 .orElseThrow(() -> ApiException.notFound("Service introuvable."));
@@ -77,7 +78,8 @@ public class PublicWaitlistService {
         if (request.notifyChannel() != NotifyChannel.SMS) {
             recordConsent(entry, ContactChannel.EMAIL, now);
         }
-        // Anyone can type the contact of somebody else: this form never cancels an opt-out.
+        // Anyone can type the contact of somebody else: this form never cancels an opt-out. Those of the other clinics
+        // are not copied, but still block the SMS.
         optOuts.applyTo(entry, now);
         return JoinWaitlistResponse.from(entries.save(entry));
     }

@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.creneaulibre.backend.notification.TwilioSignatures;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,7 +50,7 @@ class TwilioWebhookApiTest extends ApiTestSupport {
 
     @ParameterizedTest
     @ValueSource(strings = {"STOP", " stop\n", "ARRET", "ARRÊT", "arrêt", "arre\u0302t", "Unsubscribe", "END", "quit",
-            "CANCEL", "StopAll"})
+            "CANCEL", "StopAll", "REVOKE", "revoke", "OPTOUT", " OptOut "})
     void anOptOutKeywordAppliesToTheNumberInAllTheClinics(String keyword, CapturedOutput output) throws Exception {
         receive(PHONE, keyword).andExpect(status().isOk())
                 .andExpect(content().contentType("text/xml;charset=UTF-8"))
@@ -73,7 +74,7 @@ class TwilioWebhookApiTest extends ApiTestSupport {
     }
 
     @ParameterizedTest
-    @CsvSource({"START", "unstop", "' Start '"})
+    @CsvSource({"START", "unstop", "' Start '", "YES", "yes"})
     void anOptInKeywordOnlyClearsTheSmsOptOutOfTheNumber(String keyword) throws Exception {
         jdbc.update("UPDATE waitlist_entries SET sms_opted_out_at = created_at, email_unsubscribed_at = created_at");
 
@@ -85,11 +86,90 @@ class TwilioWebhookApiTest extends ApiTestSupport {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "Merci", "please do not STOP", "STOPPER", "HELP"})
+    @ValueSource(strings = {"", "Merci", "please do not STOP", "STOPPER", "HELP", "YES please", "OPT OUT"})
     void anyOtherMessageChangesNothing(String body) throws Exception {
         receive(PHONE, body).andExpect(status().isOk()).andExpect(content().string("<Response></Response>"));
 
         assertThat(optedOut()).isEmpty();
+    }
+
+    /** With Advanced Opt-Out, Twilio says what the keyword means, including those that a clinic customized. */
+    @ParameterizedTest
+    @CsvSource({"STOP, Adios", "stop, Adios", "STOP, START", "STOP, ''"})
+    void theOptOutTypeStopOptsOutWhateverTheText(String type, String body) throws Exception {
+        receive(PHONE, body, type).andExpect(status().isOk()).andExpect(content().string("<Response></Response>"));
+
+        assertThat(optedOut()).containsExactly("Marie", "Marie");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"START, Hola", "Start, STOP"})
+    void theOptOutTypeStartOptsInWhateverTheText(String type, String body) throws Exception {
+        jdbc.update("UPDATE waitlist_entries SET sms_opted_out_at = created_at");
+
+        receive(PHONE, body, type).andExpect(status().isOk()).andExpect(content().string("<Response></Response>"));
+
+        assertThat(optedOut()).containsExactly("Paul");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HELP", "INFO", "STOP", "START"})
+    void theOptOutTypeHelpChangesNothing(String body) throws Exception {
+        jdbc.update("UPDATE waitlist_entries SET sms_opted_out_at = created_at WHERE clinic_id = ?",
+                rosemont.clinicId());
+
+        receive(PHONE, body, "HELP").andExpect(status().isOk())
+                .andExpect(content().string("<Response></Response>"));
+
+        assertThat(optedOut()).containsExactly("Marie");
+    }
+
+    /** Without Advanced Opt-Out, or if Twilio ever adds a value. */
+    @ParameterizedTest
+    @ValueSource(strings = {"", "OTHER"})
+    void anUnknownOptOutTypeFallsBackToTheKeyword(String type) throws Exception {
+        receive(PHONE, "STOP", type).andExpect(status().isOk());
+
+        assertThat(optedOut()).containsExactly("Marie", "Marie");
+    }
+
+    @Test
+    void recordsAnAuditLogWithoutPersonalDataForEachEntry() throws Exception {
+        List<Long> marie = jdbc.queryForList("SELECT id FROM waitlist_entries WHERE patient_name = 'Marie'", Long.class);
+
+        for (String[] event : new String[][] {
+                {"STOP", "WAITLIST_SMS_OPTED_OUT"}, {"START", "WAITLIST_SMS_OPTED_IN"},
+                {"ARRET", "WAITLIST_SMS_OPTED_OUT"}, {"YES", "WAITLIST_SMS_OPTED_IN"}}) {
+            jdbc.update("DELETE FROM audit_logs");
+            // Twilio may send the same keyword twice: only the first one changes something.
+            receive(PHONE, event[0]).andExpect(status().isOk());
+            receive(PHONE, event[0]).andExpect(status().isOk());
+
+            assertOptOutAudit(jdbc, event[1], "TWILIO_WEBHOOK", "SMS", marie);
+            assertThat(allAuditLogs(jdbc)).doesNotContainIgnoringCase("marie").doesNotContain("5550199", "@");
+        }
+    }
+
+    /** A number that is on no list is none of our business: not even its existence is logged. */
+    @ParameterizedTest
+    @ValueSource(strings = {"STOP", "START"})
+    void aKeywordOfAnUnknownNumberIsNotLogged(String keyword, CapturedOutput output) throws Exception {
+        jdbc.update("DELETE FROM audit_logs");
+        String before = output.getAll();
+
+        receive("+15145559999", keyword).andExpect(status().isOk());
+
+        assertThat(output.getAll()).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs", Integer.class)).isZero();
+    }
+
+    @Test
+    void aKeywordOfAKnownNumberIsLoggedWithoutPersonalData(CapturedOutput output) throws Exception {
+        receive(PHONE, "STOP").andExpect(status().isOk());
+        receive(PHONE, "START").andExpect(status().isOk());
+
+        assertThat(output).contains("SMS opt-out received", "SMS opt-in received")
+                .doesNotContain(PHONE, "5550199", "Marie");
     }
 
     @Test
@@ -134,6 +214,13 @@ class TwilioWebhookApiTest extends ApiTestSupport {
         mockMvc.perform(get(PATH)).andExpect(error(401, "UNAUTHORIZED"));
     }
 
+    private ResultActions receive(String from, String body, String optOutType) throws Exception {
+        String signature = TwilioSignatures.sign(TOKEN, "http://localhost" + PATH,
+                Map.of("From", from, "Body", body, "OptOutType", optOutType));
+        return mockMvc.perform(request(from, body).param("OptOutType", optOutType)
+                .header("X-Twilio-Signature", signature));
+    }
+
     private ResultActions receive(String from, String body) throws Exception {
         String signature = TwilioSignatures.sign(TOKEN, "http://localhost" + PATH, Map.of("From", from, "Body", body));
         return mockMvc.perform(request(from, body).header("X-Twilio-Signature", signature));
@@ -143,7 +230,7 @@ class TwilioWebhookApiTest extends ApiTestSupport {
         return post(PATH).contentType(MediaType.APPLICATION_FORM_URLENCODED).param("From", from).param("Body", body);
     }
 
-    private java.util.List<String> optedOut() {
+    private List<String> optedOut() {
         return jdbc.queryForList(
                 "SELECT patient_name FROM waitlist_entries WHERE sms_opted_out_at IS NOT NULL ORDER BY id", String.class);
     }

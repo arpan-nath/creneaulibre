@@ -2,14 +2,14 @@ package com.creneaulibre.backend.web;
 
 import static com.creneaulibre.backend.FixedClockConfig.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.creneaulibre.backend.consent.ContactOptOuts;
-import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.notification.ConsentGatedNotificationSender;
 import com.creneaulibre.backend.notification.OfferNotification;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
+import com.creneaulibre.backend.notification.TwilioSignatures;
 import com.creneaulibre.backend.service.OfferExpirationService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,6 +21,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -31,12 +32,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.task.TaskExecutor;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -108,9 +111,6 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
 
     @Autowired
     private ConsentGatedNotificationSender gate;
-
-    @Autowired
-    private ContactOptOuts optOuts;
 
     @Autowired
     private OfferExpirationService expiration;
@@ -204,8 +204,8 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         cancel(bookedSlot(), 1);
         assertThat(delayed).hasSize(2);
 
-        optOuts.optOut(ContactChannel.SMS, phone(1));
-        optOuts.optOut(ContactChannel.EMAIL, email(1));
+        stop(phone(1));
+        unsubscribeFrom(clinic, "marie");
         delayed.forEach(Runnable::run);
 
         assertThat(RECIPIENTS).isEmpty();
@@ -241,19 +241,125 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
                 .doesNotContain(phone(1), email(1), "marie", "/claim/", "/unsubscribe/");
     }
 
-    /** Opt-outs are about a person, not about an entry: those of all the clinics count, however they were typed. */
+    /** Opt-outs are about a person, not about an entry, however the contact was typed. */
     @ParameterizedTest
     @EnumSource(Channel.class)
-    void theGateRefusesAContactOptedOutInAnotherEntry(Channel channel) throws Exception {
+    void theGateRefusesAContactOptedOutInAnotherEntryOfTheClinic(Channel channel) throws Exception {
         long id = add("marie", "BOTH");
-        clinic = register("Clinique Laurier", "admin@laurier.ca");
-        long elsewhere = add("marie", "BOTH");
-        jdbc.update("UPDATE waitlist_entries SET patient_phone = '(514) 555-0101', patient_email = 'P1@Example.COM', "
-                + "sms_opted_out_at = created_at, email_unsubscribed_at = created_at WHERE id = ?", elsewhere);
+        patients = 0;
+        optOutWithAnotherSpelling(add("marie", "BOTH"));
 
         gate.send(notification(channel, id, contact(channel, 1)));
 
         assertThat(RECIPIENTS).isEmpty();
+    }
+
+    /** All the clinics share the phone number that receives the STOP; an unsubscribe link is about one clinic. */
+    @Test
+    void anOptOutInAnotherClinicOnlyBlocksTheSms() throws Exception {
+        long id = add("marie", "BOTH");
+        clinic = register("Clinique Laurier", "admin@laurier.ca");
+        patients = 0;
+        optOutWithAnotherSpelling(add("marie", "BOTH"));
+
+        gate.send(notification(Channel.SMS, id, phone(1)));
+        assertThat(RECIPIENTS).isEmpty();
+
+        gate.send(notification(Channel.EMAIL, id, email(1)));
+        assertThat(RECIPIENTS).containsExactly(email(1));
+    }
+
+    private void optOutWithAnotherSpelling(long id) {
+        set(id, "patient_phone = '(514) 555-0101', patient_email = 'P1@Example.COM', "
+                + "sms_opted_out_at = created_at, email_unsubscribed_at = created_at");
+    }
+
+    /** From the link of clinic A to the messages of both clinics, for the entries of before and after. */
+    @Test
+    void unsubscribingFromOneClinicDoesNotStopTheEmailsOfAnother() throws Exception {
+        Session rosemont = clinic;
+        Session laurier = register("Clinique Laurier", "admin@laurier.ca");
+        addMarieTo(rosemont, "EMAIL");
+        addMarieTo(laurier, "EMAIL");
+
+        unsubscribeFrom(rosemont, "marie");
+        addMarieTo(rosemont, "EMAIL");
+        addMarieTo(laurier, "EMAIL");
+
+        clinic = rosemont;
+        cancel(bookedSlot(), 0);
+        for (long id : idsIn(rosemont)) {
+            gate.send(notification(Channel.EMAIL, id, email(1)));
+        }
+        assertThat(RECIPIENTS).isEmpty();
+        clinic = laurier;
+        cancel(bookedSlot(), 2);
+        assertThat(RECIPIENTS).containsExactly(email(1), email(1));
+    }
+
+    @Test
+    void aStopBlocksTheSmsOfAllTheClinics() throws Exception {
+        Session rosemont = clinic;
+        Session laurier = register("Clinique Laurier", "admin@laurier.ca");
+        addMarieTo(rosemont, "SMS");
+        addMarieTo(laurier, "SMS");
+
+        stop(phone(1));
+        addMarieTo(rosemont, "SMS");
+        addMarieTo(laurier, "SMS");
+
+        for (Session session : List.of(rosemont, laurier)) {
+            clinic = session;
+            postAs(clinic.token(), clinic.path("/slots/" + bookedSlot() + "/cancel"), null).andExpect(status().isOk());
+            for (long id : idsIn(session)) {
+                gate.send(notification(Channel.SMS, id, phone(1)));
+            }
+        }
+        assertThat(RECIPIENTS).isEmpty();
+    }
+
+    /** Clinic B sees an ordinary patient, everywhere, but the patient receives nothing. */
+    @Test
+    void aStopInAnotherClinicIsAppliedWithoutBeingRevealed() throws Exception {
+        addMarieTo(clinic, "SMS");
+        stop(phone(1));
+        clinic = register("Clinique Laurier", "admin@laurier.ca");
+
+        String created = postAs(clinic.token(), clinic.path("/waitlist"), entry(clinic, "marie", "SMS", 1))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.smsStatus").value("OK"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(created).doesNotContain("OPTED_OUT");
+        getAs(clinic.token(), clinic.path("/waitlist")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].smsStatus").value("OK"));
+        long slot = bookedSlot();
+        getAs(clinic.token(), clinic.path("/slots/" + slot + "/cancel-preview")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalEligible").value(1));
+        cancel(slot, 1);
+
+        assertThat(RECIPIENTS).isEmpty();
+
+        // A new STOP is about the entry of clinic B too, which then sees it.
+        stop(phone(1));
+        getAs(clinic.token(), clinic.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OPTED_OUT"));
+    }
+
+    /** Such a contact cannot be compared with the opt-outs, even if it is the one of the entry. */
+    @ParameterizedTest
+    @CsvSource({"SMS, patient_phone, 514/555-0199", "SMS, patient_phone, +15140550199",
+            "SMS, patient_phone, +1514555019", "EMAIL, patient_email, not-an-email",
+            "EMAIL, patient_email, a@b@example.com"})
+    void refusesAContactThatCannotBeNormalized(Channel channel, String column, String contact, CapturedOutput output)
+            throws Exception {
+        long id = add("marie", channel.name());
+        jdbc.update("UPDATE waitlist_entries SET " + column + " = ?", contact);
+
+        gate.send(notification(channel, id, contact));
+        assertThat(output).contains("entry " + id + ", channel " + channel);
+        // The patient keeps their turn, since they cannot be reached.
+        cancel(bookedSlot(), 0);
+
+        assertThat(RECIPIENTS).isEmpty();
+        assertThat(output).doesNotContain(contact, "marie");
     }
 
     /** The consent was given for another contact, or cannot be checked. */
@@ -284,15 +390,55 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         add("marie", "SMS");
         twilioError = "{\"code\": 21610, \"message\": \"Attempt to send to unsubscribed recipient " + phone(1) + "\"}";
 
-        cancel(bookedSlot(), 1);
+        long slot = bookedSlot();
+        jdbc.update("DELETE FROM audit_logs");
+        cancel(slot, 1);
 
         assertThat(RECIPIENTS).containsExactly(phone(1));
+        assertThat(jdbc.update("DELETE FROM audit_logs WHERE action = 'SLOT_CANCELLED'")).isEqualTo(1);
+        assertOptOutAudit(jdbc, "WAITLIST_SMS_CARRIER_OPT_OUT_21610", "TWILIO_21610", "SMS",
+                jdbc.queryForList("SELECT id FROM waitlist_entries", Long.class));
+        assertThat(allAuditLogs(jdbc)).doesNotContain("555010", "@", "marie");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries WHERE sms_opted_out_at IS NOT NULL "
                 + "AND email_unsubscribed_at IS NULL", Integer.class)).isEqualTo(2);
         clinic = other;
         cancel(bookedSlot(), 0);
         assertThat(RECIPIENTS).hasSize(1);
         assertThat(output).contains("21610").doesNotContain(phone(1), "unsubscribed recipient");
+    }
+
+    /** The four events, as the owner of the clinic reads them. */
+    @Test
+    void theOwnerReadsEachOptOutAndOptInInTheAuditLog() throws Exception {
+        long id = add("marie", "BOTH");
+        long slot = bookedSlot();
+        String token = jdbc.queryForObject("SELECT unsubscribe_token FROM waitlist_entries", String.class);
+        Session other = register("Clinique Laurier", "admin@laurier.ca");
+
+        reply(phone(1), "STOP");
+        reply(phone(1), "START");
+        twilioError = "{\"code\": 21610}";
+        cancel(slot, 1);
+        unsubscribeFrom(clinic, "marie");
+
+        assertAuditLog(id, "WAITLIST_SMS_OPTED_OUT", "TWILIO_WEBHOOK", "SMS", token);
+        assertAuditLog(id, "WAITLIST_SMS_OPTED_IN", "TWILIO_WEBHOOK", "SMS", token);
+        assertAuditLog(id, "WAITLIST_SMS_CARRIER_OPT_OUT_21610", "TWILIO_21610", "SMS", token);
+        assertAuditLog(id, "WAITLIST_EMAIL_UNSUBSCRIBED", "PUBLIC_UNSUBSCRIBE", "EMAIL", token);
+        getAs(other.token(), "/api/v1/audit-logs").andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+    }
+
+    /** The whole log is compared, so that it cannot hold anything about the patient. */
+    private void assertAuditLog(long entryId, String action, String source, String channel, String token)
+            throws Exception {
+        JsonNode page = read(getAs(clinic.token(), "/api/v1/audit-logs?action=" + action).andExpect(status().isOk()));
+        assertThat(page.get("items")).singleElement().satisfies(log -> assertThat(log).isEqualTo(json.readTree("""
+                {"id": %s, "action": "%s", "entityType": "WAITLIST_ENTRY", "entityId": %d, "actorUserId": null,
+                 "actorEmail": null, "actorRole": null, "metadata": {"source": "%s", "channel": "%s"},
+                 "createdAt": "2027-01-15T12:00:00Z"}
+                """.formatted(log.get("id"), action, entryId, source, channel))));
+        assertThat(page.toString()).doesNotContain(phone(1), email(1), "marie", token);
     }
 
     /** Seven patients who chose both channels, except the last one. */
@@ -313,6 +459,36 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
 
     private void set(long id, String assignments) {
         jdbc.update("UPDATE waitlist_entries SET " + assignments + " WHERE id = ?", id);
+    }
+
+    private List<Long> idsIn(Session session) {
+        return jdbc.queryForList("SELECT id FROM waitlist_entries WHERE clinic_id = ?", Long.class,
+                session.clinicId());
+    }
+
+    /** With the contacts phone(1) and email(1), whatever the clinic. */
+    private void addMarieTo(Session session, String channel) throws Exception {
+        createdId(postAs(session.token(), session.path("/waitlist"), entry(session, "marie", channel, 1)));
+    }
+
+    /** The STOP reply of a patient, forwarded and signed by Twilio. */
+    private void stop(String phone) throws Exception {
+        reply(phone, "STOP");
+    }
+
+    private void reply(String phone, String keyword) throws Exception {
+        String path = "/api/webhooks/twilio/sms";
+        mockMvc.perform(post(path).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("From", phone).param("Body", keyword)
+                .header("X-Twilio-Signature", TwilioSignatures.sign("twilio-secret", "http://localhost" + path,
+                        Map.of("From", phone, "Body", keyword)))).andExpect(status().isOk());
+    }
+
+    /** The link in the emails that this clinic sends to a patient. */
+    private void unsubscribeFrom(Session session, String patientName) throws Exception {
+        String token = jdbc.queryForList("SELECT unsubscribe_token FROM waitlist_entries WHERE clinic_id = ? "
+                + "AND patient_name = ? ORDER BY id", String.class, session.clinicId(), patientName).getFirst();
+        postAs(null, "/api/public/unsubscribe/" + token, null).andExpect(status().isOk());
     }
 
     private static String phone(int patient) {
@@ -338,10 +514,14 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
     /** The first patient added has the contacts phone(1) and email(1), and so on. */
     private long add(String name, String channel) throws Exception {
         patients++;
-        return createdId(postAs(clinic.token(), clinic.path("/waitlist"), """
+        return createdId(postAs(clinic.token(), clinic.path("/waitlist"), entry(clinic, name, channel, patients)));
+    }
+
+    private static String entry(Session session, String name, String channel, int patient) {
+        return """
                 {"serviceId": %d, "patientName": "%s", "patientEmail": "%s", "patientPhone": "%s",
                  "notifyChannel": "%s", "smsConsentAttested": true, "emailConsentAttested": true}
-                """.formatted(clinic.serviceId(), name, email(patients), phone(patients), channel)));
+                """.formatted(session.serviceId(), name, email(patient), phone(patient), channel);
     }
 
     private long bookedSlot() throws Exception {

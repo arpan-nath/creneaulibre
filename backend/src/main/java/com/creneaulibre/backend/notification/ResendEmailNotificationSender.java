@@ -30,23 +30,9 @@ class ResendEmailNotificationSender implements NotificationSender {
 
     @Override
     public void send(OfferNotification notification) {
-        // Un objet de courriel tient sur une ligne, contrairement à un nom de clinique saisi librement.
-        String subject = "Un créneau s'est libéré – %s".formatted(notification.clinicName()).replaceAll("\\s+", " ");
-        String text = """
-                Bonjour %s,
-
-                Un créneau s'est libéré à %s pour « %s ».
-                Premier arrivé, premier servi. Pour le réserver :
-
-                %s
-
-                --
-                %s
-                %s
-                %s
-                """.formatted(notification.patientName(), notification.clinicName(), notification.serviceName(),
-                notification.claimUrl(), ConsentTexts.EMAIL_UNSUBSCRIBE_NOTICE_FR,
-                ConsentTexts.EMAIL_UNSUBSCRIBE_NOTICE_EN, notification.unsubscribeUrl());
+        String subject = ConsentTexts.offerEmailSubject(notification.clinicName());
+        String text = ConsentTexts.offerEmail(notification.patientName(), notification.clinicName(),
+                notification.serviceName(), notification.claimUrl(), notification.unsubscribeUrl());
         // One-click unsubscription from mail software (RFC 8058).
         Map<String, String> unsubscribe = Map.of(
                 "List-Unsubscribe", "<" + notification.oneClickUnsubscribeUrl() + ">",

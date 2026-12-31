@@ -129,26 +129,37 @@ class PublicWaitlistApiTest extends ApiTestSupport {
             "EMAIL, '  ', +15145550199, courriel",
             "SMS, marie@example.com, null, téléphone",
             "SMS, marie@example.com, '  ', téléphone",
-            "SMS, marie@example.com, ( ) - ., téléphone",
             "BOTH, marie@example.com, null, téléphone",
-            "BOTH, null, +15145550199, courriel",
-            "EMAIL, pas-un-courriel, null, courriel",
-            "SMS, a@b, +15145550199, courriel",
-            "SMS, null, abc, téléphone",
-            "SMS, null, 555-0199, téléphone",
-            "SMS, null, +0123456789, téléphone",
-            "SMS, null, +1234567890123456, téléphone",
-            "EMAIL, marie@example.com, abc, téléphone",
-            "SMS, null, 123456789012345678901234567890123, 32 caractères"})
-    void validatesTheContactDetails(String channel, String email, String phone, String expected) throws Exception {
+            "BOTH, null, +15145550199, courriel"})
+    void requiresTheContactsOfTheChannel(String channel, String email, String phone, String expected)
+            throws Exception {
         join(body(email, phone, channel)).andExpect(error(400, "VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.message", containsString(expected)));
+    }
+
+    /** Even for a contact that the chosen channel does not use. */
+    @ParameterizedTest
+    @CsvSource(nullValues = "null", value = {
+            "EMAIL, pas-un-courriel, null, INVALID_CONTACT",
+            "SMS, a@b, +15145550199, INVALID_CONTACT",
+            "SMS, marie@example.com, ( ) - ., INVALID_CONTACT",
+            "SMS, null, abc, INVALID_CONTACT",
+            "SMS, null, 555-0199, INVALID_CONTACT",
+            "SMS, null, 514/555-0199, INVALID_CONTACT",
+            "SMS, null, +15140550199, INVALID_CONTACT",
+            "SMS, null, +0123456789, INVALID_CONTACT",
+            "SMS, null, +1234567890123456, INVALID_CONTACT",
+            "EMAIL, marie@example.com, abc, INVALID_CONTACT",
+            "SMS, null, 123456789012345678901234567890123, INVALID_CONTACT"})
+    void refusesInvalidContacts(String channel, String email, String phone, String code) throws Exception {
+        join(body(email, phone, channel)).andExpect(error(400, code));
+        assertThat(countEntries()).isZero();
     }
 
     @Test
     void validatesTheLengths() throws Exception {
         join(body().put("patientName", "x".repeat(151))).andExpect(error(400, "VALIDATION_ERROR"));
-        join(body().put("patientEmail", "x".repeat(250) + "@example.com")).andExpect(error(400, "VALIDATION_ERROR"));
+        join(body().put("patientEmail", "x".repeat(250) + "@example.com")).andExpect(error(400, "INVALID_CONTACT"));
     }
 
     @Test

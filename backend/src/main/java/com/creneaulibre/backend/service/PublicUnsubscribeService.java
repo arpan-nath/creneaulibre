@@ -24,10 +24,10 @@ public class PublicUnsubscribeService {
         return new UnsubscribeResponse(entry.getClinic().getName(), entry.getEmailUnsubscribedAt() != null);
     }
 
-    /** Unsubscribes the email of the entry in all the clinics. Can be repeated. */
+    /** Unsubscribes the email of the entry from its clinic, and no other: see {@link ContactOptOuts}. Can be repeated. */
     public UnsubscribeResponse unsubscribe(String token) {
         WaitlistEntry entry = find(token);
-        optOuts.unsubscribeEmailOf(entry.getId(), entry.getPatientEmail());
+        optOuts.unsubscribeEmailOf(entry.getId(), entry.getClinic().getId(), entry.getPatientEmail());
         return new UnsubscribeResponse(entry.getClinic().getName(), true);
     }
 

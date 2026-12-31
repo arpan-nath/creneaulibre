@@ -24,12 +24,13 @@ class PublicUnsubscribeApiTest extends ApiTestSupport {
     private JdbcTemplate jdbc;
 
     private Session rosemont;
+    private Session laurier;
 
     /** Marie waits in two clinics, with emails that only differ by their case, and Paul in one. */
     @BeforeEach
     void patients() throws Exception {
         rosemont = register("Clinique Rosemont", "admin@rosemont.ca");
-        Session laurier = register("Clinique Laurier", "admin@laurier.ca");
+        laurier = register("Clinique Laurier", "admin@laurier.ca");
         add(rosemont, "Marie", "\"marie@example.com\"", "EMAIL");
         add(laurier, "Marie", "\"Marie@Example.COM\"", "BOTH");
         add(laurier, "Paul", "\"paul@example.com\"", "EMAIL");
@@ -43,17 +44,52 @@ class PublicUnsubscribeApiTest extends ApiTestSupport {
         assertThat(unsubscribed()).isEmpty();
     }
 
+    /** Each clinic is a separate sender: the patient only leaves the one that sent the email. */
     @Test
-    void unsubscribesTheEmailInAllTheClinics(CapturedOutput output) throws Exception {
+    void onlyUnsubscribesTheEmailFromTheClinicOfTheLink(CapturedOutput output) throws Exception {
         String token = tokenOf("clinique-rosemont");
+        add(rosemont, "Marie again", "\" MARIE@example.com \"", "EMAIL");
 
         assertAnswer(postAs(null, path(token), null), true);
 
-        assertThat(unsubscribed()).containsExactly("Marie", "Marie");
+        assertThat(unsubscribed()).containsExactly("Marie", "Marie again");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries WHERE email_unsubscribed_at IS NOT NULL "
+                + "AND clinic_id <> ?", Integer.class, rosemont.clinicId())).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries WHERE sms_opted_out_at IS NOT NULL",
                 Integer.class)).isZero();
         assertAnswer(getAs(null, path(token)), true);
         assertThat(output).doesNotContainIgnoringCase("marie@example.com").doesNotContain(token);
+    }
+
+    @Test
+    void laterEntriesInheritTheUnsubscriptionInTheSameClinicOnly() throws Exception {
+        postAs(null, path(tokenOf("clinique-rosemont")), null).andExpect(status().isOk());
+        jdbc.update("UPDATE waitlist_entries SET status = 'CANCELLED'");
+
+        add(rosemont, "by-clinic-a", "\"Marie@example.com\"", "EMAIL");
+        add(laurier, "by-clinic-b", "\"Marie@example.com\"", "EMAIL");
+        jdbc.update("UPDATE waitlist_entries SET status = 'CANCELLED'");
+        join("clinique-rosemont", rosemont, "by-form-a");
+        join("clinique-laurier", laurier, "by-form-b");
+
+        assertThat(unsubscribed()).containsExactly("Marie", "by-clinic-a", "by-form-a");
+    }
+
+    @Test
+    void recordsAnAuditLogWithoutPersonalDataForEachEntry() throws Exception {
+        String token = tokenOf("clinique-rosemont");
+        add(rosemont, "Marie again", "\"marie@example.com\"", "EMAIL");
+        jdbc.update("DELETE FROM audit_logs");
+
+        // Even from the browser of a signed-in user, the author is the patient, who has no account.
+        postAs(laurier.token(), path(token), null).andExpect(status().isOk());
+        postAs(null, path(token), null).andExpect(status().isOk());
+
+        // The second request changed nothing.
+        assertOptOutAudit(jdbc, "WAITLIST_EMAIL_UNSUBSCRIBED", "PUBLIC_UNSUBSCRIBE", "EMAIL",
+                jdbc.queryForList("SELECT id FROM waitlist_entries WHERE clinic_id = ?", Long.class,
+                        rosemont.clinicId()));
+        assertThat(allAuditLogs(jdbc)).doesNotContainIgnoringCase("marie").doesNotContain(token, "5550199", "@");
     }
 
     @Test
@@ -110,6 +146,13 @@ class PublicUnsubscribeApiTest extends ApiTestSupport {
     private List<String> unsubscribed() {
         return jdbc.queryForList("SELECT patient_name FROM waitlist_entries WHERE email_unsubscribed_at IS NOT NULL "
                 + "ORDER BY id", String.class);
+    }
+
+    private void join(String slug, Session clinic, String name) throws Exception {
+        createdId(postAs(null, "/api/public/clinics/" + slug + "/waitlist", """
+                {"serviceId": %d, "patientName": "%s", "patientEmail": "marie@example.com", "notifyChannel": "EMAIL",
+                 "consent": true}
+                """.formatted(clinic.serviceId(), name)));
     }
 
     private void add(Session clinic, String name, String email, String channel) throws Exception {

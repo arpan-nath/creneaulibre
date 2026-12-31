@@ -3,6 +3,7 @@ package com.creneaulibre.backend.notification;
 import com.creneaulibre.backend.consent.ContactOptOuts;
 import com.creneaulibre.backend.domain.ChannelConsentStatus;
 import com.creneaulibre.backend.domain.ContactChannel;
+import com.creneaulibre.backend.domain.ContactNormalizer;
 import com.creneaulibre.backend.domain.WaitlistEntry;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import org.slf4j.Logger;
@@ -43,7 +44,7 @@ public class ConsentGatedNotificationSender {
     public void send(OfferNotification notification) {
         // The transaction ends before the call to the provider, which may be slow.
         if (!Boolean.TRUE.equals(freshRead.execute(status -> isAllowed(notification)))) {
-            log.warn("Message not sent, without consent or after an opt-out: entry {}, channel {}",
+            log.warn("Message not sent, without consent, after an opt-out or to an invalid contact: entry {}, channel {}",
                     notification.waitlistEntryId(), notification.channel());
             return;
         }
@@ -52,12 +53,15 @@ public class ConsentGatedNotificationSender {
 
     private boolean isAllowed(OfferNotification notification) {
         ContactChannel channel = notification.channel().contact();
+        // An invalid contact cannot be compared with the opt-outs.
         return notification.waitlistEntryId() != null
+                && ContactNormalizer.normalize(channel, notification.recipient()) != null
                 && entries.findById(notification.waitlistEntryId())
                         .filter(entry -> entry.consentStatus(channel) == ChannelConsentStatus.OK)
                         .filter(entry -> isContactOf(entry, channel, notification.recipient()))
-                        .isPresent()
-                && !optOuts.isOptedOut(channel, notification.recipient());
+                        .filter(entry -> !optOuts.isOptedOut(
+                                channel, entry.getClinic().getId(), notification.recipient()))
+                        .isPresent();
     }
 
     /** The consent only covers the contact for which it was given. */

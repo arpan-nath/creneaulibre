@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.creneaulibre.backend.ratelimit.RateLimiter;
+import java.net.URI;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -15,7 +16,10 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.ResultActions;
 
-/** Per-IP limits. The clock is frozen, so the window never slides here (see RateLimiterTest for that). */
+/**
+ * Limits per address, or per token to unsubscribe. The clock is frozen, so the window never slides here (see
+ * RateLimiterTest for that).
+ */
 @TestPropertySource(properties = {
         "app.rate-limit.enabled=true", "spring.datasource.hikari.maximum-pool-size=4"})
 class RateLimitApiTest extends ApiTestSupport {
@@ -39,8 +43,7 @@ class RateLimitApiTest extends ApiTestSupport {
             "/api/auth/register,                    15, 400",
             "/api/auth/demo,                        15, 201",
             "/api/public/invitations/inconnue/accept, 15, 400",
-            "/api/public/offers/inconnu/claim,      20, 404",
-            "/api/public/unsubscribe/inconnu,       20, 404"})
+            "/api/public/offers/inconnu/claim,      20, 404"})
     void refusesRequestsBeyondTheLimitOfOneAddress(String path, int limit, int normalStatus) throws Exception {
         for (int i = 0; i < limit; i++) {
             call(path, IP).andExpect(status().is(normalStatus));
@@ -64,6 +67,25 @@ class RateLimitApiTest extends ApiTestSupport {
             call("/api/public/offers/jeton-" + i + "/claim", IP).andExpect(status().isNotFound());
         }
         call("/api/public/offers/jeton-20/claim", IP).andExpect(error(429, "TOO_MANY_REQUESTS"));
+    }
+
+    /** Mail providers unsubscribe many patients from a few shared addresses. */
+    @Test
+    void theUnsubscriptionsAreLimitedByTokenAndNotByAddress() throws Exception {
+        for (int i = 0; i < 20; i++) {
+            call("/api/public/unsubscribe/first", IP).andExpect(error(404, "NOT_FOUND"));
+        }
+
+        call("/api/public/unsubscribe/first", IP).andExpect(error(429, "TOO_MANY_REQUESTS"))
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "60"));
+        // Neither another address nor another spelling of the URL gives a new allowance.
+        call("/api/public/unsubscribe/first", OTHER_IP).andExpect(error(429, "TOO_MANY_REQUESTS"));
+        call("/api/public/unsubscribe/first?a=b", IP).andExpect(error(429, "TOO_MANY_REQUESTS"));
+        call(URI.create("/api/public/unsubscribe/%66irst"), IP).andExpect(error(429, "TOO_MANY_REQUESTS"));
+        for (int i = 0; i < 30; i++) {
+            call("/api/public/unsubscribe/other-" + i, IP).andExpect(error(404, "NOT_FOUND"));
+        }
+        call("/api/public/unsubscribe/second", IP).andExpect(error(404, "NOT_FOUND"));
     }
 
     @Test
@@ -112,6 +134,10 @@ class RateLimitApiTest extends ApiTestSupport {
     }
 
     private ResultActions call(String path, String ip) throws Exception {
+        return call(URI.create(path), ip);
+    }
+
+    private ResultActions call(URI path, String ip) throws Exception {
         return send(post(path).with(request -> {
             request.setRemoteAddr(ip);
             return request;

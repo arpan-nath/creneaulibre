@@ -54,6 +54,11 @@ CREATE TABLE services (
   CONSTRAINT fk_services_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
 );
 
+-- Consent and opt-out per channel (V8). An opt-out is about a contact, not only about its entry:
+--   sms_opted_out_at: global. All the clinics share one Twilio number, so a STOP is written on the entries of the phone
+--     number in all of them. An entry added later by another clinic stays NULL, so that the opt-out is not revealed to
+--     it; the other entries of the number are checked right before each SMS.
+--   email_unsubscribed_at: per clinic. Only written on, and only checked among, the entries of the clinic of the link.
 CREATE TABLE waitlist_entries (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   clinic_id BIGINT NOT NULL,
@@ -71,12 +76,13 @@ CREATE TABLE waitlist_entries (
   consent_recorded_by_user_id BIGINT NULL,
   sms_opted_out_at DATETIME NULL,
   email_unsubscribed_at DATETIME NULL,
-  unsubscribe_token VARCHAR(64) NOT NULL UNIQUE,
+  unsubscribe_token VARCHAR(64) NOT NULL UNIQUE, -- link of the emails, for the clinic of this entry
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_waitlist_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
   CONSTRAINT fk_waitlist_service FOREIGN KEY (service_id) REFERENCES services(id) ON DELETE CASCADE,
   CONSTRAINT fk_waitlist_consent_user FOREIGN KEY (consent_recorded_by_user_id) REFERENCES users(id) ON DELETE SET NULL,
   INDEX idx_waitlist_match (clinic_id, service_id, status, created_at),
+  -- Opted-out contacts, looked up before each message
   INDEX idx_waitlist_sms_opt_out (sms_opted_out_at, patient_phone),
   INDEX idx_waitlist_email_opt_out (email_unsubscribed_at, patient_email)
 );

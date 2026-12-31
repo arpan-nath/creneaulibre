@@ -39,17 +39,17 @@ public interface WaitlistEntryRepository extends JpaRepository<WaitlistEntry, Lo
     Optional<WaitlistEntry> findByUnsubscribeToken(String token);
 
     /** Email or phone number, as stored. */
-    record IdentifiedContact(Long id, String contact) {
+    record IdentifiedContact(Long id, Long clinicId, String contact) {
     }
 
     /**
-     * Candidates only, to be compared by ContactNormalizer.
+     * Candidates only, in all the clinics, to be compared by ContactNormalizer.
      *
      * @param digits possible digits of the number, whatever its separators
      */
     @Query("""
             select new com.creneaulibre.backend.repository.WaitlistEntryRepository$IdentifiedContact(
-                e.id, e.patientPhone)
+                e.id, e.clinic.id, e.patientPhone)
             from WaitlistEntry e
             where cast(function('regexp_replace', e.patientPhone, '[^0-9]', '') as string) in :digits
             """)
@@ -58,7 +58,7 @@ public interface WaitlistEntryRepository extends JpaRepository<WaitlistEntry, Lo
     /** Same as {@link #findPhones}, among the opted-out entries, which an index gives. */
     @Query("""
             select new com.creneaulibre.backend.repository.WaitlistEntryRepository$IdentifiedContact(
-                e.id, e.patientPhone)
+                e.id, e.clinic.id, e.patientPhone)
             from WaitlistEntry e
             where e.smsOptedOutAt is not null
                 and cast(function('regexp_replace', e.patientPhone, '[^0-9]', '') as string) in :digits
@@ -66,26 +66,27 @@ public interface WaitlistEntryRepository extends JpaRepository<WaitlistEntry, Lo
     List<IdentifiedContact> findOptedOutPhones(Collection<String> digits);
 
     /**
-     * Candidates only, to be compared by ContactNormalizer: the collation of MySQL ignores accents.
+     * Candidates only, in one clinic, to be compared by ContactNormalizer: the collation of MySQL ignores accents.
      *
      * @param email in lower case
      */
     @Query("""
             select new com.creneaulibre.backend.repository.WaitlistEntryRepository$IdentifiedContact(
-                e.id, e.patientEmail)
+                e.id, e.clinic.id, e.patientEmail)
             from WaitlistEntry e
-            where lower(trim(e.patientEmail)) = :email
+            where e.clinic.id = :clinicId and lower(trim(e.patientEmail)) = :email
             """)
-    List<IdentifiedContact> findEmails(String email);
+    List<IdentifiedContact> findEmails(Long clinicId, String email);
 
     /** Same as {@link #findEmails}, among the unsubscribed entries, which an index gives. */
     @Query("""
             select new com.creneaulibre.backend.repository.WaitlistEntryRepository$IdentifiedContact(
-                e.id, e.patientEmail)
+                e.id, e.clinic.id, e.patientEmail)
             from WaitlistEntry e
-            where e.emailUnsubscribedAt is not null and lower(trim(e.patientEmail)) = :email
+            where e.clinic.id = :clinicId and e.emailUnsubscribedAt is not null
+                and lower(trim(e.patientEmail)) = :email
             """)
-    List<IdentifiedContact> findUnsubscribedEmails(String email);
+    List<IdentifiedContact> findUnsubscribedEmails(Long clinicId, String email);
 
     /** Sans verrou ni chargement : l'état des entrées ne doit être lu qu'une fois celles-ci verrouillées. */
     @Query("""

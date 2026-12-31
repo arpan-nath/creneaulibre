@@ -1,8 +1,8 @@
 package com.creneaulibre.backend.notification;
 
 import com.creneaulibre.backend.consent.ContactOptOuts;
+import com.creneaulibre.backend.consent.OptOutSource;
 import com.creneaulibre.backend.domain.ConsentTexts;
-import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.notification.NotificationProperties.Twilio;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -45,11 +45,8 @@ class TwilioSmsNotificationSender implements NotificationSender {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("To", notification.recipient());
         form.add("From", from);
-        form.add("Body", """
-                %s : un créneau s'est libéré pour « %s ». Premier arrivé, premier servi : %s
-                %s / %s""".formatted(
-                notification.clinicName(), notification.serviceName(), notification.claimUrl(),
-                ConsentTexts.SMS_STOP_NOTICE_FR, ConsentTexts.SMS_STOP_NOTICE_EN));
+        form.add("Body", ConsentTexts.offerSms(
+                notification.clinicName(), notification.serviceName(), notification.claimUrl()));
         int error = NotificationHttp.send(client.post()
                 .uri(url)
                 .headers(headers -> headers.setBasicAuth(credentials))
@@ -64,7 +61,7 @@ class TwilioSmsNotificationSender implements NotificationSender {
         log.warn("Twilio error {}, recording the opt-out: entry {}",
                 UNSUBSCRIBED_RECIPIENT, notification.waitlistEntryId());
         try {
-            optOuts.optOut(ContactChannel.SMS, notification.recipient());
+            optOuts.optOutSms(notification.recipient(), OptOutSource.TWILIO_21610);
         } catch (RuntimeException e) {
             // Not the message, which could contain the phone number. Twilio will report it again next time.
             log.error("Opt-out of entry {} not recorded: {}",
