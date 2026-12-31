@@ -265,7 +265,7 @@ const fr = {
     serviceRequired: "Choisissez un service.",
     emailInvalid: "Entrez un courriel valide, par exemple nom@exemple.ca.",
     phoneInvalid:
-      "Entrez un numéro valide, par exemple 514 555-0199, ou avec l'indicatif du pays, comme +33 1 23 45 67 89.",
+      "Entrez un numéro valide, par exemple 514 555-0199, ou avec l'indicatif du pays, comme +33 1 23 45 67 89. Au Canada et aux États-Unis, l'indicatif régional et les trois chiffres suivants ne peuvent pas commencer par 0 ou 1.",
     phoneRejected:
       "Ce numéro de téléphone n'a pas été accepté. Vérifiez-le, par exemple 514 555-0199.",
     consentRequired:
@@ -493,6 +493,7 @@ const fr = {
     consentMissing: "Consentement manquant",
     consentOptedOutSms: "Désinscrit (STOP)",
     consentOptedOutEmail: "Désinscrit",
+    smsOptOutScope: "S'applique à toutes les cliniques CréneauLibre",
     consentUnknown: "Statut inconnu",
     attestAction: "Confirmer le consentement",
     attesting: "Confirmation en cours…",
@@ -515,7 +516,7 @@ const fr = {
     phone: "Téléphone",
     emailInvalid: "Entrez un courriel valide, par exemple nom@exemple.ca.",
     phoneInvalid:
-      "Entrez un numéro valide, par exemple 514 555-0199, ou avec l'indicatif du pays, comme +33 1 23 45 67 89.",
+      "Entrez un numéro valide, par exemple 514 555-0199, ou avec l'indicatif du pays, comme +33 1 23 45 67 89. Au Canada et aux États-Unis, l'indicatif régional et les trois chiffres suivants ne peuvent pas commencer par 0 ou 1.",
     phoneRejected:
       "Ce numéro de téléphone n'a pas été accepté. Vérifiez-le, par exemple 514 555-0199.",
     servicesEmpty: "Aucun service pour l'instant.",
@@ -1263,7 +1264,7 @@ const en: Dictionary = {
     serviceRequired: "Choose a service.",
     emailInvalid: "Enter a valid email, for example name@example.com.",
     phoneInvalid:
-      "Enter a valid number, for example 514-555-0199, or include the country code, such as +33 1 23 45 67 89.",
+      "Enter a valid number, for example 514-555-0199, or include the country code, such as +33 1 23 45 67 89. In Canada and the US, the area code and the next three digits cannot start with 0 or 1.",
     phoneRejected:
       "This phone number was not accepted. Check it, for example 514-555-0199.",
     consentRequired: "Check this box so the clinic can notify you.",
@@ -1485,6 +1486,7 @@ const en: Dictionary = {
     consentMissing: "Consent missing",
     consentOptedOutSms: "Unsubscribed (STOP)",
     consentOptedOutEmail: "Unsubscribed",
+    smsOptOutScope: "Applies to all CréneauLibre clinics",
     consentUnknown: "Status unknown",
     attestAction: "Confirm consent",
     attesting: "Confirming…",
@@ -1507,7 +1509,7 @@ const en: Dictionary = {
     phone: "Phone",
     emailInvalid: "Enter a valid email, for example name@example.com.",
     phoneInvalid:
-      "Enter a valid number, for example 514-555-0199, or include the country code, such as +33 1 23 45 67 89.",
+      "Enter a valid number, for example 514-555-0199, or include the country code, such as +33 1 23 45 67 89. In Canada and the US, the area code and the next three digits cannot start with 0 or 1.",
     phoneRejected:
       "This phone number was not accepted. Check it, for example 514-555-0199.",
     servicesEmpty: "No services yet.",

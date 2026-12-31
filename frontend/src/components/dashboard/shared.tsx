@@ -235,9 +235,19 @@ const BADGES: Record<BadgeTone, string> = {
   muted: "bg-stone-100 text-stone-700 ring-stone-500/25",
 };
 
-export function Badge({ tone, label }: { tone: BadgeTone; label: string }) {
+export function Badge({
+  tone,
+  label,
+  describedBy,
+}: {
+  tone: BadgeTone;
+  label: string;
+  /** Id of a text that completes the label. */
+  describedBy?: string;
+}) {
   return (
     <span
+      aria-describedby={describedBy}
       className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${BADGES[tone]}`}
     >
       {/* Teal and emerald are close: the check mark tells them apart. */}

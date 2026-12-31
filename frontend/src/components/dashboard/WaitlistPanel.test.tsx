@@ -111,6 +111,7 @@ const TEXTS = {
       "SMS : Consentement manquant",
     ],
     optedOut: ["Courriel : Désinscrit", "SMS : Désinscrit (STOP)"],
+    stopScope: "S'applique à toutes les cliniques CréneauLibre",
     confirm: "Confirmer le consentement",
     confirmed: "Consentement confirmé (SMS) : Marie Roy.",
     conflict: /^Ce consentement ne peut pas être confirmé/,
@@ -121,6 +122,8 @@ const TEXTS = {
       WAITLIST_ENTRY_INELIGIBLE: "Cette inscription n'est plus active.",
     },
     unknown: ["Courriel : Statut inconnu", "SMS : Statut inconnu"],
+    phoneInvalid:
+      "Entrez un numéro valide, par exemple 514 555-0199, ou avec l'indicatif du pays, comme +33 1 23 45 67 89. Au Canada et aux États-Unis, l'indicatif régional et les trois chiffres suivants ne peuvent pas commencer par 0 ou 1.",
     phoneRejected:
       "Ce numéro de téléphone n'a pas été accepté. Vérifiez-le, par exemple 514 555-0199.",
     invalid:
@@ -143,6 +146,7 @@ const TEXTS = {
     ok: ["Email allowed", "SMS allowed"],
     missing: ["Email: Consent missing", "SMS: Consent missing"],
     optedOut: ["Email: Unsubscribed", "SMS: Unsubscribed (STOP)"],
+    stopScope: "Applies to all CréneauLibre clinics",
     confirm: "Confirm consent",
     confirmed: "Consent confirmed (SMS): Marie Roy.",
     conflict: /^This consent cannot be confirmed/,
@@ -154,6 +158,8 @@ const TEXTS = {
       WAITLIST_ENTRY_INELIGIBLE: "This registration is no longer active.",
     },
     unknown: ["Email: Status unknown", "SMS: Status unknown"],
+    phoneInvalid:
+      "Enter a valid number, for example 514-555-0199, or include the country code, such as +33 1 23 45 67 89. In Canada and the US, the area code and the next three digits cannot start with 0 or 1.",
     phoneRejected:
       "This phone number was not accepted. Check it, for example 514-555-0199.",
     invalid:
@@ -260,6 +266,22 @@ describe.each(["fr", "en"] as const)("adding a patient (%s)", (lang) => {
     expect(await screen.findByText(text.refused)).toBeVisible();
   });
 
+  it.each(["514 055-0199", "+1 (514) 155-0199"])(
+    "blocks an invalid phone number before sending: %s",
+    async (number) => {
+      renderPanel([], lang);
+      await fillIn();
+      await userEvent.selectOptions(screen.getByLabelText(text.channel), "SMS");
+      await userEvent.type(phoneField(), number);
+      await userEvent.click(box(text.sms));
+      await submit();
+      expect(await screen.findByText(text.phoneInvalid)).toBeVisible();
+      expect(phoneField()).toHaveAccessibleDescription(text.phoneInvalid);
+      expect(phoneField()).toHaveFocus();
+      expect(createWaitlistEntry).not.toHaveBeenCalled();
+    },
+  );
+
   it("points to a phone number refused by the API", async () => {
     vi.mocked(createWaitlistEntry).mockRejectedValueOnce(
       new ApiError(
@@ -327,6 +349,27 @@ describe.each(["fr", "en"] as const)("consent of an entry (%s)", (lang) => {
     expect(badges(lang)).toEqual(expected);
     expect(confirmButtons()).toHaveLength(actions);
   });
+
+  it("says that STOP applies to every clinic", () => {
+    renderPanel([{ smsStatus: "OPTED_OUT", emailStatus: "OPTED_OUT" }], lang);
+    // Only once: not for the email.
+    expect(screen.getByText(text.stopScope)).toBeVisible();
+    expect(screen.getByText(text.optedOut[1])).toHaveAccessibleDescription(
+      text.stopScope,
+    );
+    expect(screen.getByText(text.optedOut[0])).not.toHaveAttribute(
+      "aria-describedby",
+    );
+  });
+
+  it.each(["OK", "NO_CONSENT", "NOT_PROVIDED", null] as const)(
+    "does not mention every clinic for an email opt-out and the SMS status %s",
+    (smsStatus) => {
+      renderPanel([{ smsStatus, emailStatus: "OPTED_OUT" }], lang);
+      expect(screen.getByText(text.optedOut[0])).toBeVisible();
+      expect(screen.queryByText(text.stopScope)).toBeNull();
+    },
+  );
 
   it("can be confirmed afterwards", async () => {
     vi.mocked(attestWaitlistConsent).mockResolvedValue(ENTRY);

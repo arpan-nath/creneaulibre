@@ -311,11 +311,17 @@ export function WaitlistPanel({
     const { labels, tone } = consent ? CONSENTS[consent] : UNKNOWN_CONSENT;
     const channelName = d[CHANNEL_BADGES[channel]];
     const label = d[labels[channel]];
+    // STOP applies to every clinic, unlike an email unsubscribe.
+    const scopeId =
+      channel === "SMS" && consent === "OPTED_OUT"
+        ? `waitlist-sms-scope-${entry.id}`
+        : undefined;
     return (
       <li key={channel} className="max-w-full min-w-0">
         <div className="flex">
           <Badge
             tone={tone}
+            describedBy={scopeId}
             label={
               // This one already names its channel.
               consent === "OK"
@@ -324,6 +330,11 @@ export function WaitlistPanel({
             }
           />
         </div>
+        {scopeId && (
+          <p id={scopeId} className="mt-1 text-xs text-stone-600">
+            {d.smsOptOutScope}
+          </p>
+        )}
         {consent === "NO_CONSENT" && isActive(entry.status) && (
           <ConfirmAction
             attestation
