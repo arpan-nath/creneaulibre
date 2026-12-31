@@ -1,0 +1,56 @@
+# Decision log
+
+One entry per choice settled by empirical research. Keep it short.
+
+## Template
+
+```
+## YYYY-MM-DD — Short Title
+
+- Question:
+- Options: A / B
+- Measurement: (against project-goals, with numbers)
+- Choice:
+- Why:
+- Proof: (command, test, screenshot, video)
+```
+
+## Entries
+
+## 2026-12-31 — Software factory guardrails: judgment skills and CI guards
+
+- Question: how can bots ship code, tests and PRs autonomously without breaking the rules that protect patients and clinics?
+- Options: A / written rules only. B / written rules, each pointing to the test or CI job that enforces it, with the missing ones marked as known gaps. A was not tried.
+- Measurement: bugs planted on purpose, each caught by the new guards:
+  - clinic check removed from `SecurityConfig`: 15 of the 22 discovered routes fail; the other 7 have their own owner rule, left in place;
+  - clinic check removed from three `SlotService` methods, plus a new unscoped route that the test had never seen: 4 failures, one for each;
+  - cancellation limited to 3 patients, claimed slot offered again, phone number logged: 3 failures, one for each.
+- Choice: B, with four skills (`design-principles`, `project-goals`, `empirical-research`, `verify-creneaulibre`), this log, and automated guards.
+- Why:
+  - The skills give every agent the same priorities, limits and list of actions that need Arpan's green light.
+  - A written rule can be forgotten; a failing CI job is visible on the PR.
+  - A rule that is not enforced must say so, otherwise it gives false confidence.
+- Enforced today, in CI jobs `backend` (H2) and `backend-mysql` (MySQL 8):
+  - 0 double bookings: `SlotClaimServiceTest` (`onlyOneOfManyConcurrentPatientsWins`, `theSameTokenClickedConcurrentlyWinsOnce`, `claimsOnTwoSlotsSharingTheirPatientsDoNotDeadlock`), `SlotOptimisticLockTest#rejectsAnUpdateBasedOnAStaleVersion`, `SlotCancelConcurrencyTest`, `WaitlistCancelConcurrencyTest`.
+  - 0 cross-clinic leaks: `CrossClinicIsolationGuardTest` (new), on every route discovered under `/api/clinics/{clinicId}`.
+  - 0 patient data in technical logs: `NoPatientPiiInLogsGuardTest` (new). It found a real leak: `LogNotificationSender` logged the recipient and the claim link, in dev and test but also in production with `NOTIFICATION_ALLOW_LOG_FALLBACK=true`. It now logs the channel only.
+  - Offer fairness: `Rule4OfferFairnessGuardTest` (new), `OfferWaveTest#aConcurrentClaimPreventsAnyWave`, `PublicOfferApiTest#theFirstClaimWinsAndTheOthersAreTold`.
+- Enforced today, in CI job `guards` (new): no disabled, skipped or focused test, and no build that skips the tests, by `scripts/check-no-disabled-tests.sh`. One documented exception: `backend/Dockerfile`.
+- Known gaps, not enforced:
+  - Loop 1: consent capture when a clinic adds a patient, STOP handling, email unsubscribe.
+  - Loops 2–3: delivery status visible to the clinic, retries, failure alerts.
+  - SMS delivered in < 30 seconds: latency not instrumented yet.
+  - A message already queued when the slot is claimed can still leave: the slot is not checked again before sending. Not assigned to a loop.
+  - `main` has no branch protection: GitHub does not block a merge when a CI job is red.
+- Side effect: the new tests add Spring contexts, whose idle connection pools exceeded the 151 connections of MySQL. The test profile now releases idle connections (peak of 28 instead of 152); the maximum per pool is unchanged.
+- Proof: `./scripts/check-no-disabled-tests.sh`; `cd backend && mvn -B test`: 1117 tests, 0 failures, 0 skipped, on H2 and on MySQL 8.4.6; `cd frontend && npm test`: 386 tests passed.
+
+## 2026-12-31 — Framework logs: a filter, not only levels
+
+- Question: how to keep the DEBUG and TRACE logs of the frameworks, which contain patient data, out of the technical logs?
+- Options: A / INFO level on the parent loggers. B / A, plus a Logback TurboFilter that denies these events.
+- Measurement: with `org.hibernate.orm.jdbc.bind` set to TRACE, A logs the bound SQL values; B logs nothing.
+- Choice: B (`FrameworkLogLevelFloorFilter`), and logs on the console only: the previous configuration also wrote them to `/tmp/spring.log`.
+- Why: a level is only a default, which a more specific logger bypasses. The filter runs before the level checks.
+- Limits: other packages, events at INFO and above, `spring.jpa.show-sql`, and a configuration replaced with `LOGGING_CONFIG` are not covered (`verify-creneaulibre`).
+- Proof: `FrameworkLogLevelFloorTest`; without the filter, 10 of its 14 cases fail, including the one that runs a real query.

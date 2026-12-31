@@ -7,6 +7,14 @@ on:
     branches: [main]
 
 jobs:
+  guards:
+    name: Guards (No Disabled Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse disabled tests and builds that skip them
+        run: ./scripts/check-no-disabled-tests.sh
+
   backend:
     name: Backend (Spring Boot — H2)
     runs-on: ubuntu-latest
@@ -20,6 +28,8 @@ jobs:
       - name: Build & test backend (H2)
         working-directory: backend
         run: mvn -B test
+      - name: Refuse skipped tests in the Surefire reports (H2)
+        run: ./scripts/check-no-skipped-tests.sh surefire
 
   backend-mysql:
     name: Backend (Spring Boot — MySQL 8)
@@ -53,6 +63,8 @@ jobs:
           TEST_DB_USERNAME: creneaulibre
           TEST_DB_PASSWORD: test_password
         run: mvn -B test
+      - name: Refuse skipped tests in the Surefire reports (MySQL 8)
+        run: ./scripts/check-no-skipped-tests.sh surefire
 
   frontend:
     name: Frontend (Next.js)
@@ -69,6 +81,7 @@ jobs:
         run: |
           npm ci
           npm test
+          ../scripts/check-no-skipped-tests.sh vitest
           npm run lint
           npx next typegen
           npx tsc --noEmit

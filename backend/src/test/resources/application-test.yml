@@ -15,6 +15,10 @@ spring:
     hikari:
       # Au moins une connexion par thread du test de concurrence.
       maximum-pool-size: 20
+      # Each cached Spring context keeps its own pool: without these, about 8 of them exhaust the 151 connections that
+      # MySQL accepts by default.
+      minimum-idle: 1
+      idle-timeout: 10000
 
 app:
   jwt:
