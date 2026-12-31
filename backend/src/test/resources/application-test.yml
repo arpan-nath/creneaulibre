@@ -13,8 +13,11 @@ spring:
     username: ${TEST_DB_USERNAME:sa}
     password: ${TEST_DB_PASSWORD:}
     hikari:
-      # Au moins une connexion par thread du test de concurrence.
+      # At least one connection per thread of the concurrency tests, without holding 20 idle connections per cached
+      # Spring test context (MySQL 8 defaults to max_connections = 151).
       maximum-pool-size: 20
+      minimum-idle: 1
+      idle-timeout: 10000
 
 app:
   jwt:
