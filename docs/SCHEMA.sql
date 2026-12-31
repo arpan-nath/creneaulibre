@@ -49,6 +49,7 @@ CREATE TABLE services (
   clinic_id BIGINT NOT NULL,
   name VARCHAR(120) NOT NULL,
   duration_minutes INT NOT NULL DEFAULT 30,
+  price_cents INT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_services_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
 );
@@ -120,4 +121,11 @@ CREATE TABLE audit_logs (
   INDEX idx_audit_logs_clinic_created (clinic_id, created_at DESC, id DESC),
   INDEX idx_audit_logs_clinic_action (clinic_id, action, created_at DESC, id DESC),
   INDEX idx_audit_logs_clinic_entity (clinic_id, entity_type, entity_id)
+);
+
+-- Number of public demos opened per calendar day in America/Toronto (V7). Holds no personal data and refers to no
+-- clinic, so that the counts outlive the demo clinics, which are deleted after 24 hours.
+CREATE TABLE demo_session_daily (
+  `day` DATE PRIMARY KEY,
+  sessions INT NOT NULL DEFAULT 0
 );

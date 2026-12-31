@@ -36,7 +36,7 @@ class RateLimitInterceptor implements HandlerInterceptor {
         if (retryAfter > 0) {
             response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(retryAfter));
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "TOO_MANY_REQUESTS",
-                    "Trop de requêtes. Veuillez réessayer dans " + retryAfter + " s.");
+                    RateLimiter.refusalMessage(retryAfter));
         }
         return true;
     }

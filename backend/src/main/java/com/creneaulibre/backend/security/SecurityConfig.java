@@ -1,10 +1,12 @@
 package com.creneaulibre.backend.security;
 
+import com.creneaulibre.backend.ratelimit.RateLimiter;
 import jakarta.servlet.DispatcherType;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -26,6 +28,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.DefaultCorsProcessor;
@@ -33,6 +36,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.filter.CorsFilter;
 
 @Configuration
+@EnableConfigurationProperties(AdminProperties.class)
 class SecurityConfig {
 
     private final ApiErrorWriter errors;
@@ -58,19 +62,36 @@ class SecurityConfig {
     }
 
     /**
+     * Admin routes: AdminAccessFilter answers 401 without a session, and 404 to the other callers who are not
+     * administrators. There is deliberately no oauth2ResourceServer here, as it would answer an invalid JWT with a 401
+     * even with a valid X-Admin-Token. AdminRateLimitFilter comes first, and counts the requests whatever their answer.
+     */
+    @Bean
+    @Order(2)
+    SecurityFilterChain adminApi(HttpSecurity http, AdminAuthorizer authorizer, RateLimiter limiter,
+            @Value("${app.rate-limit.enabled:true}") boolean rateLimited,
+            @Value("${app.rate-limit.admin-requests-per-minute:30}") int requestsPerMinute) throws Exception {
+        stateless(http)
+                .securityMatcher("/api/admin/**")
+                .addFilterBefore(new AdminAccessFilter(authorizer, unauthorized(), errors), AuthorizationFilter.class)
+                .authorizeHttpRequests(requests -> requests.anyRequest().permitAll());
+        if (rateLimited) {
+            http.addFilterBefore(
+                    new AdminRateLimitFilter(limiter, requestsPerMinute, errors), AdminAccessFilter.class);
+        }
+        return http.build();
+    }
+
+    /**
      * Everything else requires a valid JWT, from the Authorization header or the session cookie, whose user still
      * exists, and {clinicId} must be the clinic of that JWT. Billing changes, team management, the contact info
      * of the clinic, the rotation of the calendar link and the audit log also require the current role of the user to
      * be OWNER; all other routes of the clinic are open to STAFF.
      */
     @Bean
-    @Order(2)
+    @Order(3)
     SecurityFilterChain protectedApi(HttpSecurity http) throws Exception {
-        AuthenticationEntryPoint unauthorized = (request, response, e) -> {
-            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
-            errors.write(new ServletServerHttpResponse(response), HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
-                    "Authentification requise : jeton absent, invalide ou expiré.");
-        };
+        AuthenticationEntryPoint unauthorized = unauthorized();
         AccessDeniedHandler forbidden = (request, response, e) ->
                 errors.write(new ServletServerHttpResponse(response), HttpStatus.FORBIDDEN, "FORBIDDEN",
                         "Vous n'avez pas les droits nécessaires pour cette opération.");
@@ -97,6 +118,15 @@ class SecurityConfig {
                         .authenticationEntryPoint(unauthorized)
                         .accessDeniedHandler(forbidden))
                 .build();
+    }
+
+    /** The 401 of all the routes that require a session. */
+    private AuthenticationEntryPoint unauthorized() {
+        return (request, response, e) -> {
+            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+            errors.write(new ServletServerHttpResponse(response), HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
+                    "Authentification requise : jeton absent, invalide ou expiré.");
+        };
     }
 
     /**
@@ -161,7 +191,8 @@ class SecurityConfig {
         cors.setAllowedOrigins(allowedOrigins);
         cors.setAllowCredentials(true);
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        cors.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE, HttpHeaders.ACCEPT));
+        cors.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE, HttpHeaders.ACCEPT,
+                AdminAuthorizer.TOKEN_HEADER));
         cors.setExposedHeaders(List.of(HttpHeaders.RETRY_AFTER));
         cors.setMaxAge(Duration.ofHours(1));
         return cors;

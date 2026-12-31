@@ -45,11 +45,12 @@ public class DemoClinicSeeder {
     private final SlotRepository slots;
     private final SlotOfferRepository offers;
     private final PasswordEncoder passwordEncoder;
+    private final DemoSessionCounter demoSessions;
     private final Clock clock;
 
     public DemoClinicSeeder(ClinicRepository clinics, UserRepository users, ServiceRepository services,
             WaitlistEntryRepository entries, SlotRepository slots, SlotOfferRepository offers,
-            PasswordEncoder passwordEncoder, Clock clock) {
+            PasswordEncoder passwordEncoder, DemoSessionCounter demoSessions, Clock clock) {
         this.clinics = clinics;
         this.users = users;
         this.services = services;
@@ -57,11 +58,12 @@ public class DemoClinicSeeder {
         this.slots = slots;
         this.offers = offers;
         this.passwordEncoder = passwordEncoder;
+        this.demoSessions = demoSessions;
         this.clock = clock;
     }
 
     /**
-     * Creates the clinic, its OWNER and all its data: all or nothing.
+     * Creates the clinic, its OWNER and all its data, and counts the demo session: all or nothing.
      *
      * @param id makes the slug and the email unique
      * @return the OWNER, whose password is random and never disclosed
@@ -102,6 +104,9 @@ public class DemoClinicSeeder {
         LocalDate today = LocalDate.ofInstant(now, zoneOf(clinic));
         slot(cleaning, "Dre Isabelle Lavoie", today.plusDays(1), LocalTime.of(10, 0));
         slot(emergency, "Dr Olivier Bergeron", today.plusDays(3), LocalTime.of(13, 30));
+
+        // Last, since it locks the row of the day, shared by all the demos, until the end of the transaction.
+        demoSessions.increment();
         return owner;
     }
 

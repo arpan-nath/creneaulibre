@@ -53,7 +53,7 @@ sequenceDiagram
 - **Fail-fast production guards**: outside `dev`/`test` profiles, startup is rejected if `JWT_SECRET` is missing or shorter than 32 bytes, if a Twilio or Resend configuration is partial, or if the `SMS` and `EMAIL` channels are not both covered: each channel needs its native provider (Twilio for SMS, Resend for email) or the fallback `NOTIFICATION_WEBHOOK_URL` (`https://` required). In other words, production needs either `NOTIFICATION_WEBHOOK_URL` or both Twilio + Resend.
 - **Public waitlist self-signup**: patients join a clinic's waitlist themselves from the bilingual `/waitlist/[clinicSlug]` page (explicit CASL / Law 25 consent required, duplicate active entries rejected with `409 WAITLIST_ALREADY_JOINED`); clinics copy or share that public link from the `/dashboard` waitlist panel.
 - **Session cookies (Phase 2)**: `POST /api/auth/register` and `POST /api/auth/login` set the `creneaulibre_session` `HttpOnly` cookie (`SameSite=Lax`, `Path=/api`, `Secure` outside `dev`/`test`); the frontend authenticates with this cookie (`credentials: "include"`) and never stores the JWT in browser storage. `GET /api/auth/me` restores the session and `POST /api/auth/logout` clears the cookie. `Authorization: Bearer` remains accepted for API clients.
-- **Per-IP rate limiting (Phase 2)**: login and registration (15 req/min), public waitlist signup (10 req/min) and public offer claim (20 req/min) answer `429 TOO_MANY_REQUESTS` with a `Retry-After` header when exceeded (`RATE_LIMIT_ENABLED`, default `true`).
+- **Per-IP rate limiting (Phase 2)**: login and registration (15 req/min), public waitlist signup (10 req/min) and public offer claim (20 req/min), as well as the admin routes (30 req/min, `ADMIN_RATE_LIMIT_PER_MINUTE`), answer `429 TOO_MANY_REQUESTS` with a `Retry-After` header when exceeded (`RATE_LIMIT_ENABLED`, default `true`).
 - **Consent & phone normalization (Phase 2)**: public waitlist consent is persisted as `consent_given_at` (CASL / Law 25 audit trail), and phone numbers are validated and normalized to E.164.
 - **Stripe billing (Phase 2)**: every clinic gets a 14-day free trial. `/dashboard/billing` shows the subscription status and an ROI summary (slots filled this month, active waitlist entries), and starts Stripe Checkout for the **Solo** ($29 CAD/month) or **Clinic** ($49 CAD/month) plans, or the Stripe Billing Portal to manage an existing subscription. `POST /api/webhooks/stripe` verifies the `Stripe-Signature` HMAC-SHA256 signature, applies events idempotently and ignores stale out-of-order events; a clinic with a running subscription cannot start a second Checkout (`409 SUBSCRIPTION_ALREADY_ACTIVE`). Cancelling a slot requires an active subscription or a running trial (`402 SUBSCRIPTION_REQUIRED` otherwise).
 - **Team roles (Phase 3)**: clinic accounts are either `OWNER` (full access) or `STAFF` (day-to-day slots, waitlist, services, and calendar view/import). Billing changes, team management and calendar feed token rotation are `OWNER`-only (`403 FORBIDDEN` for `STAFF`). The dashboard shows the current role and hides owner-only actions from `STAFF`, including on `/dashboard/billing`, which is read-only for them.
@@ -71,7 +71,7 @@ creneaulibre/
 ├── backend/                  # Spring Boot 3.5 API + Flyway + 705 tests + Dockerfile
 ├── frontend/                 # Next.js 16 App Router EN/FR app + Dockerfile
 ├── docs/
-│   ├── SCHEMA.sql            # Reference MySQL 8 schema (7 tables)
+│   ├── SCHEMA.sql            # Reference MySQL 8 schema (9 tables)
 │   └── API_CONTRACT.md       # REST API contract v1.5
 ├── .github/workflows/ci.yml  # GitHub Actions CI (Backend H2 + MySQL 8, Frontend)
 ├── docker-compose.yml        # Full stack: MySQL 8 + Backend + Frontend
@@ -101,6 +101,8 @@ docker compose up --build
 > **Calendar feeds**: set `APP_API_PUBLIC_BASE_URL` to the public address of the API (default `http://localhost:8080`) so that the `.ics` subscription links point to the deployed backend.
 >
 > **Billing (optional)**: set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID_SOLO` and `STRIPE_PRICE_ID_CLINIC` (all four are required for Checkout), and point a Stripe webhook endpoint at `/api/webhooks/stripe`. Behind a trusted reverse proxy, set `SERVER_FORWARD_HEADERS_STRATEGY=native` so that rate limiting uses the real client address. If the frontend and the API are served from different sites, the session cookie must be `SameSite=None; Secure`.
+>
+> **Usage statistics (optional)**: `GET /api/admin/stats` is restricted to the users listed in `ADMIN_EMAILS` (comma-separated) and to requests whose `X-Admin-Token` header matches `ADMIN_STATS_TOKEN` (at least 32 characters, otherwise ignored); without a valid session nor that header it answers `401`, and to everyone else `404`. When neither variable is set, nobody has access. In `ADMIN_EMAILS`, only list accounts that already exist, since emails are not verified at registration; they must be `OWNER`s of non-demo clinics, as `STAFF` members and demo accounts get no access. The backend logs a warning at startup for each entry without such an account. See [the API contract](docs/API_CONTRACT.md).
 
 ### 2. Local Development (without Docker)
 

@@ -20,6 +20,17 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("select u.role from User u where u.id = :id and u.clinic.id = :clinicId")
     Optional<UserRole> findRoleByIdAndClinicId(Long id, Long clinicId);
 
+    /** @param demo whether the clinic of the user is a demo */
+    record Account(String email, UserRole role, boolean demo) {
+    }
+
+    /** Current account of the user, or empty if they are not, or no longer, in the clinic. */
+    @Query("""
+            select new com.creneaulibre.backend.repository.UserRepository$Account(u.email, u.role, u.clinic.demo)
+            from User u where u.id = :id and u.clinic.id = :clinicId
+            """)
+    Optional<Account> findAccountByIdAndClinicId(Long id, Long clinicId);
+
     /** SELECT ... FOR UPDATE, limited to the users of the clinic. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from User u where u.id = :id and u.clinic.id = :clinicId")

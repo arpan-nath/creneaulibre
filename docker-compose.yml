@@ -50,6 +50,10 @@ services:
       APP_COOKIE_SECURE: ${APP_COOKIE_SECURE:-false}
       # Per-IP rate limiting on login, registration and public forms (429 TOO_MANY_REQUESTS).
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      # Admin usage statistics (optional). When both are empty, nobody has access to /api/admin/stats.
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      ADMIN_STATS_TOKEN: ${ADMIN_STATS_TOKEN:-}
+      ADMIN_RATE_LIMIT_PER_MINUTE: ${ADMIN_RATE_LIMIT_PER_MINUTE:-30}
       # Stripe Billing (optional). Checkout and stripeConfigured require all four variables, including the webhook secret.
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}

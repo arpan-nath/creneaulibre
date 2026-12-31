@@ -25,6 +25,10 @@ app:
   demo-cleanup:
     # The tests call DemoClinicCleanupService directly.
     enabled: false
+  admin:
+    # Pinned: the environment of the host must not open the admin routes. AdminStatsApiTest sets its own values.
+    emails: ""
+    stats-token: ""
   cookie:
     secure: false
   rate-limit:

@@ -4,7 +4,7 @@ Local base URL: `http://localhost:8080/api`
 Public frontend URL (for `claimUrl`, `inviteUrl`, and Stripe redirects): `http://localhost:3000` by default (configurable via `APP_PUBLIC_BASE_URL`).
 Public API base URL (for subscribable `.ics` calendar feeds): `http://localhost:8080` by default (configurable via `APP_API_PUBLIC_BASE_URL`).
 Format: JSON (`Content-Type: application/json`), ISO-8601 UTC timestamps (`2027-01-15T14:30:00Z`).
-CORS: allows `http://localhost:3000` by default with `allowCredentials: true` (explicit origins via `CORS_ALLOWED_ORIGINS`, never `*`) and methods `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
+CORS: allows `http://localhost:3000` by default with `allowCredentials: true` (explicit origins via `CORS_ALLOWED_ORIGINS`, never `*`) and methods `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`. Allowed request headers: `Authorization`, `Content-Type`, `Accept`, `X-Admin-Token`.
 
 ## Standard Error Format
 All domain and technical errors return:
@@ -216,3 +216,63 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
   - `200 OK` -> `{ "clinicId": 1, "address": "12, rue Masson, Montréal (QC)", "phone": "514-555-0123" }`, with the values stored after the update.
   - `401 UNAUTHORIZED` without a valid session; `403 FORBIDDEN` for `STAFF` and on foreign `{clinicId}`.
   - Audit log (see section 12): `CLINIC_CONTACT_UPDATED`, or nothing if neither value changed.
+
+## 14. Admin Usage Statistics (administrators only)
+- `GET /api/admin/stats` (rate-limited: 30 req/min/IP by default, `ADMIN_RATE_LIMIT_PER_MINUTE`)
+  - Two credentials are accepted. The `X-Admin-Token` header has priority: when it is present, even blank, it alone decides and any session is ignored.
+    1. **`X-Admin-Token` header present**:
+       - equal to an `ADMIN_STATS_TOKEN` of at least 32 characters -> `200 OK`, even without a session or with a stale cookie;
+       - otherwise -> `404 NOT_FOUND`: wrong or blank header, or any value when `ADMIN_STATS_TOKEN` is unset, blank or shorter than 32 characters (it is then ignored), whether the caller is anonymous or authenticated, administrators included.
+    2. **No `X-Admin-Token` header**: the session decides (`Authorization: Bearer <jwt>` or `creneaulibre_session` cookie, checked as in section 2):
+       - no valid session (anonymous, malformed, invalid or expired JWT, or deleted user) -> `401 UNAUTHORIZED`;
+       - valid session of a user whose **current** email in the database is listed in `ADMIN_EMAILS` (comma-separated, case-insensitive), whose current role is `OWNER` and whose clinic is not a demo -> `200 OK`;
+       - any other valid session -> `404 NOT_FOUND`, including a listed `STAFF` member and the listed `OWNER` of a demo clinic.
+  - Emails are not verified at registration: `ADMIN_EMAILS` must only list accounts that already exist, and that are `OWNER`s of non-demo clinics. Otherwise, whoever registers a listed email becomes an administrator. At startup, the backend logs a warning for each entry without such an account, by its position in the list and without the email.
+  - Emails are compared without any Unicode normalization: a look-alike of a listed email gives no access.
+  - `429 TOO_MANY_REQUESTS`: the limit is shared by all the methods and paths under `/api/admin`, and is checked before the credentials: every `200`, `401` and `404` counts, and beyond the limit even an administrator gets a `429`. CORS preflights and refused origins are answered earlier and do not count.
+  - `401 UNAUTHORIZED`: same response as the other protected routes, `{ "code": "UNAUTHORIZED", "message": "Authentification requise : jeton absent, invalide ou expiré." }` with `WWW-Authenticate: Bearer`.
+  - `404 NOT_FOUND`: same body as an unknown route, `{ "code": "NOT_FOUND", "message": "Ressource introuvable." }`, without `WWW-Authenticate`. Never `403`.
+  - These `401` and `404` apply to any method and any path under `/api/admin`, so that they never reveal which routes exist.
+  - `200 OK` ->
+```json
+{
+  "generatedAt": "2026-12-30T15:00:00Z",
+  "totals": { "realClinics": 1, "internalClinics": 0, "activeDemoClinics": 3 },
+  "demoSessions": {
+    "last7Days": 6,
+    "last30Days": 18,
+    "daily": [
+      { "date": "2026-12-01", "sessions": 0 },
+      { "date": "2026-12-30", "sessions": 3 }
+    ]
+  },
+  "realClinics": [
+    {
+      "id": 4,
+      "name": "Clinique Rosemont",
+      "slug": "clinique-rosemont",
+      "createdAt": "2026-12-28T14:00:00Z",
+      "plan": "SOLO",
+      "subscriptionStatus": "TRIALING",
+      "users": 1,
+      "services": 2,
+      "slots": 5,
+      "waitlistEntries": 3,
+      "offersSent": 4,
+      "offersClaimed": 1,
+      "lastActivityAt": "2026-12-30T12:00:00Z"
+    }
+  ],
+  "internalClinics": []
+}
+```
+- `demoSessions` counts the successful `POST /api/auth/demo` per calendar day in `America/Toronto`, and is kept after the demo clinics are deleted.
+  - `daily[].date` is a `YYYY-MM-DD` calendar date in `America/Toronto`, the same timezone as the one used to increment the counter. It is not a UTC instant: do not convert it to another timezone.
+  - `daily` always has **30 entries** (shortened above): consecutive days in ascending order, ending today, with `0` for the days without any demo.
+  - `last7Days` and `last30Days` include today.
+- `totals.activeDemoClinics`: demo clinics not deleted yet. Demo clinics appear nowhere else.
+- `internalClinics`: non-demo clinics with at least one `OWNER` listed in `ADMIN_EMAILS`; a listed `STAFF` member does not count. `realClinics`: all the other non-demo clinics. Both have the same shape, and are sorted by descending `lastActivityAt`, then descending `id`.
+- `plan`: `TRIAL`, `SOLO` or `CLINIC`. `subscriptionStatus`: `TRIALING`, `ACTIVE`, `PAST_DUE` or `CANCELED`.
+- `offersSent`: all the offers of the clinic, whatever their status. `offersClaimed`: those with the `CLAIMED` status.
+- `lastActivityAt`: latest of the creation of the clinic, the creation or update of a slot, the creation of a waitlist entry, the sending or claim of an offer, and the audit log. Never `null`.
+- **No personal data**: the response never contains the name, email, phone or offer token of a patient, nor the email of a user.

@@ -46,9 +46,10 @@ public class TestData {
         this.jdbc = jdbc;
     }
 
-    /** Toutes les autres tables sont vidées par ON DELETE CASCADE. */
+    /** ON DELETE CASCADE empties all the other tables, except the demo counts, which refer to no clinic. */
     public void clear() {
         jdbc.update("DELETE FROM clinics");
+        jdbc.update("DELETE FROM demo_session_daily");
     }
 
     public Slot slot(SlotStatus status) {

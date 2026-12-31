@@ -66,6 +66,9 @@ class DemoClinicSeederTest {
     private PasswordEncoder passwordEncoder;
 
     @Autowired
+    private DemoSessionCounter demoSessions;
+
+    @Autowired
     private TokenService tokens;
 
     @Autowired
@@ -91,7 +94,7 @@ class DemoClinicSeederTest {
             "2027-12-31T23:59:59.999Z, 2027-12-01T00:00:00Z, 2028-01-01T00:00:00Z"})
     void theClaimsStayWithinTheCurrentMonth(Instant now, Instant monthStart, Instant nextMonth) {
         DemoClinicSeeder seederAtNow = new DemoClinicSeeder(clinics, users, services, entries, slots, offers,
-                passwordEncoder, Clock.fixed(now, ZoneOffset.UTC));
+                passwordEncoder, demoSessions, Clock.fixed(now, ZoneOffset.UTC));
 
         Long clinicId = transaction.execute(status -> seederAtNow.create(ID).getClinic().getId());
 
