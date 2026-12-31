@@ -76,22 +76,26 @@ export function isRateLimited(error: unknown): boolean {
 }
 
 /**
- * The API refused the phone number of a request that had one. There is no code
- * for it: only the message, "Requête invalide : ...", names what is invalid. A
- * message that names another field alone is not about the phone; one that names
- * nothing known is, since the forms already check the other fields with the
- * same rules as the API.
+ * The contact that the API refused with INVALID_CONTACT, or null for any other
+ * error. Only the message, always in French, tells which one it is. If it names
+ * no contact of the request, the phone comes first, as in the checks of the API.
  */
-export function isPhoneRejected(
+export function rejectedContact(
   error: unknown,
-  phone: string | undefined,
-): boolean {
-  if (!phone || !(error instanceof ApiError)) return false;
-  if (error.status !== 400 || error.code !== "VALIDATION_ERROR") return false;
-  return (
-    /téléphone/i.test(error.message) ||
-    !/courriel|nom du patient|service|canal|consentement/i.test(error.message)
-  );
+  sent: { patientPhone?: string; patientEmail?: string },
+): ConsentChannel | null {
+  if (!(error instanceof ApiError) || error.code !== "INVALID_CONTACT") {
+    return null;
+  }
+  const { patientPhone, patientEmail } = sent;
+  if (patientPhone && error.message === "Le téléphone du patient est invalide.") {
+    return "SMS";
+  }
+  if (patientEmail && error.message === "Le courriel du patient est invalide.") {
+    return "EMAIL";
+  }
+  if (patientPhone) return "SMS";
+  return patientEmail ? "EMAIL" : null;
 }
 
 interface RequestOptions {
@@ -453,6 +457,7 @@ const CONSENT_STATUSES: readonly string[] = [
   "OK",
   "NO_CONSENT",
   "OPTED_OUT",
+  "UNAVAILABLE",
   "NOT_PROVIDED",
 ] satisfies ChannelConsentStatus[];
 

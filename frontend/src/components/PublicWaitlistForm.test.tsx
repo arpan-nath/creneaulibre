@@ -44,6 +44,11 @@ const TEXTS = {
       "Entrez un numéro valide, par exemple 514 555-0199, ou avec l'indicatif du pays, comme +33 1 23 45 67 89. Au Canada et aux États-Unis, l'indicatif régional et les trois chiffres suivants ne peuvent pas commencer par 0 ou 1.",
     phoneRejected:
       "Ce numéro de téléphone n'a pas été accepté. Vérifiez-le, par exemple 514 555-0199.",
+    emailRejected:
+      "Ce courriel n'a pas été accepté. Vérifiez-le, par exemple nom@exemple.ca.",
+    emailInvalid: "Entrez un courriel valide, par exemple nom@exemple.ca.",
+    invalid:
+      "Certaines informations ont été refusées. Vérifiez les champs et réessayez.",
   },
   en: {
     sms: "I agree to receive alerts from Clinique Test by text message (SMS) when a slot opens up. I can unsubscribe at any time by replying STOP.",
@@ -60,6 +65,11 @@ const TEXTS = {
       "Enter a valid number, for example 514-555-0199, or include the country code, such as +33 1 23 45 67 89. In Canada and the US, the area code and the next three digits cannot start with 0 or 1.",
     phoneRejected:
       "This phone number was not accepted. Check it, for example 514-555-0199.",
+    emailRejected:
+      "This email was not accepted. Check it, for example name@example.com.",
+    emailInvalid: "Enter a valid email, for example name@example.com.",
+    invalid:
+      "Some of the information was rejected. Check the fields and try again.",
   },
 } as const;
 
@@ -153,8 +163,8 @@ describe.each(["fr", "en"] as const)("consent (%s)", (lang) => {
     vi.mocked(joinPublicWaitlist).mockRejectedValue(
       new ApiError(
         400,
-        "VALIDATION_ERROR",
-        "Requête invalide : le téléphone du patient est invalide.",
+        "INVALID_CONTACT",
+        "Le téléphone du patient est invalide.",
       ),
     );
     await pick(1);
@@ -166,6 +176,53 @@ describe.each(["fr", "en"] as const)("consent (%s)", (lang) => {
     expect(await screen.findByText(text.phoneRejected)).toBeVisible();
     expect(phone).toHaveAccessibleDescription(text.phoneRejected);
     expect(phone).toHaveFocus();
+  });
+
+  async function fillInBoth(address = "marie@example.com") {
+    await pick(2);
+    await userEvent.type(screen.getByLabelText(text.name), "Marie Roy");
+    const email = screen.getByRole("textbox", { name: text.channels[0] });
+    await userEvent.type(email, address);
+    const phone = screen.getByLabelText(text.phone);
+    await userEvent.type(phone, "514 555-0199");
+    await userEvent.click(box(text.email));
+    await userEvent.click(box(text.sms));
+    await submit();
+    return { email, phone };
+  }
+
+  it("points to an email refused by the API", async () => {
+    vi.mocked(joinPublicWaitlist).mockRejectedValue(
+      new ApiError(
+        400,
+        "INVALID_CONTACT",
+        "Le courriel du patient est invalide.",
+      ),
+    );
+    const { email, phone } = await fillInBoth();
+    expect(await screen.findByText(text.emailRejected)).toBeVisible();
+    expect(email).toHaveAccessibleDescription(text.emailRejected);
+    expect(email).toHaveFocus();
+    expect(phone).toBeValid();
+    expect(screen.queryByText(text.phoneRejected)).toBeNull();
+    expect(screen.queryByText(text.invalid)).toBeNull();
+  });
+
+  it("does not blame a contact for another refusal", async () => {
+    vi.mocked(joinPublicWaitlist).mockRejectedValue(
+      new ApiError(400, "VALIDATION_ERROR", "Request failed with status 400"),
+    );
+    const { email, phone } = await fillInBoth();
+    expect(await screen.findByText(text.invalid)).toBeVisible();
+    expect(email).toBeValid();
+    expect(phone).toBeValid();
+  });
+
+  it("blocks an email that the API would refuse", async () => {
+    const { email } = await fillInBoth("marie@example..com");
+    expect(await screen.findByText(text.emailInvalid)).toBeVisible();
+    expect(email).toHaveFocus();
+    expect(joinPublicWaitlist).not.toHaveBeenCalled();
   });
 
   it("has to be given again for a channel that was dropped", async () => {

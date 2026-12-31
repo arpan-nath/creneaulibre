@@ -9,6 +9,7 @@ import {
   AUDIT_ENTITY_TYPES,
   auditActionLabel,
   auditActionTone,
+  auditActorLabel,
   auditEntityTypeLabel,
   formatAuditDetails,
   formatAuditEntity,
@@ -396,7 +397,7 @@ function EventTable({ items }: { items: AuditLogItem[] }) {
               </time>
             </Cell>
             <Cell label={m.columnActor}>
-              <span className="mr-2">{item.actorEmail ?? m.system}</span>
+              <span className="mr-2">{auditActorLabel(item, lang)}</span>
               {item.actorRole && <RoleBadge role={item.actorRole} />}
             </Cell>
             {/* What happened is the title of the card. */}

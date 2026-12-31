@@ -266,6 +266,8 @@ const fr = {
     emailInvalid: "Entrez un courriel valide, par exemple nom@exemple.ca.",
     phoneInvalid:
       "Entrez un numéro valide, par exemple 514 555-0199, ou avec l'indicatif du pays, comme +33 1 23 45 67 89. Au Canada et aux États-Unis, l'indicatif régional et les trois chiffres suivants ne peuvent pas commencer par 0 ou 1.",
+    emailRejected:
+      "Ce courriel n'a pas été accepté. Vérifiez-le, par exemple nom@exemple.ca.",
     phoneRejected:
       "Ce numéro de téléphone n'a pas été accepté. Vérifiez-le, par exemple 514 555-0199.",
     consentRequired:
@@ -494,6 +496,8 @@ const fr = {
     consentOptedOutSms: "Désinscrit (STOP)",
     consentOptedOutEmail: "Désinscrit",
     smsOptOutScope: "S'applique à toutes les cliniques CréneauLibre",
+    consentUnavailableSms: "SMS indisponible",
+    consentUnavailableEmail: "Courriel indisponible",
     consentUnknown: "Statut inconnu",
     attestAction: "Confirmer le consentement",
     attesting: "Confirmation en cours…",
@@ -504,6 +508,10 @@ const fr = {
       "Ce patient s'est désinscrit de ce canal : la clinique ne peut pas le réactiver.",
     attestNoContact: "Ce patient n'a pas de coordonnée pour ce canal.",
     attestInactive: "Cette inscription n'est plus active.",
+    attestInvalidPhone:
+      "Le numéro de téléphone enregistré pour ce patient est invalide. Pour le corriger, retirez cette inscription, puis ajoutez de nouveau le patient.",
+    attestInvalidEmail:
+      "Le courriel enregistré pour ce patient est invalide. Pour le corriger, retirez cette inscription, puis ajoutez de nouveau le patient.",
     attestUncertain:
       "Nous n'avons pas pu vérifier que le consentement est enregistré. Vérifiez votre connexion, puis le statut du patient avant de réessayer.",
     patientName: "Nom du patient",
@@ -517,6 +525,8 @@ const fr = {
     emailInvalid: "Entrez un courriel valide, par exemple nom@exemple.ca.",
     phoneInvalid:
       "Entrez un numéro valide, par exemple 514 555-0199, ou avec l'indicatif du pays, comme +33 1 23 45 67 89. Au Canada et aux États-Unis, l'indicatif régional et les trois chiffres suivants ne peuvent pas commencer par 0 ou 1.",
+    emailRejected:
+      "Ce courriel n'a pas été accepté. Vérifiez-le, par exemple nom@exemple.ca.",
     phoneRejected:
       "Ce numéro de téléphone n'a pas été accepté. Vérifiez-le, par exemple 514 555-0199.",
     servicesEmpty: "Aucun service pour l'instant.",
@@ -903,6 +913,11 @@ const fr = {
     columnEntity: "Élément",
     columnDetails: "Détails",
     system: "Système",
+    /** Shown instead of an account when the patient or the carrier acted. */
+    patientStop: "Patient (STOP)",
+    patientStart: "Patient (START)",
+    carrier: "Opérateur (21610)",
+    patientLink: "Patient (lien de désinscription)",
     pagination: "Pagination du journal d'audit",
     totalOne: "{count} événement",
     totalMany: "{count} événements",
@@ -925,6 +940,10 @@ const fr = {
       WAITLIST_ENTRY_DELETED: "Inscription supprimée",
       WAITLIST_CONSENT_RECORDED: "Consentement enregistré à l'ajout",
       WAITLIST_CONSENT_ATTESTED: "Consentement confirmé par la clinique",
+      WAITLIST_SMS_OPTED_OUT: "Désinscription des SMS (STOP)",
+      WAITLIST_SMS_OPTED_IN: "Désinscription des SMS annulée (START)",
+      WAITLIST_SMS_CARRIER_OPT_OUT_21610: "SMS bloqués par l'opérateur (21610)",
+      WAITLIST_EMAIL_UNSUBSCRIBED: "Désinscription des courriels",
       CLINIC_CONTACT_UPDATED: "Coordonnées de la clinique modifiées",
     },
     entities: {
@@ -953,7 +972,11 @@ const fr = {
     },
     sources: {
       ICS_IMPORT: "Import .ics",
+      TWILIO_WEBHOOK: "Réponse par SMS",
+      TWILIO_21610: "Envoi refusé par Twilio (erreur 21610)",
+      PUBLIC_UNSUBSCRIBE: "Lien de désinscription",
     },
+    channel: "Canal\u00a0: {channel}",
     priceChange: "{service}\u00a0: {change}",
     minutes: "{count} min",
     offersOne: "{count} offre envoyée",
@@ -1265,6 +1288,8 @@ const en: Dictionary = {
     emailInvalid: "Enter a valid email, for example name@example.com.",
     phoneInvalid:
       "Enter a valid number, for example 514-555-0199, or include the country code, such as +33 1 23 45 67 89. In Canada and the US, the area code and the next three digits cannot start with 0 or 1.",
+    emailRejected:
+      "This email was not accepted. Check it, for example name@example.com.",
     phoneRejected:
       "This phone number was not accepted. Check it, for example 514-555-0199.",
     consentRequired: "Check this box so the clinic can notify you.",
@@ -1487,6 +1512,8 @@ const en: Dictionary = {
     consentOptedOutSms: "Unsubscribed (STOP)",
     consentOptedOutEmail: "Unsubscribed",
     smsOptOutScope: "Applies to all CréneauLibre clinics",
+    consentUnavailableSms: "SMS unavailable",
+    consentUnavailableEmail: "Email unavailable",
     consentUnknown: "Status unknown",
     attestAction: "Confirm consent",
     attesting: "Confirming…",
@@ -1497,6 +1524,10 @@ const en: Dictionary = {
       "This patient unsubscribed from this channel: the clinic cannot reactivate it.",
     attestNoContact: "This patient has no contact details for this channel.",
     attestInactive: "This registration is no longer active.",
+    attestInvalidPhone:
+      "The phone number on file for this patient is invalid. To correct it, remove this registration, then add the patient again.",
+    attestInvalidEmail:
+      "The email on file for this patient is invalid. To correct it, remove this registration, then add the patient again.",
     attestUncertain:
       "We could not check that the consent was saved. Check your connection, then check the patient's status before trying again.",
     patientName: "Patient name",
@@ -1510,6 +1541,8 @@ const en: Dictionary = {
     emailInvalid: "Enter a valid email, for example name@example.com.",
     phoneInvalid:
       "Enter a valid number, for example 514-555-0199, or include the country code, such as +33 1 23 45 67 89. In Canada and the US, the area code and the next three digits cannot start with 0 or 1.",
+    emailRejected:
+      "This email was not accepted. Check it, for example name@example.com.",
     phoneRejected:
       "This phone number was not accepted. Check it, for example 514-555-0199.",
     servicesEmpty: "No services yet.",
@@ -1883,6 +1916,10 @@ const en: Dictionary = {
     columnEntity: "Item",
     columnDetails: "Details",
     system: "System",
+    patientStop: "Patient (STOP)",
+    patientStart: "Patient (START)",
+    carrier: "Carrier (21610)",
+    patientLink: "Patient (unsubscribe link)",
     pagination: "Audit log pagination",
     totalOne: "{count} event",
     totalMany: "{count} events",
@@ -1905,6 +1942,10 @@ const en: Dictionary = {
       WAITLIST_ENTRY_DELETED: "Waitlist entry deleted",
       WAITLIST_CONSENT_RECORDED: "Consent recorded when added",
       WAITLIST_CONSENT_ATTESTED: "Consent confirmed by the clinic",
+      WAITLIST_SMS_OPTED_OUT: "Unsubscribed from SMS (STOP)",
+      WAITLIST_SMS_OPTED_IN: "SMS opt-out cancelled (START)",
+      WAITLIST_SMS_CARRIER_OPT_OUT_21610: "SMS blocked by the carrier (21610)",
+      WAITLIST_EMAIL_UNSUBSCRIBED: "Unsubscribed from emails",
       CLINIC_CONTACT_UPDATED: "Clinic contact details updated",
     },
     entities: {
@@ -1932,7 +1973,11 @@ const en: Dictionary = {
     },
     sources: {
       ICS_IMPORT: ".ics import",
+      TWILIO_WEBHOOK: "Text message reply",
+      TWILIO_21610: "Message refused by Twilio (error 21610)",
+      PUBLIC_UNSUBSCRIBE: "Unsubscribe link",
     },
+    channel: "Channel: {channel}",
     priceChange: "{service}: {change}",
     minutes: "{count} min",
     offersOne: "{count} offer sent",

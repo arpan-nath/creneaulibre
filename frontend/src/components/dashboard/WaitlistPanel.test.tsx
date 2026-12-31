@@ -111,6 +111,7 @@ const TEXTS = {
       "SMS : Consentement manquant",
     ],
     optedOut: ["Courriel : Désinscrit", "SMS : Désinscrit (STOP)"],
+    unavailable: ["Courriel indisponible", "SMS indisponible"],
     stopScope: "S'applique à toutes les cliniques CréneauLibre",
     confirm: "Confirmer le consentement",
     confirmed: "Consentement confirmé (SMS) : Marie Roy.",
@@ -126,6 +127,14 @@ const TEXTS = {
       "Entrez un numéro valide, par exemple 514 555-0199, ou avec l'indicatif du pays, comme +33 1 23 45 67 89. Au Canada et aux États-Unis, l'indicatif régional et les trois chiffres suivants ne peuvent pas commencer par 0 ou 1.",
     phoneRejected:
       "Ce numéro de téléphone n'a pas été accepté. Vérifiez-le, par exemple 514 555-0199.",
+    emailRejected:
+      "Ce courriel n'a pas été accepté. Vérifiez-le, par exemple nom@exemple.ca.",
+    emailInvalid: "Entrez un courriel valide, par exemple nom@exemple.ca.",
+    storedInvalid: {
+      SMS: "Le numéro de téléphone enregistré pour ce patient est invalide. Pour le corriger, retirez cette inscription, puis ajoutez de nouveau le patient.",
+      EMAIL:
+        "Le courriel enregistré pour ce patient est invalide. Pour le corriger, retirez cette inscription, puis ajoutez de nouveau le patient.",
+    },
     invalid:
       "Certaines informations ont été refusées. Vérifiez les champs et réessayez.",
   },
@@ -146,6 +155,7 @@ const TEXTS = {
     ok: ["Email allowed", "SMS allowed"],
     missing: ["Email: Consent missing", "SMS: Consent missing"],
     optedOut: ["Email: Unsubscribed", "SMS: Unsubscribed (STOP)"],
+    unavailable: ["Email unavailable", "SMS unavailable"],
     stopScope: "Applies to all CréneauLibre clinics",
     confirm: "Confirm consent",
     confirmed: "Consent confirmed (SMS): Marie Roy.",
@@ -162,6 +172,14 @@ const TEXTS = {
       "Enter a valid number, for example 514-555-0199, or include the country code, such as +33 1 23 45 67 89. In Canada and the US, the area code and the next three digits cannot start with 0 or 1.",
     phoneRejected:
       "This phone number was not accepted. Check it, for example 514-555-0199.",
+    emailRejected:
+      "This email was not accepted. Check it, for example name@example.com.",
+    emailInvalid: "Enter a valid email, for example name@example.com.",
+    storedInvalid: {
+      SMS: "The phone number on file for this patient is invalid. To correct it, remove this registration, then add the patient again.",
+      EMAIL:
+        "The email on file for this patient is invalid. To correct it, remove this registration, then add the patient again.",
+    },
     invalid:
       "Some of the information was rejected. Check the fields and try again.",
   },
@@ -286,8 +304,8 @@ describe.each(["fr", "en"] as const)("adding a patient (%s)", (lang) => {
     vi.mocked(createWaitlistEntry).mockRejectedValueOnce(
       new ApiError(
         400,
-        "VALIDATION_ERROR",
-        "Requête invalide : le téléphone du patient est invalide.",
+        "INVALID_CONTACT",
+        "Le téléphone du patient est invalide.",
       ),
     );
     renderPanel([], lang);
@@ -310,16 +328,48 @@ describe.each(["fr", "en"] as const)("adding a patient (%s)", (lang) => {
     expect(await screen.findByText(text.added)).toBeVisible();
   });
 
-  it("does not blame the phone number for another refusal", async () => {
+  async function sendBoth(address = "marie@example.com") {
+    renderPanel([], lang);
+    await fillIn();
+    await userEvent.type(emailField(), address);
+    await userEvent.type(phoneField(), "514 555-0199");
+    await userEvent.click(box(text.email));
+    await userEvent.click(box(text.sms));
+    await submit();
+  }
+
+  it("points to an email refused by the API", async () => {
+    vi.mocked(createWaitlistEntry).mockRejectedValue(
+      new ApiError(
+        400,
+        "INVALID_CONTACT",
+        "Le courriel du patient est invalide.",
+      ),
+    );
+    await sendBoth();
+    expect(await screen.findByText(text.emailRejected)).toBeVisible();
+    expect(emailField()).toHaveAccessibleDescription(text.emailRejected);
+    expect(emailField()).toHaveFocus();
+    expect(phoneField()).toBeValid();
+    expect(screen.queryByText(text.phoneRejected)).toBeNull();
+    expect(screen.queryByText(text.invalid)).toBeNull();
+  });
+
+  it("blocks an email that the API would refuse", async () => {
+    await sendBoth("marie@example..com");
+    expect(await screen.findByText(text.emailInvalid)).toBeVisible();
+    expect(emailField()).toHaveFocus();
+    expect(createWaitlistEntry).not.toHaveBeenCalled();
+  });
+
+  it("does not blame a contact for another refusal", async () => {
     vi.mocked(createWaitlistEntry).mockRejectedValue(
       new ApiError(400, "VALIDATION_ERROR", "Request failed with status 400"),
     );
-    renderPanel([], lang);
-    await fillIn();
-    await userEvent.type(emailField(), "marie@example.com");
-    await userEvent.click(box(text.email));
-    await submit();
+    await sendBoth();
     expect(await screen.findByText(text.invalid)).toBeVisible();
+    expect(emailField()).toBeValid();
+    expect(phoneField()).toBeValid();
     expect(screen.queryByText(text.phoneRejected)).toBeNull();
   });
 });
@@ -343,6 +393,7 @@ describe.each(["fr", "en"] as const)("consent of an entry (%s)", (lang) => {
     ["NO_CONSENT", text.missing, 2],
     // Only the patient can come back.
     ["OPTED_OUT", text.optedOut, 0],
+    ["UNAVAILABLE", text.unavailable, 0],
     ["NOT_PROVIDED", [], 0],
   ] as const)("is shown for each channel: %s", (status, expected, actions) => {
     renderPanel([{ smsStatus: status, emailStatus: status }], lang);
@@ -362,7 +413,40 @@ describe.each(["fr", "en"] as const)("consent of an entry (%s)", (lang) => {
     );
   });
 
-  it.each(["OK", "NO_CONSENT", "NOT_PROVIDED", null] as const)(
+  it.each([
+    ["SMS", { smsStatus: "UNAVAILABLE" }, [text.ok[0], text.unavailable[1]]],
+    ["EMAIL", { emailStatus: "UNAVAILABLE" }, [text.unavailable[0], text.ok[1]]],
+  ] as const)(
+    "gives no reason and no action when unavailable: %s",
+    (channel, status, expected) => {
+      renderPanel([status], lang);
+      expect(badges(lang)).toEqual(expected);
+      expect(confirmButtons()).toHaveLength(0);
+      expect(screen.queryByText(text.stopScope)).toBeNull();
+
+      const label = text.unavailable[channel === "SMS" ? 1 : 0];
+      const item = screen.getByText(label).closest("li")!;
+      // Nothing but the badge, for a screen reader or on hover either.
+      expect(item).toHaveTextContent(new RegExp(`^${label}$`));
+      for (const element of [item, ...item.querySelectorAll("*")]) {
+        expect(
+          element.getAttributeNames().filter((name) => name !== "class"),
+        ).toEqual([]);
+      }
+      // The attributes of the whole entry are read too.
+      expect(item.parentElement!.closest("li")!.outerHTML).not.toMatch(
+        /STOP|21610|cliniques|clinics|autre clinique|another clinic/i,
+      );
+    },
+  );
+
+  it.each([
+    "OK",
+    "NO_CONSENT",
+    "UNAVAILABLE",
+    "NOT_PROVIDED",
+    null,
+  ] as const)(
     "does not mention every clinic for an email opt-out and the SMS status %s",
     (smsStatus) => {
       renderPanel([{ smsStatus, emailStatus: "OPTED_OUT" }], lang);
@@ -424,6 +508,26 @@ describe.each(["fr", "en"] as const)("consent of an entry (%s)", (lang) => {
     expect(screen.queryByText(text.conflict)).toBeNull();
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["SMS", "EMAIL"] as const)(
+    "says that the contact on file is invalid: %s",
+    async (channel) => {
+      vi.mocked(attestWaitlistConsent).mockRejectedValue(
+        // The channel is known: the message does not matter.
+        new ApiError(400, "INVALID_CONTACT", "Request failed with status 400"),
+      );
+      const sms = channel === "SMS";
+      renderPanel([{ [sms ? "smsStatus" : "emailStatus"]: "NO_CONSENT" }], lang);
+      await userEvent.click(confirmButtons()[0]);
+      await userEvent.click(box(sms ? text.sms : text.email));
+      await userEvent.click(screen.getByRole("button", { name: text.confirm }));
+      const error = await screen.findByText(text.storedInvalid[channel]);
+      expect(error).toBeVisible();
+      expect(document.activeElement).toContainElement(error);
+      expect(error.closest("li")).toHaveTextContent("Marie Roy");
+      expect(onRefresh).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([undefined, null, "PAUSED" as never])(
     "is unknown, with nothing to confirm, for the status %s",

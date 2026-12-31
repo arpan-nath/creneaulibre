@@ -5,6 +5,7 @@ import {
   AUDIT_ENTITY_TYPES,
   auditActionLabel,
   auditActionTone,
+  auditActorLabel,
   buildAuditLogQuery,
   formatAuditDetails,
   formatAuditEntity,
@@ -218,6 +219,47 @@ describe("formatAuditDetails, metadata written by the backend", () => {
       "Service #4",
     ],
     [
+      "WAITLIST_CONSENT_ATTESTED",
+      {
+        channel: "SMS",
+        consentSource: "CLINIC_ATTESTED",
+        consentTextVersion: "2026-12-31.v1",
+      },
+      "Canal : SMS",
+      "Channel: SMS",
+    ],
+    [
+      "WAITLIST_SMS_OPTED_OUT",
+      { source: "TWILIO_WEBHOOK", channel: "SMS" },
+      "Réponse par SMS · Canal : SMS",
+      "Text message reply · Channel: SMS",
+    ],
+    [
+      "WAITLIST_SMS_OPTED_IN",
+      { source: "TWILIO_WEBHOOK", channel: "SMS" },
+      "Réponse par SMS · Canal : SMS",
+      "Text message reply · Channel: SMS",
+    ],
+    [
+      "WAITLIST_SMS_CARRIER_OPT_OUT_21610",
+      { source: "TWILIO_21610", channel: "SMS" },
+      "Envoi refusé par Twilio (erreur 21610) · Canal : SMS",
+      "Message refused by Twilio (error 21610) · Channel: SMS",
+    ],
+    [
+      "WAITLIST_EMAIL_UNSUBSCRIBED",
+      { source: "PUBLIC_UNSUBSCRIBE", channel: "EMAIL" },
+      "Lien de désinscription · Canal : Courriel",
+      "Unsubscribe link · Channel: Email",
+    ],
+    // Unknown values are shown as sent.
+    [
+      "WAITLIST_SMS_OPTED_OUT",
+      { source: "OTHER", channel: "constructor" },
+      "OTHER · Canal : constructor",
+      "OTHER · Channel: constructor",
+    ],
+    [
       "CLINIC_CONTACT_UPDATED",
       { addressSet: true, phoneSet: false, fieldsChanged: ["phone"] },
       "—",
@@ -293,6 +335,22 @@ describe("labels", () => {
       "Consentement confirmé par la clinique",
       "Consent confirmed by the clinic",
     ],
+    WAITLIST_SMS_OPTED_OUT: [
+      "Désinscription des SMS (STOP)",
+      "Unsubscribed from SMS (STOP)",
+    ],
+    WAITLIST_SMS_OPTED_IN: [
+      "Désinscription des SMS annulée (START)",
+      "SMS opt-out cancelled (START)",
+    ],
+    WAITLIST_SMS_CARRIER_OPT_OUT_21610: [
+      "SMS bloqués par l'opérateur (21610)",
+      "SMS blocked by the carrier (21610)",
+    ],
+    WAITLIST_EMAIL_UNSUBSCRIBED: [
+      "Désinscription des courriels",
+      "Unsubscribed from emails",
+    ],
     CLINIC_CONTACT_UPDATED: [
       "Coordonnées de la clinique modifiées",
       "Clinic contact details updated",
@@ -301,8 +359,8 @@ describe("labels", () => {
 
   const NOT_EMITTED = ["SLOT_UPDATED", "SLOT_DELETED", "SERVICE_DELETED"];
 
-  it("offers the 13 actions of the backend as filters", () => {
-    expect(AUDIT_ACTIONS).toHaveLength(13);
+  it("offers the 17 actions of the backend as filters", () => {
+    expect(AUDIT_ACTIONS).toHaveLength(17);
     expect([...AUDIT_ACTIONS].sort()).toEqual(
       Object.keys(LABELS)
         .filter((action) => !NOT_EMITTED.includes(action))
@@ -334,6 +392,13 @@ describe("labels", () => {
     expect(auditActionTone("WAITLIST_CONSENT_ATTESTED")).toBe("success");
   });
 
+  it("tells an opt-out from its cancellation, which gives no consent", () => {
+    expect(auditActionTone("WAITLIST_SMS_OPTED_OUT")).toBe("danger");
+    expect(auditActionTone("WAITLIST_SMS_CARRIER_OPT_OUT_21610")).toBe("danger");
+    expect(auditActionTone("WAITLIST_EMAIL_UNSUBSCRIBED")).toBe("danger");
+    expect(auditActionTone("WAITLIST_SMS_OPTED_IN")).toBe("neutral");
+  });
+
   it("shows an unknown action as is, in a muted tone", () => {
     for (const action of ["CLINIC_RENAMED", "constructor"]) {
       expect(auditActionLabel(action, "fr")).toBe(action);
@@ -351,6 +416,51 @@ describe("labels", () => {
     expect(formatAuditEntity({ ...slot, entityType: "INVOICE" }, "fr")).toBe(
       "INVOICE #12",
     );
+  });
+});
+
+describe("auditActorLabel", () => {
+  it.each<[AuditAction, AuditLogItem["metadata"], fr: string, en: string]>([
+    [
+      "WAITLIST_SMS_OPTED_OUT",
+      { source: "TWILIO_WEBHOOK" },
+      "Patient (STOP)",
+      "Patient (STOP)",
+    ],
+    [
+      "WAITLIST_SMS_OPTED_IN",
+      { source: "TWILIO_WEBHOOK" },
+      "Patient (START)",
+      "Patient (START)",
+    ],
+    [
+      "WAITLIST_SMS_CARRIER_OPT_OUT_21610",
+      { source: "TWILIO_21610" },
+      "Opérateur (21610)",
+      "Carrier (21610)",
+    ],
+    [
+      "WAITLIST_EMAIL_UNSUBSCRIBED",
+      { source: "PUBLIC_UNSUBSCRIBE" },
+      "Patient (lien de désinscription)",
+      "Patient (unsubscribe link)",
+    ],
+    ["SLOT_CREATED", { source: "TWILIO_WEBHOOK" }, "Système", "System"],
+    ["SLOT_CREATED", { source: "ICS_IMPORT" }, "Système", "System"],
+    ["WAITLIST_SMS_OPTED_OUT", null, "Système", "System"],
+  ])("names who did %s %j without an account", (action, metadata, fr, en) => {
+    const item = { action, metadata, actorEmail: null };
+    expect(auditActorLabel(item, "fr")).toBe(fr);
+    expect(auditActorLabel(item, "en")).toBe(en);
+  });
+
+  it("prefers the account", () => {
+    const item = {
+      action: "SLOT_CREATED",
+      metadata: { source: "TWILIO_21610" },
+      actorEmail: "owner@example.com",
+    };
+    expect(auditActorLabel(item, "fr")).toBe("owner@example.com");
   });
 });
 

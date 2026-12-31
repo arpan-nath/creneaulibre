@@ -139,6 +139,8 @@ export type ChannelConsentStatus =
   | "OK"
   | "NO_CONSENT"
   | "OPTED_OUT"
+  /** The channel cannot be used: the reason is never given nor shown. */
+  | "UNAVAILABLE"
   | "NOT_PROVIDED";
 
 /** A single channel, unlike NotifyChannel. */
@@ -350,6 +352,10 @@ export type AuditAction =
   | "WAITLIST_ENTRY_DELETED"
   | "WAITLIST_CONSENT_RECORDED"
   | "WAITLIST_CONSENT_ATTESTED"
+  | "WAITLIST_SMS_OPTED_OUT"
+  | "WAITLIST_SMS_OPTED_IN"
+  | "WAITLIST_SMS_CARRIER_OPT_OUT_21610"
+  | "WAITLIST_EMAIL_UNSUBSCRIBED"
   | "CLINIC_CONTACT_UPDATED";
 
 export interface AuditLogItem {
@@ -358,7 +364,7 @@ export interface AuditLogItem {
   action: AuditAction | (string & {});
   entityType: string;
   entityId: number | null;
-  /** The actor fields are null for an event triggered by the system. */
+  /** The actor fields are null when nobody was signed in, such as a patient. */
   actorUserId: number | null;
   actorEmail: string | null;
   actorRole: UserRole | null;
@@ -452,6 +458,7 @@ export type KnownApiErrorCode =
   | "VALIDATION_ERROR"
   | "BAD_REQUEST"
   | "CONSENT_REQUIRED"
+  | "INVALID_CONTACT"
   | "INVALID_SIGNATURE"
   // 401
   | "UNAUTHORIZED"

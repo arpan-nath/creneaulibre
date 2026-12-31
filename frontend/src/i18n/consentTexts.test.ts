@@ -8,6 +8,14 @@ const VERSION = "2026-12-31.v1";
 
 /** Approved texts, by name of the constant in ConsentTexts.java. */
 const APPROVED = {
+  PUBLIC_WAITLIST_CONSENT_SMS_FR:
+    "J'accepte de recevoir des alertes de {clinic} par SMS quand un créneau se libère. Je peux me désinscrire à tout moment en répondant STOP.",
+  PUBLIC_WAITLIST_CONSENT_SMS_EN:
+    "I agree to receive alerts from {clinic} by text message (SMS) when a slot opens up. I can unsubscribe at any time by replying STOP.",
+  PUBLIC_WAITLIST_CONSENT_EMAIL_FR:
+    "J'accepte de recevoir des alertes de {clinic} par courriel quand un créneau se libère. Chaque courriel contient un lien de désinscription.",
+  PUBLIC_WAITLIST_CONSENT_EMAIL_EN:
+    "I agree to receive alerts from {clinic} by email when a slot opens up. Each email contains an unsubscribe link.",
   CLINIC_ATTESTATION_SMS_FR:
     "Je confirme que ce patient a accepté de recevoir des messages de {clinic} par SMS au sujet des places libérées.",
   CLINIC_ATTESTATION_SMS_EN:
@@ -24,6 +32,10 @@ it("displays the approved texts, word for word", () => {
   const { fr, en } = dictionaries;
   expect(CONSENT_TEXT_VERSION).toBe(VERSION);
   expect({
+    PUBLIC_WAITLIST_CONSENT_SMS_FR: fr.publicWaitlist.consentSms,
+    PUBLIC_WAITLIST_CONSENT_SMS_EN: en.publicWaitlist.consentSms,
+    PUBLIC_WAITLIST_CONSENT_EMAIL_FR: fr.publicWaitlist.consentEmail,
+    PUBLIC_WAITLIST_CONSENT_EMAIL_EN: en.publicWaitlist.consentEmail,
     CLINIC_ATTESTATION_SMS_FR: fr.dashboard.attestSms,
     CLINIC_ATTESTATION_SMS_EN: en.dashboard.attestSms,
     CLINIC_ATTESTATION_EMAIL_FR: fr.dashboard.attestEmail,

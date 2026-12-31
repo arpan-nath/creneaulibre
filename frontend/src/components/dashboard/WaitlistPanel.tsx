@@ -8,9 +8,9 @@ import {
   cancelWaitlistEntry,
   channelConsent,
   createWaitlistEntry,
-  isPhoneRejected,
+  rejectedContact,
 } from "@/lib/api";
-import { EMAIL_PATTERN, normalizePhone } from "@/lib/validation";
+import { isPatientEmail, normalizePhone } from "@/lib/validation";
 import type {
   ChannelConsentStatus,
   ConsentChannel,
@@ -79,6 +79,8 @@ const STATUSES: Record<WaitlistStatus, { label: MessageKey; tone: BadgeTone }> =
 interface ConsentBadge {
   labels: Record<ConsentChannel, MessageKey>;
   tone: BadgeTone;
+  /** The labels already name their channel. */
+  namesChannel?: true;
 }
 
 /** Neither allowed nor missing: there is nothing to confirm. */
@@ -94,6 +96,7 @@ const CONSENTS: Record<
   OK: {
     labels: { SMS: "consentOkSms", EMAIL: "consentOkEmail" },
     tone: "success",
+    namesChannel: true,
   },
   NO_CONSENT: {
     labels: { SMS: "consentMissing", EMAIL: "consentMissing" },
@@ -103,11 +106,29 @@ const CONSENTS: Record<
     labels: { SMS: "consentOptedOutSms", EMAIL: "consentOptedOutEmail" },
     tone: "danger",
   },
+  // May come from another clinic: nothing more is said, and nothing can be done.
+  UNAVAILABLE: {
+    labels: { SMS: "consentUnavailableSms", EMAIL: "consentUnavailableEmail" },
+    tone: "muted",
+    namesChannel: true,
+  },
 };
 
 const ATTESTATIONS: Record<ConsentChannel, MessageKey> = {
   SMS: "attestSms",
   EMAIL: "attestEmail",
+};
+
+/** The contact on file, that the API refuses to confirm. */
+const INVALID_CONTACTS: Record<ConsentChannel, MessageKey> = {
+  SMS: "attestInvalidPhone",
+  EMAIL: "attestInvalidEmail",
+};
+
+/** Field of the form for a contact that the API refused. */
+const REJECTED_CONTACTS: Record<ConsentChannel, FieldErrors<Field>> = {
+  SMS: { patientPhone: "phoneRejected" },
+  EMAIL: { patientEmail: "emailRejected" },
 };
 
 /** Why a consent cannot be confirmed, by code of the 409. */
@@ -137,7 +158,7 @@ function parse(
   if (!patientName) errors.patientName = "required";
   if (!email) {
     if (notifyChannel !== "SMS") errors.patientEmail = "required";
-  } else if (!EMAIL_PATTERN.test(email)) errors.patientEmail = "emailInvalid";
+  } else if (!isPatientEmail(email)) errors.patientEmail = "emailInvalid";
   if (email && !values.emailConsent) errors.emailConsent = "attestRequired";
   if (!phone) {
     if (notifyChannel !== "EMAIL") errors.patientPhone = "required";
@@ -228,7 +249,7 @@ export function WaitlistPanel({
     return message === "errorUncertain" ? "removeUncertain" : message;
   }
 
-  function toAttestError(error: unknown): MessageKey {
+  function toAttestError(error: unknown, channel: ConsentChannel): MessageKey {
     const message = onError(error);
     if (error instanceof ApiError) {
       if (error.status === 404 || error.status === 409) {
@@ -237,6 +258,7 @@ export function WaitlistPanel({
           ? "removeNotFound"
           : toConflictKey(error.code);
       }
+      if (error.code === "INVALID_CONTACT") return INVALID_CONTACTS[channel];
     }
     if (message === "errorUncertain") return "attestUncertain";
     // There is no field to check here.
@@ -283,7 +305,7 @@ export function WaitlistPanel({
       entry,
       channel,
       () => attestWaitlistConsent(session.clinicId, entry.id, channel),
-      toAttestError,
+      (error) => toAttestError(error, channel),
     );
 
   /**
@@ -308,7 +330,9 @@ export function WaitlistPanel({
   function renderConsent(entry: WaitlistEntryDto, channel: ConsentChannel) {
     const consent = channelConsent(entry, channel);
     if (consent === "NOT_PROVIDED") return null;
-    const { labels, tone } = consent ? CONSENTS[consent] : UNKNOWN_CONSENT;
+    const { labels, tone, namesChannel } = consent
+      ? CONSENTS[consent]
+      : UNKNOWN_CONSENT;
     const channelName = d[CHANNEL_BADGES[channel]];
     const label = d[labels[channel]];
     // STOP applies to every clinic, unlike an email unsubscribe.
@@ -323,8 +347,7 @@ export function WaitlistPanel({
             tone={tone}
             describedBy={scopeId}
             label={
-              // This one already names its channel.
-              consent === "OK"
+              namesChannel
                 ? label
                 : fill(d.consentStatus, { channel: channelName, status: label })
             }
@@ -510,10 +533,10 @@ function WaitlistForm({
     submit: async (body) =>
       onSaved(await createWaitlistEntry(session.clinicId, body)),
     onError,
-    toFieldErrors: (error, body) =>
-      isPhoneRejected(error, body.patientPhone)
-        ? { patientPhone: "phoneRejected" }
-        : null,
+    toFieldErrors: (error, body) => {
+      const rejected = rejectedContact(error, body);
+      return rejected && REJECTED_CONTACTS[rejected];
+    },
   });
   const channel = form.values.notifyChannel;
   const emailRequired = channel !== "SMS";

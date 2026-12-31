@@ -9,7 +9,7 @@ import {
   getCancelPreview,
   getMe,
   getUnsubscribe,
-  isPhoneRejected,
+  rejectedContact,
   unsubscribeEmail,
   updateClinicContact,
 } from "./api";
@@ -109,10 +109,17 @@ describe("channelConsent", () => {
     return channelConsent(full as WaitlistEntryDto, "SMS");
   };
 
-  it.each(["OK", "NO_CONSENT", "OPTED_OUT", "NOT_PROVIDED"])(
+  it.each(["OK", "NO_CONSENT", "OPTED_OUT", "UNAVAILABLE", "NOT_PROVIDED"])(
     "keeps a known status: %s",
     (smsStatus) => expect(consent({ smsStatus })).toBe(smsStatus),
   );
+
+  it("keeps an unavailable email", () => {
+    const entry = { patientEmail: "marie@example.com" } as WaitlistEntryDto;
+    expect(
+      channelConsent({ ...entry, emailStatus: "UNAVAILABLE" }, "EMAIL"),
+    ).toBe("UNAVAILABLE");
+  });
 
   it.each([undefined, null, "PAUSED"])(
     "never takes %s for a consent",
@@ -123,34 +130,41 @@ describe("channelConsent", () => {
   );
 });
 
-describe("isPhoneRejected", () => {
-  const PHONE = "+15145550199";
-  const invalid = (message: string) =>
-    new ApiError(400, "VALIDATION_ERROR", message);
+describe("rejectedContact", () => {
+  const PHONE = "Le téléphone du patient est invalide.";
+  const EMAIL = "Le courriel du patient est invalide.";
+  const patientPhone = "+15145550199";
+  const patientEmail = "marie@example.com";
+  const both = { patientPhone, patientEmail };
 
   it.each([
-    ["Requête invalide : le téléphone du patient est invalide.", true],
-    [
-      "Requête invalide : le courriel du patient est invalide ; le téléphone du patient est invalide.",
-      true,
-    ],
-    // Nothing recognizable: the phone is the likely reason.
-    ["Request failed with status 400", true],
-    ["Requête invalide : le courriel du patient est invalide.", false],
-    ["Requête invalide : le service est obligatoire.", false],
-  ])("reads the message: %s", (message, expected) => {
-    expect(isPhoneRejected(invalid(message), PHONE)).toBe(expected);
+    [PHONE, both, "SMS"],
+    [EMAIL, both, "EMAIL"],
+    [PHONE, { patientPhone }, "SMS"],
+    [EMAIL, { patientEmail }, "EMAIL"],
+    // Unknown message: the contact that was sent, the phone first.
+    ["Request failed with status 400", { patientPhone }, "SMS"],
+    ["Request failed with status 400", { patientEmail }, "EMAIL"],
+    ["Request failed with status 400", both, "SMS"],
+    // A contact that was not sent has no field to show the error on.
+    [PHONE, { patientEmail }, "EMAIL"],
+    [EMAIL, { patientPhone }, "SMS"],
+    [PHONE, {}, null],
+  ])("reads %j for %j", (message, sent, expected) => {
+    const error = new ApiError(400, "INVALID_CONTACT", message);
+    expect(rejectedContact(error, sent)).toBe(expected);
   });
 
-  it("needs a phone number and a validation error", () => {
-    const message = "le téléphone du patient est invalide";
-    expect(isPhoneRejected(invalid(message), undefined)).toBe(false);
+  it("ignores any other error, whatever its message", () => {
     for (const error of [
-      new ApiError(400, "CONSENT_REQUIRED", message),
-      new ApiError(500, "INTERNAL_ERROR", message),
-      new Error(message),
+      new ApiError(400, "VALIDATION_ERROR", PHONE),
+      new ApiError(400, "VALIDATION_ERROR", `Requête invalide : ${EMAIL}`),
+      new ApiError(400, "CONSENT_REQUIRED", PHONE),
+      new ApiError(500, "INTERNAL_ERROR", PHONE),
+      new ApiError(400, null, PHONE),
+      new Error(PHONE),
     ]) {
-      expect(isPhoneRejected(error, PHONE)).toBe(false);
+      expect(rejectedContact(error, both)).toBeNull();
     }
   });
 });

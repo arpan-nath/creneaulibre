@@ -13,11 +13,11 @@ import { useLanguage } from "@/i18n/LanguageProvider";
 import {
   ApiError,
   getPublicClinic,
-  isPhoneRejected,
   isRateLimited,
   joinPublicWaitlist,
+  rejectedContact,
 } from "@/lib/api";
-import { EMAIL_PATTERN, normalizePhone } from "@/lib/validation";
+import { isPatientEmail, normalizePhone } from "@/lib/validation";
 import type {
   NotifyChannel,
   PublicClinicDto,
@@ -117,7 +117,7 @@ function parse(
   if (!patientName) errors.patientName = "required";
   if (needsEmail(notifyChannel)) {
     if (!email) errors.patientEmail = "required";
-    else if (!EMAIL_PATTERN.test(email)) errors.patientEmail = "emailInvalid";
+    else if (!isPatientEmail(email)) errors.patientEmail = "emailInvalid";
     if (!values.emailConsent) errors.emailConsent = "consentRequired";
   }
   if (needsPhone(notifyChannel)) {
@@ -387,9 +387,13 @@ function JoinForm({
           });
           return;
         }
-        if (isPhoneRejected(error, parsed.body.patientPhone)) {
-          setErrors({ patientPhone: "phoneRejected" });
-          form.querySelector<HTMLElement>('[name="patientPhone"]')?.focus();
+        const rejected = rejectedContact(error, parsed.body);
+        if (rejected) {
+          const name = rejected === "SMS" ? "patientPhone" : "patientEmail";
+          setErrors({
+            [name]: rejected === "SMS" ? "phoneRejected" : "emailRejected",
+          });
+          form.querySelector<HTMLElement>(`[name="${name}"]`)?.focus();
           return;
         }
         setFormError(toMessageKey(error));
