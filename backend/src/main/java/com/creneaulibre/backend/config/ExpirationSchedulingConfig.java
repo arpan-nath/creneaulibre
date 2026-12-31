@@ -18,7 +18,7 @@ class ExpirationSchedulingConfig {
         this.expiration = expiration;
     }
 
-    /** Une erreur est journalisée par Spring et n'empêche pas le passage suivant. */
+    /** An error is logged by ScheduledTaskErrorConfig, and does not prevent the next run. */
     @Scheduled(fixedDelayString = "${app.expiration.interval}")
     void expireDue() {
         expiration.expireDue();

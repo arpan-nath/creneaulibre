@@ -1,11 +1,15 @@
 package com.creneaulibre.backend.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -14,10 +18,23 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
+import com.creneaulibre.backend.domain.Clinic;
+import com.creneaulibre.backend.domain.NotifyChannel;
+import com.creneaulibre.backend.domain.User;
+import com.creneaulibre.backend.domain.UserRole;
+import com.creneaulibre.backend.domain.WaitlistEntry;
 import com.creneaulibre.backend.notification.NotificationSender;
+import com.creneaulibre.backend.repository.ClinicRepository;
+import com.creneaulibre.backend.repository.ServiceRepository;
+import com.creneaulibre.backend.repository.SlotRepository;
+import com.creneaulibre.backend.repository.UserRepository;
+import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import com.creneaulibre.backend.service.DemoClinicCleanupService;
 import com.creneaulibre.backend.service.OfferExpirationService;
 import com.creneaulibre.backend.service.SlotClaimService;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -29,9 +46,17 @@ import java.util.TreeSet;
 import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.hibernate.engine.jdbc.spi.SqlExceptionHelper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.ApplicationContext;
 import org.springframework.core.task.SyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -39,6 +64,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /**
  * Guard: no name, phone, email or offer token of a patient in the technical logs, over the whole life of an offer. The
@@ -91,11 +117,35 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
     @MockitoSpyBean
     private JdbcTemplate jdbc;
 
-    @Autowired
+    @MockitoSpyBean
     private OfferExpirationService expiration;
 
-    @Autowired
+    @MockitoSpyBean
     private DemoClinicCleanupService demoCleanup;
+
+    @Autowired
+    private ApplicationContext context;
+
+    @Autowired
+    private ClinicRepository clinics;
+
+    @Autowired
+    private ServiceRepository services;
+
+    @Autowired
+    private UserRepository users;
+
+    @Autowired
+    private WaitlistEntryRepository entries;
+
+    @Autowired
+    private SlotRepository slots;
+
+    @Autowired
+    private Clock clock;
+
+    @Autowired
+    private PlatformTransactionManager transactions;
 
     @Test
     void theLifeOfAnOfferLogsNoPatientData() throws Exception {
@@ -250,6 +300,140 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
 
         assertLoggedWithoutMessages(logs, DemoClinicCleanupService.class.getName(), "could not be purged");
         assertNoneIn(logs, SMS_PATIENT.secrets());
+    }
+
+    /** The query that lists the demos, before any of them is purged. */
+    @Test
+    void aFailedSearchOfTheDemosToCleanLogsNoPatientData() throws Exception {
+        ClinicRepository failing = mock(ClinicRepository.class);
+        doThrow(quoting(SMS_PATIENT)).when(failing).findDemoIdsCreatedBefore(any(Instant.class));
+        DemoClinicCleanupService cleanup = new DemoClinicCleanupService(failing, slots, jdbc, clock, transactions);
+
+        List<String> logs = capture(() -> assertThat(cleanup.purgeExpired()).isZero());
+
+        assertLoggedWithoutMessages(logs, DemoClinicCleanupService.class.getName(), "could not be listed");
+        assertNoneIn(logs, SMS_PATIENT.secrets());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aFailedExpirationTaskLogsNoPatientData(boolean virtualThreads) throws Exception {
+        aFailedScheduledTaskLogsNoPatientData("app.expiration", virtualThreads, () -> {
+            doThrow(quoting(SMS_PATIENT)).when(expiration).expireDue();
+            return () -> verify(expiration, timeout(10_000).atLeast(2)).expireDue();
+        });
+    }
+
+    /** What the service does not catch itself. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aFailedDemoCleanupTaskLogsNoPatientData(boolean virtualThreads) throws Exception {
+        aFailedScheduledTaskLogsNoPatientData("app.demo-cleanup", virtualThreads, () -> {
+            doThrow(quoting(SMS_PATIENT)).when(demoCleanup).purgeExpired();
+            return () -> verify(demoCleanup, timeout(10_000).atLeast(2)).purgeExpired();
+        });
+    }
+
+    private interface FailingTask {
+        /** @return waits for the second run: the failure of the first one is then logged, and did not stop the task */
+        Runnable prepare();
+    }
+
+    /**
+     * Really scheduled, by the configuration of the application and the scheduler of Spring Boot. Scheduling is disabled
+     * in the context of the tests: it is started in a child of this context, which uses its beans. Spring Boot has
+     * another scheduler for virtual threads.
+     */
+    private void aFailedScheduledTaskLogsNoPatientData(String properties, boolean virtualThreads, FailingTask task)
+            throws Exception {
+        String configs = "com.creneaulibre.backend.config.";
+        ApplicationContextRunner scheduling = new ApplicationContextRunner()
+                .withParent(context)
+                .withConfiguration(AutoConfigurations.of(TaskSchedulingAutoConfiguration.class))
+                // Not visible from here; the one whose property is not enabled is ignored.
+                .withUserConfiguration(Class.forName(configs + "ExpirationSchedulingConfig"),
+                        Class.forName(configs + "DemoCleanupSchedulingConfig"))
+                .withPropertyValues(properties + ".enabled=true", properties + ".interval=20ms",
+                        "spring.threads.virtual.enabled=" + virtualThreads);
+        Runnable secondRun = task.prepare();
+
+        List<String> logs = capture(() -> scheduling.run(started -> {
+            assertThat(started).hasNotFailed();
+            secondRun.run();
+        }));
+
+        assertLoggedWithoutMessages(logs, "ERROR", "scheduled task");
+        assertNoneIn(logs, SMS_PATIENT.secrets());
+    }
+
+    /**
+     * H2 and MySQL both quote the value refused by a unique constraint. Whatever the level of the logger of Hibernate,
+     * since LOGGING_LEVEL_* variables can change it; null: inherited.
+     */
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"TRACE", "DEBUG", "INFO", "WARN", "ERROR"})
+    void aRefusedDuplicateLogsNoPatientData(String level) throws Exception {
+        // The whole identity of the patient in the only column whose value is unique.
+        String value = "%s %s %s".formatted(SMS_PATIENT.name(), SMS_PATIENT.phone(), SMS_PATIENT.email());
+
+        SQLException error = aRefusedValueLogsNoPatientData(level, clinic -> {
+            users.saveAndFlush(new User(clinic, value, "hash", UserRole.STAFF));
+            return () -> users.saveAndFlush(new User(clinic, value, "hash", UserRole.STAFF));
+        });
+
+        // Otherwise there would be nothing to hide.
+        assertThat(leaks(List.of(error.getMessage()), SMS_PATIENT.secrets())).contains(
+                SMS_PATIENT.firstName(), SMS_PATIENT.lastName(), SMS_PATIENT.phone(), SMS_PATIENT.email());
+    }
+
+    /** On the table of the patients. H2 quotes the value, MySQL only names the column. */
+    @Test
+    void aValueTooLongLogsNoPatientData() throws Exception {
+        String phone = SMS_PATIENT.phone() + " " + SMS_PATIENT.name() + " " + SMS_PATIENT.email();
+        assertThat(phone).hasSizeGreaterThan(32);
+
+        aRefusedValueLogsNoPatientData(null, clinic -> {
+            var service = services.save(new com.creneaulibre.backend.domain.Service(clinic, "Nettoyage", 30));
+            return () -> entries.saveAndFlush(new WaitlistEntry(clinic, service, SMS_PATIENT.name(),
+                    SMS_PATIENT.email(), phone, NotifyChannel.SMS, clock.instant()));
+        });
+    }
+
+    private interface RefusedInsert {
+        /** @return the insertion that the database refuses */
+        Runnable prepare(Clinic clinic);
+    }
+
+    /** @return the real error of the database */
+    private SQLException aRefusedValueLogsNoPatientData(String level, RefusedInsert insert) throws Exception {
+        Logger hibernate = (Logger) LoggerFactory.getLogger(SqlExceptionHelper.class);
+        Level initialLevel = hibernate.getLevel();
+        Runnable refused = insert.prepare(
+                clinics.save(new Clinic("Clinique Rosemont", "rosemont", "admin@rosemont.ca")));
+        List<SQLException> errors = new ArrayList<>();
+        List<String> logs;
+        try {
+            hibernate.setLevel(level == null ? null : Level.valueOf(level));
+            logs = capture(() -> {
+                Throwable cause = catchThrowableOfType(DataIntegrityViolationException.class, refused::run);
+                while (cause != null && !(cause instanceof SQLException)) {
+                    cause = cause.getCause();
+                }
+                errors.add((SQLException) cause);
+            });
+        } finally {
+            hibernate.setLevel(initialLevel);
+        }
+
+        assertNoneIn(logs, SMS_PATIENT.secrets());
+        // The error is still visible: logger, level, type, code and SQLState, which differ between H2 and MySQL.
+        SQLException error = errors.get(0);
+        assertThat((Throwable) error).isNotNull();
+        assertThat(logs).filteredOn(log -> log.startsWith("ERROR " + SqlExceptionHelper.class.getName() + " "))
+                .singleElement().satisfies(log -> assertThat(log).contains(error.getClass().getName(),
+                        "SQL Error: " + error.getErrorCode(), "SQLState: " + error.getSQLState()));
+        return error;
     }
 
     /** The failures of the providers are handled by the senders; this one comes from anything else. */

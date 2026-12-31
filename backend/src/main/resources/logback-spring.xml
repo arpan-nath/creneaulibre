@@ -12,9 +12,11 @@
     TRACE events of these packages whatever level is configured.
 
     Not covered: the loggers of other packages (JDBC driver, HikariCP, com.creneaulibre), which follow the configured
-    level; the events at INFO and above; what does not go through Logback (spring.jpa.show-sql prints to the console);
+    level; the events at INFO and above, except those of SqlErrorMessageFilter; what does not go through Logback (spring.jpa.show-sql prints to the console);
     another configuration file set with LOGGING_CONFIG.
   -->
+  <!-- First: the SQL errors of Hibernate, without the message of the database, which quotes the refused value. -->
+  <turboFilter class="com.creneaulibre.backend.config.SqlErrorMessageFilter"/>
   <turboFilter class="com.creneaulibre.backend.config.FrameworkLogLevelFloorFilter"/>
   <logger name="org.hibernate" level="INFO"/>
   <logger name="org.springframework" level="INFO"/>

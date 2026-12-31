@@ -69,7 +69,8 @@ GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31.
 
 - `CrossClinicIsolationGuardTest`, refusal tests: a route reaches another clinic. Fix the route, not the test.
 - `CrossClinicIsolationGuardTest#theSameRequestIsAcceptedFromTheVictimItself`: a new route needs a path variable or a body field that the test does not know. Add a real id to `victim()` or a valid value to `body()`.
-- `NoPatientPiiInLogsGuardTest`: a log contains patient data. Remove it from the log.
+- `NoPatientPiiInLogsGuardTest`: a log contains patient data. Remove it from the log. It also covers the scheduled tasks and real SQL errors: if one of those fails, look at `ScheduledTaskErrorConfig` or `SqlErrorMessageFilter`. A SQL error must stay visible (type, code, SQLState): never fix it by turning the logger off.
+- `SqlErrorLogTest`: `SqlExceptionHelper` logs the message of the database, or no longer logs the error. After an upgrade of Hibernate, check that it still logs a DEBUG event with the exception, which is where `SqlErrorMessageFilter` reads the type.
 - `FrameworkLogLevelFloorTest`: `logback-spring.xml` is not loaded, writes elsewhere than to the console, or no longer stops the DEBUG and TRACE events of the frameworks. Fix the configuration or `FrameworkLogLevelFloorFilter`.
 
 ## What the log level floor does not cover
@@ -77,8 +78,18 @@ GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31.
 At DEBUG and TRACE, frameworks log patient data (bound SQL values, request bodies). Setting a level on `org.hibernate` is not enough: a more specific logger, such as `LOGGING_LEVEL_ORG_HIBERNATE_ORM_JDBC_BIND=TRACE`, bypasses it. `FrameworkLogLevelFloorFilter`, a Logback TurboFilter registered in `logback-spring.xml`, runs before the level checks and denies DEBUG and TRACE for `org.hibernate`, `org.springframework`, `_org.springframework` and `org.apache`, whatever is configured. It does not cover:
 
 - **Other packages**: the JDBC driver, HikariCP or any new library follow the configured level. Add a package to the filter if it logs patient data.
-- **INFO and above**: a framework warning or error that quotes a value is still logged.
+- **INFO and above**: a framework warning or error that quotes a value is still logged, except in the two cases below.
 - **What bypasses Logback or its configuration**: `spring.jpa.show-sql` prints to the console; `LOGGING_CONFIG` can load a file without the filter.
+
+## Errors logged without their message
+
+The message of an exception can quote patient data (`Duplicate entry '...'`). Three protections, all tested by `NoPatientPiiInLogsGuardTest`:
+
+- **Application code**: log `StackTraces.withoutMessages(e)`, never `e` nor `e.getMessage()`.
+- **Scheduled tasks**: `ScheduledTaskErrorConfig` replaces the error handler of the scheduler of Spring Boot, for all the `@Scheduled` methods, including new ones. A `TaskScheduler` bean declared by hand would bypass it.
+- **SQL errors of Hibernate**: `SqlErrorMessageFilter`, a TurboFilter on `org.hibernate.engine.jdbc.spi.SqlExceptionHelper`, denies the message of the database and logs `SQL Error: 1062, SQLState: 23000, type: java.sql.SQLIntegrityConstraintViolationException` instead, at ERROR. It holds whatever level is set on that logger, and must stay before `FrameworkLogLevelFloorFilter` in `logback-spring.xml`. Only `OFF` silences the errors: do not use it.
+
+Not covered: the other loggers that log an exception themselves, such as Spring when a rollback fails or Tomcat when a filter throws.
 
 ## What the cross-clinic guard does not cover
 

@@ -54,3 +54,16 @@ One entry per choice settled by empirical research. Keep it short.
 - Why: a level is only a default, which a more specific logger bypasses. The filter runs before the level checks.
 - Limits: other packages, events at INFO and above, `spring.jpa.show-sql`, and a configuration replaced with `LOGGING_CONFIG` are not covered (`verify-creneaulibre`).
 - Proof: `FrameworkLogLevelFloorTest`; without the filter, 10 of its 14 cases fail, including the one that runs a real query.
+
+## 2026-12-31 — SQL errors and scheduled tasks: logged without their message
+
+- Question: how to keep a trace of the SQL errors that Hibernate logs (`SqlExceptionHelper`) and of the failures of the scheduled tasks, without the messages, which quote the refused value?
+- Options for the SQL errors: A / logger set to `OFF`. B / a TurboFilter that only denies the message. C / B, which also logs the type of the exception.
+- Measurement: a real duplicate whose value holds a name, a phone and an email, on H2 and on MySQL 8.4.6. Without protection, the three are logged on both. A logs no patient data but no error either; B was not run: Hibernate logs the code and the SQLState at WARN only, so nothing would be left with the logger set to ERROR; C logs one ERROR event with the code, the SQLState and the type, at every level from TRACE to ERROR.
+- Choice: C (`SqlErrorMessageFilter`). For the tasks, an `ErrorHandler` on the whole scheduler (`ScheduledTaskErrorConfig`) rather than a try in each task.
+- Why:
+  - An error that nobody sees is a silent failure. Some SQL errors are caught by the application (`AuthService`), and this log is then their only trace.
+  - The filter is an allow-list: an unknown message of this logger is denied. It runs before the level checks, so no level bypasses it.
+  - A handler on the scheduler also protects the tasks added later.
+- Limits: the type comes from a DEBUG event of Hibernate 6.6, so the filter must be registered before `FrameworkLogLevelFloorFilter`, and be checked again when Hibernate is upgraded (`SqlErrorLogTest`). The code appears twice, at WARN by Hibernate and at ERROR by the filter. A level set to `OFF` by an operator still hides the errors. The other loggers that log an exception themselves are not covered (`verify-creneaulibre`).
+- Proof: `NoPatientPiiInLogsGuardTest` and `SqlErrorLogTest`, on H2 and on MySQL 8.4.6. Bugs planted on purpose: filter removed, 12 failures; filters in the wrong order, 10; logger set to `OFF` instead, 12; error handler removed, 4; message logged when the demos cannot be listed, 1.
