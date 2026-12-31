@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.service;
 
+import com.creneaulibre.backend.config.StackTraces;
 import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.SlotRepository;
 import java.time.Clock;
@@ -69,7 +70,7 @@ public class DemoClinicCleanupService {
                     purged++;
                 }
             } catch (RuntimeException e) {
-                log.error("Demo clinic {} could not be purged", id, e);
+                log.error("Demo clinic {} could not be purged{}", id, StackTraces.withoutMessages(e));
             }
         }
         if (purged > 0) {

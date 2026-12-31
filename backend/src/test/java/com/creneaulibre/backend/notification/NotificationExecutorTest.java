@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import java.time.Instant;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -67,5 +68,21 @@ class NotificationExecutorTest {
         assertThat(executor.getThreadPoolExecutor().awaitTermination(10, TimeUnit.SECONDS)).isTrue();
         assertThat(sent).hasValue(CAPACITY);
         assertThat(threads).allMatch(name -> name.startsWith("notification-"));
+    }
+
+    @Test
+    void anUnexpectedFailureOfTheExecutorIsLoggedWithoutItsMessages(CapturedOutput output) {
+        // The sender is never reached.
+        OfferNotificationListener listener = new OfferNotificationListener(null, task -> {
+            throw new IllegalStateException("Refused: Marie, +15145550199",
+                    new IllegalArgumentException("http://localhost:3000/claim/abc"));
+        });
+
+        assertThatCode(() -> listener.onOffersCreated(new OffersCreatedEvent(List.of(NOTIFICATION))))
+                .doesNotThrowAnyException();
+
+        assertThat(output).contains("Envoi SMS abandonné", "java.lang.IllegalStateException", "\tat ",
+                "Caused by: java.lang.IllegalArgumentException");
+        assertThat(output).doesNotContain("Marie", "+15145550199", "/claim/abc");
     }
 }

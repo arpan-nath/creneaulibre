@@ -1,7 +1,10 @@
 package com.creneaulibre.backend.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -11,6 +14,8 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
+import com.creneaulibre.backend.notification.NotificationSender;
+import com.creneaulibre.backend.service.DemoClinicCleanupService;
 import com.creneaulibre.backend.service.OfferExpirationService;
 import com.creneaulibre.backend.service.SlotClaimService;
 import java.util.ArrayList;
@@ -80,11 +85,17 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
     @MockitoSpyBean
     private SlotClaimService claims;
 
+    @MockitoSpyBean
+    private NotificationSender sender;
+
+    @MockitoSpyBean
+    private JdbcTemplate jdbc;
+
     @Autowired
     private OfferExpirationService expiration;
 
     @Autowired
-    private JdbcTemplate jdbc;
+    private DemoClinicCleanupService demoCleanup;
 
     @Test
     void theLifeOfAnOfferLogsNoPatientData() throws Exception {
@@ -222,6 +233,54 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
         assertThat(logs).anySatisfy(log -> assertThat(log)
                 .contains(GlobalExceptionHandler.class.getName(), logged, "\tat ", "SlotClaimService", "Caused by: "));
         assertNoneIn(logs, secrets);
+    }
+
+    /** The scheduled cleanup, without any request: GlobalExceptionHandler is not involved. */
+    @Test
+    void aFailedDemoCleanupLogsNoPatientData() throws Exception {
+        List<String> logs = capture(() -> {
+            Session demo = demo();
+            createdId(postAs(demo.token(), demo.path("/waitlist"), body(demo, SMS_PATIENT)));
+            jdbc.update("UPDATE clinics SET created_at = '2027-01-14 11:59:59' WHERE id = ?", demo.clinicId());
+            doThrow(quoting(SMS_PATIENT))
+                    .when(jdbc).update(startsWith("DELETE FROM waitlist_entries WHERE clinic_id"), eq(demo.clinicId()));
+
+            assertThat(demoCleanup.purgeExpired()).isZero();
+        });
+
+        assertLoggedWithoutMessages(logs, DemoClinicCleanupService.class.getName(), "could not be purged");
+        assertNoneIn(logs, SMS_PATIENT.secrets());
+    }
+
+    /** The failures of the providers are handled by the senders; this one comes from anything else. */
+    @Test
+    void aFailedNotificationLogsNoPatientData() throws Exception {
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            createdId(postAs(clinic.token(), clinic.path("/waitlist"), body(clinic, SMS_PATIENT)));
+            doThrow(quoting(SMS_PATIENT)).when(sender).send(any());
+            postAs(clinic.token(), clinic.path("/slots/" + bookedSlot(clinic) + "/cancel"), null)
+                    .andExpect(status().isOk());
+        });
+
+        assertLoggedWithoutMessages(logs, "OfferNotificationListener", "Échec d'envoi SMS");
+        assertNoneIn(logs, SMS_PATIENT.secrets());
+    }
+
+    /** As a driver does when it quotes the refused values: the patient is in the message and in those of the causes. */
+    private static RuntimeException quoting(Patient patient) {
+        String values = "%s, %s, %s".formatted(patient.name(), patient.phone(), patient.email());
+        return new DataIntegrityViolationException("Refused row: " + values,
+                new IllegalStateException("Duplicate entry: " + values,
+                        new IllegalArgumentException("Refused value: " + values)));
+    }
+
+    /** The exception of {@link #quoting} is still logged with its type, its stack trace and the types of its causes. */
+    private static void assertLoggedWithoutMessages(List<String> logs, String logger, String logged) {
+        assertThat(logs).anySatisfy(log -> assertThat(log).contains(logger, logged,
+                DataIntegrityViolationException.class.getName(), "\tat ",
+                "Caused by: " + IllegalStateException.class.getName(),
+                "Caused by: " + IllegalArgumentException.class.getName()));
     }
 
     private static List<String> allSecrets() {
