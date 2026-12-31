@@ -451,12 +451,42 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
         assertNoneIn(logs, SMS_PATIENT.secrets());
     }
 
-    /** As a driver does when it quotes the refused values: the patient is in the message and in those of the causes. */
+    /** Only the suppressed exceptions quote the patient, as when closing a resource fails too. */
+    @Test
+    void aSuppressedExceptionLogsNoPatientData() throws Exception {
+        String values = "%s, %s, %s".formatted(SMS_PATIENT.name(), SMS_PATIENT.phone(), SMS_PATIENT.email());
+        IllegalStateException cause = new IllegalStateException("cause");
+        cause.addSuppressed(new UnsupportedOperationException("Refused value: " + values));
+        IllegalStateException error = new IllegalStateException("outer", cause);
+        error.addSuppressed(new SQLException("Refused row: " + values,
+                new IllegalArgumentException("Duplicate entry: " + values)));
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            createdId(postAs(clinic.token(), clinic.path("/waitlist"), body(clinic, SMS_PATIENT)));
+            doThrow(error).when(sender).send(any());
+            postAs(clinic.token(), clinic.path("/slots/" + bookedSlot(clinic) + "/cancel"), null)
+                    .andExpect(status().isOk());
+        });
+
+        assertNoneIn(logs, SMS_PATIENT.secrets());
+        // Still logged, with their types.
+        assertThat(logs).anySatisfy(log -> assertThat(log).contains("OfferNotificationListener",
+                "Suppressed: " + SQLException.class.getName(),
+                "Suppressed: " + UnsupportedOperationException.class.getName()));
+    }
+
+    /**
+     * As a driver does when it quotes the refused values: the patient is in the message, in those of the causes and in
+     * the one of a suppressed exception.
+     */
     private static RuntimeException quoting(Patient patient) {
         String values = "%s, %s, %s".formatted(patient.name(), patient.phone(), patient.email());
-        return new DataIntegrityViolationException("Refused row: " + values,
+        RuntimeException error = new DataIntegrityViolationException("Refused row: " + values,
                 new IllegalStateException("Duplicate entry: " + values,
                         new IllegalArgumentException("Refused value: " + values)));
+        error.addSuppressed(new SQLException("Rollback failed: " + values));
+        return error;
     }
 
     /** The exception of {@link #quoting} is still logged with its type, its stack trace and the types of its causes. */
@@ -464,7 +494,8 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
         assertThat(logs).anySatisfy(log -> assertThat(log).contains(logger, logged,
                 DataIntegrityViolationException.class.getName(), "\tat ",
                 "Caused by: " + IllegalStateException.class.getName(),
-                "Caused by: " + IllegalArgumentException.class.getName()));
+                "Caused by: " + IllegalArgumentException.class.getName(),
+                "Suppressed: " + SQLException.class.getName()));
     }
 
     private static List<String> allSecrets() {

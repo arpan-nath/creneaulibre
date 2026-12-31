@@ -85,4 +85,48 @@ class NotificationExecutorTest {
                 "Caused by: java.lang.IllegalArgumentException");
         assertThat(output).doesNotContain("Marie", "+15145550199", "/claim/abc");
     }
+
+    /** Uncaught, the JVM would print it with its message on the standard error stream, outside the logs. */
+    @Test
+    @Timeout(30)
+    void anErrorOfTheSenderIsLoggedWithoutItsMessagesAndDoesNotStopTheOthers(CapturedOutput output) throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        NotificationSender failing = notification -> {
+            if (calls.incrementAndGet() == 1) {
+                throw new NoClassDefFoundError("Refused: Marie, +15145550199");
+            }
+        };
+        ThreadPoolTaskExecutor executor = new NotificationConfig().notificationExecutor();
+        executor.afterPropertiesSet();
+        try {
+            new OfferNotificationListener(failing, executor)
+                    .onOffersCreated(new OffersCreatedEvent(List.of(NOTIFICATION, NOTIFICATION)));
+        } finally {
+            // Waits for the end of the accepted tasks.
+            executor.shutdown();
+        }
+
+        assertThat(executor.getThreadPoolExecutor().awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(calls).hasValue(2);
+        assertThat(output).contains("Échec d'envoi SMS", "java.lang.NoClassDefFoundError", "\tat ");
+        assertThat(output).doesNotContain("Marie", "+15145550199", "Exception in thread");
+    }
+
+    /** For example when the JVM cannot create a thread. Spring would log it with its message. */
+    @Test
+    void anErrorOfTheExecutorIsLoggedWithoutItsMessagesAndDoesNotStopTheOthers(CapturedOutput output) {
+        AtomicInteger calls = new AtomicInteger();
+        OfferNotificationListener listener = new OfferNotificationListener(null, task -> {
+            if (calls.incrementAndGet() == 1) {
+                throw new OutOfMemoryError("Refused: Marie, +15145550199");
+            }
+        });
+
+        assertThatCode(() -> listener.onOffersCreated(new OffersCreatedEvent(List.of(NOTIFICATION, NOTIFICATION))))
+                .doesNotThrowAnyException();
+
+        assertThat(calls).hasValue(2);
+        assertThat(output).contains("Envoi SMS abandonné", "java.lang.OutOfMemoryError", "\tat ");
+        assertThat(output).doesNotContain("Marie", "+15145550199");
+    }
 }

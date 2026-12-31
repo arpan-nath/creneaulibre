@@ -5,6 +5,8 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.turbo.TurboFilter;
 import ch.qos.logback.core.spi.FilterReply;
 import java.sql.SQLException;
+import java.util.Arrays;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.slf4j.Marker;
 
@@ -30,10 +32,12 @@ public class SqlErrorMessageFilter extends TurboFilter {
     private static final String REPORT = "SQL Error: {}, SQLState: {}, type: {}";
 
     /**
-     * The DEBUG event of an SQLWarning, which is not an error: its code is enough. Its type would not tell them apart, as
-     * the exception of MySQL for a value too long is a DataTruncation, and therefore an SQLWarning.
+     * The DEBUG events that are not about an error. SQL Warning: its code, logged at WARN, is enough; its type would not
+     * tell them apart, as the exception of MySQL for a value too long is a DataTruncation, and therefore an SQLWarning.
+     * The others: Hibernate could not read or clear the warnings of a query that succeeded.
      */
-    private static final String WARNING = "SQL Warning";
+    private static final Set<String> NOT_ERRORS =
+            Set.of("SQL Warning", "could not log warnings", "could not clear warnings");
 
     /** What Hibernate logs of an SQLException or of an SQLWarning, besides its message. */
     private static final Pattern CODES =
@@ -47,16 +51,28 @@ public class SqlErrorMessageFilter extends TurboFilter {
             return FilterReply.NEUTRAL;
         }
         if (format == null) {
+            if (t != null || params != null) {
+                // An event without a message, not a question about the level.
+                return FilterReply.DENY;
+            }
             // isDebugEnabled() and the like: there is no event yet.
             return level == Level.DEBUG ? FilterReply.ACCEPT : FilterReply.NEUTRAL;
         }
-        if (level == Level.DEBUG && t instanceof SQLException error && !WARNING.equals(format)) {
+        if (level == Level.DEBUG && t instanceof SQLException error && !NOT_ERRORS.contains(format)) {
             report(logger, error);
             return FilterReply.DENY;
         }
-        // The same instance: only this class can log it, with values that it has checked.
-        boolean safe = format == REPORT || (t == null && CODES.matcher(format).matches());
+        if (t != null || containsException(params)) {
+            return FilterReply.DENY;
+        }
+        // The same instance: the report of this class, with values that it has checked.
+        boolean safe = format == REPORT || CODES.matcher(format).matches();
         return safe ? FilterReply.NEUTRAL : FilterReply.DENY;
+    }
+
+    /** Logback logs the last argument like a Throwable given apart, and any other one with toString(): both quote it. */
+    private static boolean containsException(Object[] params) {
+        return params != null && Arrays.stream(params).anyMatch(Throwable.class::isInstance);
     }
 
     private static void report(Logger logger, SQLException first) {

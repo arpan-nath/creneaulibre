@@ -36,7 +36,8 @@ class OfferNotificationListener {
             } catch (TaskRejectedException e) {
                 // Sans la pile : une file pleine peut provoquer des centaines de rejets d'affilée.
                 log.error("Envoi {} rejeté : file des notifications pleine ou arrêt en cours", notification.channel());
-            } catch (RuntimeException e) {
+            } catch (Throwable e) {
+                // Errors included: Spring would log them with their message, and the next notifications would be lost.
                 log.error("Envoi {} abandonné{}", notification.channel(), StackTraces.withoutMessages(e));
             }
         }
@@ -45,7 +46,8 @@ class OfferNotificationListener {
     private void send(OfferNotification notification) {
         try {
             sender.send(notification);
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
+            // Errors included, and not thrown again: the JVM would print them with their message on the error stream.
             log.error("Échec d'envoi {}{}", notification.channel(), StackTraces.withoutMessages(e));
         }
     }

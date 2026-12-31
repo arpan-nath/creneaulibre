@@ -1,10 +1,16 @@
 package com.creneaulibre.backend.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 
 import com.creneaulibre.backend.IntegrationTest;
 import com.creneaulibre.backend.TestData;
 import com.creneaulibre.backend.repository.ClinicRepository;
+import com.creneaulibre.backend.repository.SlotRepository;
+import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,7 +21,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /** The clock is fixed at 2027-01-15T12:00:00Z. */
 @IntegrationTest
@@ -40,6 +48,15 @@ class DemoClinicCleanupServiceTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private SlotRepository slots;
+
+    @Autowired
+    private Clock clock;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @BeforeEach
     @AfterEach
@@ -87,6 +104,34 @@ class DemoClinicCleanupServiceTest {
 
         assertThat(cleanup.purgeExpired()).isZero();
         assertThat(clinics.count()).isEqualTo(1);
+    }
+
+    @Test
+    void deletesNothingWhenTheDemosCannotBeListedAndRetriesAtTheNextRun(CapturedOutput output) {
+        long old = clinic("old", OLD, true);
+        List<Long> kept = List.of(clinic("recent", RECENT, true), clinic("real", "2026-01-01 00:00:00", false));
+        List<Map<String, Integer>> keptBefore = kept.stream().map(this::rowsOf).toList();
+        Map<String, Integer> oldBefore = rowsOf(old);
+        // The real repository, except that the first search fails.
+        ClinicRepository flaky = mock(ClinicRepository.class, delegatesTo(clinics));
+        doThrow(new QueryTimeoutException("Search failed")).doAnswer(delegatesTo(clinics))
+                .when(flaky).findDemoIdsCreatedBefore(any());
+        DemoClinicCleanupService service =
+                new DemoClinicCleanupService(flaky, slots, jdbc, clock, transactionManager);
+
+        assertThat(service.purgeExpired()).isZero();
+
+        assertThat(rowsOf(old)).isEqualTo(oldBefore);
+        assertThat(kept.stream().map(this::rowsOf).toList()).isEqualTo(keptBefore);
+        assertThat(clinics.count()).isEqualTo(3);
+        assertThat(output).contains("Expired demo clinics could not be listed").doesNotContain("Search failed");
+
+        assertThat(service.purgeExpired()).isEqualTo(1);
+
+        assertThat(clinics.existsById(old)).isFalse();
+        assertThat(rowsOf(old).values()).containsOnly(0);
+        assertThat(kept.stream().map(this::rowsOf).toList()).isEqualTo(keptBefore);
+        assertThat(clinics.count()).isEqualTo(2);
     }
 
     /** The demo data (including claimed slots, which refer to their patient), an invitation, and a log of its owner. */

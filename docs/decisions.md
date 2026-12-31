@@ -67,3 +67,25 @@ One entry per choice settled by empirical research. Keep it short.
   - A handler on the scheduler also protects the tasks added later.
 - Limits: the type comes from a DEBUG event of Hibernate 6.6, so the filter must be registered before `FrameworkLogLevelFloorFilter`, and be checked again when Hibernate is upgraded (`SqlErrorLogTest`). The code appears twice, at WARN by Hibernate and at ERROR by the filter. A level set to `OFF` by an operator still hides the errors. The other loggers that log an exception themselves are not covered (`verify-creneaulibre`).
 - Proof: `NoPatientPiiInLogsGuardTest` and `SqlErrorLogTest`, on H2 and on MySQL 8.4.6. Bugs planted on purpose: filter removed, 12 failures; filters in the wrong order, 10; logger set to `OFF` instead, 12; error handler removed, 4; message logged when the demos cannot be listed, 1.
+
+## 2026-12-31 — Exceptions logged outside our code: HikariCP, slow queries, Errors
+
+- Question: three other paths can write the message of an exception, or SQL with its values. Neutralize them, or only document them?
+  - `hibernate.log_slow_query` logs the SQL of the slow queries, values included, at INFO. Disabled by default, but one environment variable enables it.
+  - HikariCP logs the full `SQLException` at WARN when a connection breaks during a query.
+  - An `Error` (not a `RuntimeException`) thrown in the notification executor was not caught: the JVM printed it with its message on the standard error stream. Thrown by the executor itself, it also lost the next notifications of the same cancellation.
+- Options: A / document the limits. B / neutralize them.
+- Measurement: each path was reproduced by a test, which failed before the change: the message, or the query, was logged.
+- Choice: B for the three.
+  - `SlowQueryLogConfig` forces the property to 0, after all the configured ones.
+  - `HikariExceptionFilter`, a TurboFilter, logs the same event at the same level, with the types and the frames only.
+  - `OfferNotificationListener` catches `Throwable`, logs it without its message, and does not throw it again.
+- Why:
+  - Each one is a few lines, and none hides a failure: a broken connection and an `Error` stay visible.
+  - Throwing the `Error` again would bring the leak back, and nothing above would handle it: the thread of the pool would only be replaced.
+- Limits:
+  - Hibernate can no longer log the slow queries: use the tools of the database.
+  - HikariCP quotes `getMessage()` as text in a few events, when it opens, validates or configures a connection. They are left as they are: no statement of the application is running then.
+  - An `Error` in another thread or executor added later, or thrown while logging another one, is not covered.
+- Also: `SqlErrorMessageFilter` now denies an exception given as an argument or without any message, and no longer reports as errors the warnings that Hibernate could not read or clear. `StackTraces` also gives the types of the causes of the suppressed exceptions.
+- Proof: `HikariExceptionLogTest`, `SlowQueryLogTest`, `NotificationExecutorTest`, `SqlErrorLogTest`, `StackTracesTest`, `NoPatientPiiInLogsGuardTest#aSuppressedExceptionLogsNoPatientData`, on H2 and on MySQL 8.4.6. Bugs planted on purpose, one at a time: 13, each caught by one of these tests or by `DemoClinicCleanupServiceTest`.
