@@ -3,6 +3,9 @@ package com.creneaulibre.backend;
 import static com.creneaulibre.backend.FixedClockConfig.NOW;
 
 import com.creneaulibre.backend.domain.Clinic;
+import com.creneaulibre.backend.domain.ConsentSource;
+import com.creneaulibre.backend.domain.ConsentTexts;
+import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.domain.NotifyChannel;
 import com.creneaulibre.backend.domain.OfferStatus;
 import com.creneaulibre.backend.domain.Service;
@@ -77,13 +80,27 @@ public class TestData {
     }
 
     public SlotOffer offer(Slot slot, String patientName, OfferStatus status, Instant expiresAt) {
-        WaitlistEntry entry = entries.save(new WaitlistEntry(slot.getClinic(), slot.getService(), patientName,
+        WaitlistEntry entry = entries.save(consentingEntry(slot.getClinic(), slot.getService(), patientName,
                 "patient@example.com", null, NotifyChannel.EMAIL, NOW));
         return offer(slot, entry, status, expiresAt);
     }
 
     public SlotOffer offer(Slot slot, WaitlistEntry entry, OfferStatus status, Instant expiresAt) {
         return offers.save(new SlotOffer(slot, entry, newToken(), status, expiresAt, NOW.minusSeconds(60)));
+    }
+
+    /** Entry of the public form, not saved, whose patient consented for each contact given. */
+    public static WaitlistEntry consentingEntry(Clinic clinic, Service service, String patientName, String email,
+            String phone, NotifyChannel channel, Instant createdAt) {
+        WaitlistEntry entry =
+                new WaitlistEntry(clinic, service, patientName, email, phone, channel, createdAt, newToken());
+        for (ContactChannel contact : ContactChannel.values()) {
+            if (entry.contact(contact) != null) {
+                entry.recordConsent(
+                        contact, ConsentSource.PATIENT_FORM, ConsentTexts.CURRENT_VERSION, null, createdAt);
+            }
+        }
+        return entry;
     }
 
     /** Autre créneau de la même clinique et du même service. */

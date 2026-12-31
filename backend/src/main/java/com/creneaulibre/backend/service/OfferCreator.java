@@ -58,7 +58,9 @@ class OfferCreator {
                 continue;
             }
             List<OfferNotification> messages =
-                    OfferNotification.forOffer(offer, links.claimUrl(offer.getToken()));
+                    OfferNotification.forOffer(offer, links.claimUrl(offer.getToken()),
+                            links.unsubscribeUrl(entry.getUnsubscribeToken()),
+                            links.oneClickUnsubscribeUrl(entry.getUnsubscribeToken()));
             if (messages.isEmpty()) {
                 log.warn("Offre {} : aucune coordonnée pour le canal {}", offer.getId(), entry.getNotifyChannel());
             }

@@ -14,10 +14,10 @@ class OfferNotificationListener {
 
     private static final Logger log = LoggerFactory.getLogger(OfferNotificationListener.class);
 
-    private final NotificationSender sender;
+    private final ConsentGatedNotificationSender sender;
     private final TaskExecutor executor;
 
-    OfferNotificationListener(NotificationSender sender,
+    OfferNotificationListener(ConsentGatedNotificationSender sender,
             @Qualifier("notificationExecutor") TaskExecutor executor) {
         this.sender = sender;
         this.executor = executor;

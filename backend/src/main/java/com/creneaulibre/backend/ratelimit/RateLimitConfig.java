@@ -28,6 +28,7 @@ class RateLimitConfig implements WebMvcConfigurer {
         limit(registry, "/api/auth/demo", 15);
         limit(registry, "/api/public/invitations/{token}/accept", 15);
         limit(registry, "/api/public/offers/{token}/claim", 20);
+        limit(registry, "/api/public/unsubscribe/{token}", 20);
     }
 
     private void limit(InterceptorRegistry registry, String pattern, int requestsPerMinute) {

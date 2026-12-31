@@ -46,7 +46,7 @@ class OfferEligibility {
 
     /**
      * Rules common to a cancellation and to the waves that follow it: WAITING for the same service of the same clinic,
-     * and never offered this slot.
+     * never offered this slot, and notifiable on at least one of the chosen channels: consent, and no opt-out.
      *
      * @param everOffered ids of the entries that already had an offer for this slot, whatever its status
      */
@@ -54,7 +54,8 @@ class OfferEligibility {
         return entry.getStatus() == WaitlistStatus.WAITING
                 && entry.getClinic().getId().equals(slot.getClinic().getId())
                 && entry.getService().getId().equals(slot.getService().getId())
-                && !everOffered.contains(entry.getId());
+                && !everOffered.contains(entry.getId())
+                && entry.notifiableChannel() != null;
     }
 
     private List<WaitlistEntry> select(Slot slot, Instant now,

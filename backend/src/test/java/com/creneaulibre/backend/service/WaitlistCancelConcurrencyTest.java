@@ -128,7 +128,7 @@ class WaitlistCancelConcurrencyTest {
     @Test
     void anOfferCreatedWhileTheEntryIsBeingCancelledIsExpiredToo() throws Exception {
         Slot slot = data.slot(SlotStatus.BOOKED);
-        WaitlistEntry entry = entries.save(new WaitlistEntry(slot.getClinic(), slot.getService(), "Marie",
+        WaitlistEntry entry = entries.save(TestData.consentingEntry(slot.getClinic(), slot.getService(), "Marie",
                 "patient@example.com", null, NotifyChannel.EMAIL, NOW));
         Long clinicId = slot.getClinic().getId();
 

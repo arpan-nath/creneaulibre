@@ -8,6 +8,10 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+/**
+ * @param smsConsentAttested must be true with a phone number; checked by the service, which answers CONSENT_REQUIRED
+ * @param emailConsentAttested same with an email
+ */
 public record CreateWaitlistEntryRequest(
         @NotNull(message = "le service est obligatoire")
         Long serviceId,
@@ -24,7 +28,11 @@ public record CreateWaitlistEntryRequest(
         String patientPhone,
 
         @NotNull(message = "le canal de notification est obligatoire")
-        NotifyChannel notifyChannel) {
+        NotifyChannel notifyChannel,
+
+        Boolean smsConsentAttested,
+
+        Boolean emailConsentAttested) {
 
     public CreateWaitlistEntryRequest {
         patientName = InputText.strip(patientName);
@@ -50,5 +58,11 @@ public record CreateWaitlistEntryRequest(
     @AssertTrue(message = "le téléphone du patient est invalide")
     public boolean isPhoneValid() {
         return patientPhone == null || normalizedPhone() != null;
+    }
+
+    /** Whether the clinic attests the consent of the patient for each contact entered, even if it is not used. */
+    public boolean attestsEveryContact() {
+        return (patientPhone == null || Boolean.TRUE.equals(smsConsentAttested))
+                && (patientEmail == null || Boolean.TRUE.equals(emailConsentAttested));
     }
 }

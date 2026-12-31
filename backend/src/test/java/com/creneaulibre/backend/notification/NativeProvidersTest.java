@@ -2,7 +2,15 @@ package com.creneaulibre.backend.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
+import com.creneaulibre.backend.consent.ContactOptOuts;
+import com.creneaulibre.backend.domain.ConsentTexts;
+import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -44,6 +52,8 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 class NativeProvidersTest {
 
     private static final String CLAIM_URL = "http://localhost:3000/claim/abc";
+    private static final String UNSUBSCRIBE_URL = "http://localhost:3000/unsubscribe/def";
+    private static final String ONE_CLICK_URL = "http://localhost:8080/api/public/unsubscribe/def";
     private static final String TWILIO_PATH = "/2010-04-01/Accounts/AC123/Messages.json";
     private static final String[] TWILIO = {
             "app.notifications.twilio.account-sid=AC123",
@@ -58,9 +68,12 @@ class NativeProvidersTest {
 
     private final List<Received> received = new CopyOnWriteArrayList<>();
     private volatile int responseStatus = 200;
+    private volatile String responseBody = "{\"message\": \"refus pour +15145550199 marie@example.com\"}";
     private volatile Duration responseDelay = Duration.ZERO;
     private HttpServer server;
     private String baseUrl;
+
+    private final ContactOptOuts optOuts = mock();
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withInitializer(context -> context.getBeanFactory()
@@ -68,6 +81,7 @@ class NativeProvidersTest {
             .withConfiguration(AutoConfigurations.of(JacksonAutoConfiguration.class,
                     HttpMessageConvertersAutoConfiguration.class, RestClientAutoConfiguration.class))
             .withUserConfiguration(NotificationConfig.class)
+            .withBean(ContactOptOuts.class, () -> optOuts)
             .withPropertyValues("spring.profiles.active=test", "app.notifications.connect-timeout=500ms",
                     "app.notifications.read-timeout=300ms");
 
@@ -85,8 +99,7 @@ class NativeProvidersTest {
                 Thread.currentThread().interrupt();
             }
             // Comme les vrais services, l'erreur cite la requête : ce corps ne doit pas être journalisé.
-            byte[] body = "{\"message\": \"refus pour +15145550199 marie@example.com\"}"
-                    .getBytes(StandardCharsets.UTF_8);
+            byte[] body = responseBody.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(responseStatus, body.length);
             exchange.getResponseBody().write(body);
             exchange.close();
@@ -115,7 +128,8 @@ class NativeProvidersTest {
             assertThat(form).containsOnlyKeys("To", "From", "Body")
                     .containsEntry("To", "+15145550199").containsEntry("From", "+15005550006");
             assertThat(form.get("Body")).contains(
-                    CLAIM_URL, "Clinique Rosemont", "Nettoyage & détartrage", "Reply STOP to unsubscribe");
+                    CLAIM_URL, "Clinique Rosemont", "Nettoyage & détartrage", "Reply STOP to unsubscribe",
+                    ConsentTexts.SMS_STOP_NOTICE_FR, ConsentTexts.SMS_STOP_NOTICE_EN);
         });
         assertNothingLeaked(output);
     }
@@ -130,12 +144,18 @@ class NativeProvidersTest {
             assertThat(request.authorization()).isEqualTo("Bearer re_secret");
             assertThat(request.contentType()).startsWith("application/json");
             JsonNode mail = new ObjectMapper().readTree(request.body());
-            assertThat(mail.fieldNames()).toIterable().containsExactlyInAnyOrder("from", "to", "subject", "text");
+            assertThat(mail.fieldNames()).toIterable().containsExactlyInAnyOrder(
+                    "from", "to", "subject", "text", "headers");
             assertThat(mail.get("from").asText()).isEqualTo("CréneauLibre <offres@example.com>");
             assertThat(mail.get("to").toString()).isEqualTo("[\"marie@example.com\"]");
             assertThat(mail.get("subject").asText()).contains("Clinique Rosemont");
             assertThat(mail.get("text").asText())
-                    .contains(CLAIM_URL, "Clinique Rosemont", "Nettoyage & détartrage");
+                    .contains(CLAIM_URL, "Clinique Rosemont", "Nettoyage & détartrage", UNSUBSCRIBE_URL,
+                            ConsentTexts.EMAIL_UNSUBSCRIBE_NOTICE_FR, ConsentTexts.EMAIL_UNSUBSCRIBE_NOTICE_EN);
+            // RFC 8058.
+            assertThat(mail.get("headers")).isEqualTo(new ObjectMapper().createObjectNode()
+                    .put("List-Unsubscribe", "<" + ONE_CLICK_URL + ">")
+                    .put("List-Unsubscribe-Post", "List-Unsubscribe=One-Click"));
         });
         assertNothingLeaked(output);
     }
@@ -183,6 +203,43 @@ class NativeProvidersTest {
     }
 
     @Test
+    void recordsTheOptOutReportedByTwilio(CapturedOutput output) {
+        responseStatus = 400;
+        responseBody = "{\"code\": 21610, \"message\": \"Attempt to send to unsubscribed recipient +15145550199\"}";
+        withProviders(baseUrl, "", sender -> sender.send(notification(Channel.SMS)));
+
+        verify(optOuts).optOut(ContactChannel.SMS, "+15145550199");
+        assertThat(output).contains("21610", "entry 7");
+        assertNothingLeaked(output);
+    }
+
+    @Test
+    void aFailureToRecordTheOptOutLeaksNothing(CapturedOutput output) {
+        responseStatus = 400;
+        responseBody = "{\"code\": 21610}";
+        doThrow(new IllegalStateException("+15145550199")).when(optOuts).optOut(any(), any());
+        withProviders(baseUrl, "", sender ->
+                assertThatCode(() -> sender.send(notification(Channel.SMS))).doesNotThrowAnyException());
+
+        assertThat(output).contains("IllegalStateException");
+        assertNothingLeaked(output);
+    }
+
+    /** Another error of Twilio, an unreadable body, a success, or the same code from the other provider. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "SMS|400|{\"code\": 21211}", "SMS|400|{\"code\": \"x\"}", "SMS|400|[21610]", "SMS|400|21610", "SMS|500|<html>",
+            "SMS|400|''", "SMS|201|{\"code\": 21610}", "EMAIL|400|{\"code\": 21610}"})
+    void anyOtherResponseIsNotAnOptOut(Channel channel, int status, String body) {
+        responseStatus = status;
+        responseBody = body;
+        withProviders(baseUrl, "", sender ->
+                assertThatCode(() -> sender.send(notification(channel))).doesNotThrowAnyException());
+
+        verifyNoInteractions(optOuts);
+    }
+
+    @Test
     void nativeProvidersTakePrecedenceOverTheWebhook() {
         withProviders(baseUrl, baseUrl + "/hook", this::sendBoth);
 
@@ -218,7 +275,8 @@ class NativeProvidersTest {
     private static OfferNotification notification(Channel channel) {
         return new OfferNotification(channel, channel == Channel.SMS ? "+15145550199" : "marie@example.com",
                 CLAIM_URL, "Marie Gagnon", "Clinique Rosemont", "Nettoyage & détartrage",
-                Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"));
+                Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"), 7L,
+                channel == Channel.SMS ? null : UNSUBSCRIBE_URL, channel == Channel.SMS ? null : ONE_CLICK_URL);
     }
 
     private static Map<String, String> form(String body) {
@@ -228,7 +286,7 @@ class NativeProvidersTest {
 
     private static void assertNothingLeaked(CapturedOutput output) {
         assertThat(output).doesNotContain("twilio-secret", "re_secret", "+15145550199", "marie@example.com",
-                "/claim/abc", "Marie Gagnon",
+                "/claim/abc", "/unsubscribe/", "Marie Gagnon",
                 Base64.getEncoder().encodeToString("AC123:twilio-secret".getBytes(StandardCharsets.UTF_8)));
     }
 

@@ -145,7 +145,7 @@ public class OfferExpirationService {
      */
     private record NextWave(Slot slot, Set<Long> everOffered) {
 
-        /** Same rules as a cancellation. */
+        /** Same rules as a cancellation, consent included. */
         boolean accepts(WaitlistEntry entry) {
             return OfferEligibility.accepts(slot, everOffered, entry);
         }

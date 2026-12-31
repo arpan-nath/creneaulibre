@@ -142,7 +142,8 @@ abstract class ApiTestSupport {
 
     String entryBody(long serviceId, String patientName) {
         return """
-                {"serviceId": %d, "patientName": "%s", "patientEmail": "p@example.com", "notifyChannel": "EMAIL"}
+                {"serviceId": %d, "patientName": "%s", "patientEmail": "p@example.com", "notifyChannel": "EMAIL",
+                 "emailConsentAttested": true}
                 """.formatted(serviceId, patientName);
     }
 }

@@ -64,10 +64,21 @@ CREATE TABLE waitlist_entries (
   notify_channel ENUM('EMAIL', 'SMS', 'BOTH') NOT NULL DEFAULT 'EMAIL',
   status ENUM('WAITING', 'NOTIFIED', 'CLAIMED', 'CANCELLED') NOT NULL DEFAULT 'WAITING',
   consent_given_at DATETIME NULL,
+  sms_consent_at DATETIME NULL,
+  email_consent_at DATETIME NULL,
+  consent_source VARCHAR(32) NULL, -- PATIENT_FORM or CLINIC_ATTESTED
+  consent_text_version VARCHAR(32) NULL,
+  consent_recorded_by_user_id BIGINT NULL,
+  sms_opted_out_at DATETIME NULL,
+  email_unsubscribed_at DATETIME NULL,
+  unsubscribe_token VARCHAR(64) NOT NULL UNIQUE,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_waitlist_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
   CONSTRAINT fk_waitlist_service FOREIGN KEY (service_id) REFERENCES services(id) ON DELETE CASCADE,
-  INDEX idx_waitlist_match (clinic_id, service_id, status, created_at)
+  CONSTRAINT fk_waitlist_consent_user FOREIGN KEY (consent_recorded_by_user_id) REFERENCES users(id) ON DELETE SET NULL,
+  INDEX idx_waitlist_match (clinic_id, service_id, status, created_at),
+  INDEX idx_waitlist_sms_opt_out (sms_opted_out_at, patient_phone),
+  INDEX idx_waitlist_email_opt_out (email_unsubscribed_at, patient_email)
 );
 
 CREATE TABLE slots (

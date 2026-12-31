@@ -27,6 +27,12 @@ public class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", "Ce courriel est déjà utilisé.");
     }
 
+    /** When a clinic enters a contact without attesting the consent of the patient. */
+    public static ApiException consentRequired() {
+        return new ApiException(HttpStatus.BAD_REQUEST, "CONSENT_REQUIRED",
+                "Le consentement du patient doit être confirmé pour chaque moyen de contact saisi.");
+    }
+
     /** For an accepted or revoked invitation. */
     public static ApiException invitationAlreadyUsed() {
         return new ApiException(HttpStatus.CONFLICT, "INVITATION_ALREADY_USED",

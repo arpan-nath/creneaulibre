@@ -408,7 +408,7 @@ class OfferWaveTest {
 
     private WaitlistEntry waiting(Clinic clinic, Service wanted, String patientName, long minutesAgo) {
         Instant createdAt = NOW.minusSeconds(60 * minutesAgo);
-        return entries.save(new WaitlistEntry(clinic, wanted, patientName, "patient@example.com", null,
+        return entries.save(TestData.consentingEntry(clinic, wanted, patientName, "patient@example.com", null,
                 NotifyChannel.EMAIL, createdAt));
     }
 

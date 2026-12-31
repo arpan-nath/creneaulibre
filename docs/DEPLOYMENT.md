@@ -55,6 +55,8 @@ APP_API_PUBLIC_BASE_URL=https://api.creneaulibre.ca
 TWILIO_ACCOUNT_SID=<AC...>
 TWILIO_AUTH_TOKEN=<your-twilio-auth-token>
 TWILIO_FROM_NUMBER=<+1514xxxxxxx>
+# Optional: only if the webhook configured in Twilio is not $APP_API_PUBLIC_BASE_URL/api/webhooks/twilio/sms
+# TWILIO_SMS_WEBHOOK_URL=https://api.creneaulibre.ca/api/webhooks/twilio/sms
 RESEND_API_KEY=<re_...>
 RESEND_FROM_EMAIL=CréneauLibre <offres@creneaulibre.ca>
 
@@ -99,6 +101,9 @@ In Cloudflare → `creneaulibre.ca` → **DNS** → **Records**, add the two `CN
 ## 4. Connect Twilio, Resend & Stripe
 
 1. **Twilio (SMS)**: Buy a Canadian SMS-capable number (`+1 514...` or `+1 438...`) and set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` on the backend service.
+   - In the Twilio Console, open the number (or its Messaging Service) and set "A message comes in" to **Webhook**, `https://api.creneaulibre.ca/api/webhooks/twilio/sms`, **HTTP POST**. Without it, the STOP replies are only learned from Twilio when it refuses the next message.
+   - Recommended: enable **Advanced Opt-Out** on a Messaging Service and add `ARRET` to its French opt-out keywords, so that these patients also get a confirmation.
+   - The webhook is refused with `403 INVALID_SIGNATURE` unless `TWILIO_AUTH_TOKEN` is the one of the account that owns the number, and `APP_API_PUBLIC_BASE_URL` (or `TWILIO_SMS_WEBHOOK_URL`) matches the configured URL exactly.
 2. **Resend (Email)**: Add `creneaulibre.ca` in Resend → **Domains**, paste the DKIM/SPF DNS records into Cloudflare, verify the domain, and set `RESEND_API_KEY` + `RESEND_FROM_EMAIL`.
 3. **Stripe (Subscriptions)**:
    - Create two recurring CAD monthly prices in Stripe: **Solo ($29 CAD/mo)** and **Clinic ($49 CAD/mo)**, and paste their `price_...` IDs into `STRIPE_PRICE_ID_SOLO` and `STRIPE_PRICE_ID_CLINIC`.
@@ -116,3 +121,7 @@ In Cloudflare → `creneaulibre.ca` → **DNS** → **Records**, add the two `CN
 1. Visit `https://api.creneaulibre.ca/api/health` → expect `{"status":"ok"}`.
 2. Visit `https://creneaulibre.ca/login`, register a clinic, reload `/dashboard` (verifies `HttpOnly; Secure; SameSite=Lax` cookie across `creneaulibre.ca` ↔ `api.creneaulibre.ca`).
 3. Open your public waitlist link (`https://creneaulibre.ca/waitlist/<your-slug>`) on your phone, join with your own phone/email, cancel a test slot in `/dashboard`, and verify the SMS/email arrives and claims the slot cleanly.
+4. Reply `STOP` to the SMS: the entry must show the SMS channel as unsubscribed in `/dashboard`. Reply `START` to undo it.
+5. Open the unsubscribe link of the email and confirm: the entry must show the email channel as unsubscribed. Use a test address, since this cannot be undone from the application.
+
+> After the migration `V8`, the patients that a clinic added earlier are **not notified** until the clinic confirms their consent in `/dashboard` (see `docs/decisions.md`). Warn the clinics before deploying.

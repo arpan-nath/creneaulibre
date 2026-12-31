@@ -2,6 +2,9 @@ package com.creneaulibre.backend.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import java.time.Instant;
@@ -28,7 +31,8 @@ class NotificationExecutorTest {
 
     private static final OfferNotification NOTIFICATION = new OfferNotification(
             Channel.SMS, "+15145550199", "http://localhost:3000/claim/abc", "Marie", "Clinique Rosemont",
-            "Nettoyage dentaire", Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"));
+            "Nettoyage dentaire", Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"),
+            7L, null, null);
 
     @Test
     @Timeout(30)
@@ -36,7 +40,8 @@ class NotificationExecutorTest {
         CountDownLatch release = new CountDownLatch(1);
         AtomicInteger sent = new AtomicInteger();
         Set<String> threads = ConcurrentHashMap.newKeySet();
-        NotificationSender blocked = notification -> {
+        ConsentGatedNotificationSender blocked = mock();
+        doAnswer(invocation -> {
             threads.add(Thread.currentThread().getName());
             try {
                 release.await();
@@ -44,7 +49,8 @@ class NotificationExecutorTest {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-        };
+            return null;
+        }).when(blocked).send(any());
         ThreadPoolTaskExecutor executor = new NotificationConfig().notificationExecutor();
         // Appelé par Spring dans l'application.
         executor.afterPropertiesSet();

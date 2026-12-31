@@ -1,5 +1,7 @@
 package com.creneaulibre.backend.dto;
 
+import com.creneaulibre.backend.domain.ChannelConsentStatus;
+import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.domain.NotifyChannel;
 import com.creneaulibre.backend.domain.WaitlistEntry;
 import com.creneaulibre.backend.domain.WaitlistStatus;
@@ -15,6 +17,8 @@ public record WaitlistEntryDto(
         NotifyChannel notifyChannel,
         WaitlistStatus status,
         Instant consentGivenAt,
+        ChannelConsentStatus smsStatus,
+        ChannelConsentStatus emailStatus,
         Instant createdAt) {
 
     public static WaitlistEntryDto from(WaitlistEntry entry) {
@@ -28,6 +32,8 @@ public record WaitlistEntryDto(
                 entry.getNotifyChannel(),
                 entry.getStatus(),
                 entry.getConsentGivenAt(),
+                entry.consentStatus(ContactChannel.SMS),
+                entry.consentStatus(ContactChannel.EMAIL),
                 entry.getCreatedAt());
     }
 }

@@ -26,13 +26,15 @@ record NotificationProperties(
         return "NotificationProperties[connectTimeout=" + connectTimeout + ", readTimeout=" + readTimeout + "]";
     }
 
-    record Twilio(String accountSid, String authToken, String fromNumber, String baseUrl) {
+    /** @param webhookUrl public URL of the webhook of this API, when it cannot be deduced from the request */
+    record Twilio(String accountSid, String authToken, String fromNumber, String baseUrl, String webhookUrl) {
 
         Twilio {
             accountSid = clean(accountSid);
             authToken = clean(authToken);
             fromNumber = clean(fromNumber);
             baseUrl = cleanOr(baseUrl, "https://api.twilio.com");
+            webhookUrl = clean(webhookUrl);
         }
 
         boolean isAbsent() {

@@ -1,7 +1,9 @@
 package com.creneaulibre.backend.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
+import com.creneaulibre.backend.consent.ContactOptOuts;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -44,7 +46,8 @@ class NotificationConfigTest {
             .withInitializer(context -> context.getBeanFactory()
                     .setConversionService(ApplicationConversionService.getSharedInstance()))
             .withConfiguration(AutoConfigurations.of(RestClientAutoConfiguration.class))
-            .withUserConfiguration(NotificationConfig.class);
+            .withUserConfiguration(NotificationConfig.class)
+            .withBean(ContactOptOuts.class, () -> mock(ContactOptOuts.class));
 
     private final ApplicationContextRunner application =
             bare.withInitializer(new ConfigDataApplicationContextInitializer());

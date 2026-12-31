@@ -284,7 +284,8 @@ class AuditRecordingApiTest extends ApiTestSupport {
     void recordsTheRemovalOfAWaitlistEntryWithoutPatientData() throws Exception {
         long id = createdId(postAs(owner.token(), owner.path("/waitlist"), """
                 {"serviceId": %d, "patientName": "Marie Lavoie", "patientEmail": "marie@example.com",
-                 "patientPhone": "514-555-0100", "notifyChannel": "BOTH"}
+                 "patientPhone": "514-555-0100", "notifyChannel": "BOTH",
+                 "smsConsentAttested": true, "emailConsentAttested": true}
                 """.formatted(owner.serviceId())));
         forgetLogs();
 
@@ -319,16 +320,18 @@ class AuditRecordingApiTest extends ApiTestSupport {
         String feed = read(getAs(owner.token(), owner.path("/calendar"))).get("token").asText();
         long slot = createSlot();
         long entry = createdId(postAs(owner.token(), owner.path("/waitlist"), """
-                {"serviceId": %d, "patientName": "Marie", "patientPhone": "514-555-0100", "notifyChannel": "SMS"}
+                {"serviceId": %d, "patientName": "Marie", "patientPhone": "514-555-0100", "notifyChannel": "SMS",
+                 "smsConsentAttested": true}
                 """.formatted(owner.serviceId())));
         postAs(owner.token(), owner.path("/slots/" + slot + "/cancel"), null).andExpect(status().isOk());
         String offer = jdbc.queryForObject("SELECT token FROM slot_offers", String.class);
+        String unsubscribe = jdbc.queryForObject("SELECT unsubscribe_token FROM waitlist_entries", String.class);
         postAs(owner.token(), owner.path("/waitlist/" + entry + "/cancel"), null).andExpect(status().isOk());
         send(delete(owner.path("/staff/" + userId(STAFF))), owner.token(), null).andExpect(status().isNoContent());
 
-        assertThat(countLogs()).isEqualTo(8);
+        assertThat(countLogs()).isEqualTo(9);
         assertThat(feed).hasSize(64);
-        assertNowhere(revoked, accepted, "/invite/", "inviteUrl", PASSWORD, "$2a$", "password", feed, offer,
+        assertNowhere(revoked, accepted, "/invite/", "inviteUrl", PASSWORD, "$2a$", "password", feed, offer, unsubscribe,
                 "514-555-0100", "5145550100", owner.token());
     }
 

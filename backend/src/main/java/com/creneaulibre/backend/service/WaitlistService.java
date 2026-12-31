@@ -1,10 +1,17 @@
 package com.creneaulibre.backend.service;
 
+import com.creneaulibre.backend.consent.ContactOptOuts;
 import com.creneaulibre.backend.domain.AuditAction;
 import com.creneaulibre.backend.domain.AuditEntityType;
+import com.creneaulibre.backend.domain.ChannelConsentStatus;
+import com.creneaulibre.backend.domain.ConsentSource;
+import com.creneaulibre.backend.domain.ConsentTexts;
+import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.domain.SlotOffer;
+import com.creneaulibre.backend.domain.User;
 import com.creneaulibre.backend.domain.WaitlistEntry;
 import com.creneaulibre.backend.domain.WaitlistStatus;
+import com.creneaulibre.backend.dto.AttestConsentRequest;
 import com.creneaulibre.backend.dto.CreateWaitlistEntryRequest;
 import com.creneaulibre.backend.dto.WaitlistEntryDto;
 import com.creneaulibre.backend.repository.ServiceRepository;
@@ -12,6 +19,8 @@ import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.repository.SlotRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import java.time.Clock;
+import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.springframework.dao.ConcurrencyFailureException;
@@ -19,6 +28,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -31,17 +41,22 @@ public class WaitlistService {
     private final SlotRepository slots;
     private final SlotOfferRepository offers;
     private final WaitlistEntryRepository entries;
+    private final ContactOptOuts optOuts;
+    private final SignedInUser signedInUser;
     private final AuditService audit;
     private final Clock clock;
     private final TransactionTemplate readCommitted;
 
     public WaitlistService(ServiceRepository services, SlotRepository slots, SlotOfferRepository offers,
-            WaitlistEntryRepository entries, AuditService audit, Clock clock,
+            WaitlistEntryRepository entries, ContactOptOuts optOuts, SignedInUser signedInUser,
+            AuditService audit, Clock clock,
             PlatformTransactionManager transactionManager) {
         this.services = services;
         this.slots = slots;
         this.offers = offers;
         this.entries = entries;
+        this.optOuts = optOuts;
+        this.signedInUser = signedInUser;
         this.audit = audit;
         this.clock = clock;
         this.readCommitted = new TransactionTemplate(transactionManager);
@@ -55,18 +70,78 @@ public class WaitlistService {
                 .toList();
     }
 
+    /**
+     * Adds a patient whose consent is attested by the clinic, for each contact entered. An earlier opt-out of these
+     * contacts, in any clinic, still applies.
+     */
     @Transactional
     public WaitlistEntryDto create(Long clinicId, CreateWaitlistEntryRequest request) {
+        if (!request.attestsEveryContact()) {
+            throw ApiException.consentRequired();
+        }
         var service = services.findByIdAndClinicId(request.serviceId(), clinicId)
                 .orElseThrow(ApiException::serviceNotFound);
-        return WaitlistEntryDto.from(entries.save(new WaitlistEntry(
+        Instant now = clock.instant();
+        WaitlistEntry entry = new WaitlistEntry(
                 service.getClinic(),
                 service,
                 request.patientName(),
                 request.patientEmail(),
                 request.normalizedPhone(),
                 request.notifyChannel(),
-                clock.instant())));
+                now,
+                RandomTokens.next());
+        List<ContactChannel> channels = Arrays.stream(ContactChannel.values())
+                .filter(channel -> entry.contact(channel) != null).toList();
+        channels.forEach(channel -> recordAttestation(entry, channel, now));
+        optOuts.applyTo(entry, now);
+        entries.save(entry);
+        audit.record(clinicId, AuditAction.WAITLIST_CONSENT_RECORDED, AuditEntityType.WAITLIST_ENTRY, entry.getId(),
+                Map.of("serviceId", service.getId(),
+                        "consentSource", ConsentSource.CLINIC_ATTESTED,
+                        "consentTextVersion", ConsentTexts.CURRENT_VERSION,
+                        "channels", channels));
+        return WaitlistEntryDto.from(entry);
+    }
+
+    /**
+     * Records the consent that the clinic attests for a patient already on the list. Never cancels an opt-out: only
+     * the patient can. READ_COMMITTED, so that an opt-out committed while waiting for the lock is seen.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public WaitlistEntryDto attestConsent(Long clinicId, Long entryId, AttestConsentRequest request) {
+        if (!Boolean.TRUE.equals(request.consentAttested())) {
+            throw ApiException.consentRequired();
+        }
+        if (!entries.existsByIdAndClinicId(entryId, clinicId)) {
+            throw entryNotFound();
+        }
+        WaitlistEntry entry = entries.findAllByIdForUpdate(List.of(entryId)).stream().findFirst()
+                .orElseThrow(WaitlistService::entryNotFound);
+        ContactChannel channel = request.channel();
+        if (entry.isClosed()) {
+            throw entryClosed();
+        }
+        ChannelConsentStatus status = entry.consentStatus(channel);
+        if (status == ChannelConsentStatus.NOT_PROVIDED) {
+            throw new ApiException(HttpStatus.CONFLICT, "CONTACT_NOT_PROVIDED",
+                    "Cette inscription n'a pas de coordonnée pour ce canal.");
+        }
+        if (status == ChannelConsentStatus.OPTED_OUT || optOuts.isOptedOut(channel, entry.contact(channel))) {
+            throw new ApiException(HttpStatus.CONFLICT, "CHANNEL_OPTED_OUT",
+                    "Ce patient s'est désinscrit de ce canal. Lui seul peut le réactiver.");
+        }
+        recordAttestation(entry, channel, clock.instant());
+        audit.record(clinicId, AuditAction.WAITLIST_CONSENT_ATTESTED, AuditEntityType.WAITLIST_ENTRY, entryId,
+                Map.of("channel", channel,
+                        "consentSource", ConsentSource.CLINIC_ATTESTED,
+                        "consentTextVersion", ConsentTexts.CURRENT_VERSION));
+        return WaitlistEntryDto.from(entry);
+    }
+
+    private void recordAttestation(WaitlistEntry entry, ContactChannel channel, Instant now) {
+        entry.recordConsent(channel, ConsentSource.CLINIC_ATTESTED, ConsentTexts.CURRENT_VERSION,
+                signedInUser.find().map(User::getId).orElse(null), now);
     }
 
     /**
@@ -101,8 +176,7 @@ public class WaitlistService {
         WaitlistEntry entry = entries.findAllByIdForUpdate(List.of(entryId)).stream().findFirst()
                 .orElseThrow(WaitlistService::entryNotFound);
         if (entry.isClosed()) {
-            throw new ApiException(HttpStatus.CONFLICT, "WAITLIST_ENTRY_INELIGIBLE",
-                    "Cette inscription a déjà été annulée ou a déjà obtenu un créneau.");
+            throw entryClosed();
         }
         pending.forEach(SlotOffer::expire);
         WaitlistStatus previousStatus = entry.getStatus();
@@ -115,6 +189,11 @@ public class WaitlistService {
         audit.record(clinicId, AuditAction.WAITLIST_ENTRY_DELETED, AuditEntityType.WAITLIST_ENTRY, entryId,
                 Map.of("serviceId", entry.getService().getId(), "previousStatus", previousStatus));
         return WaitlistEntryDto.from(entry);
+    }
+
+    private static ApiException entryClosed() {
+        return new ApiException(HttpStatus.CONFLICT, "WAITLIST_ENTRY_INELIGIBLE",
+                "Cette inscription a déjà été annulée ou a déjà obtenu un créneau.");
     }
 
     private static ApiException entryNotFound() {

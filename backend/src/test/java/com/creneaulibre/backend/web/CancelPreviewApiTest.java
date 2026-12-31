@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.creneaulibre.backend.TestData;
 import com.creneaulibre.backend.domain.NotifyChannel;
 import com.creneaulibre.backend.domain.OfferStatus;
 import com.creneaulibre.backend.domain.Slot;
@@ -171,7 +172,7 @@ class CancelPreviewApiTest extends ApiTestSupport {
     }
 
     private long waiting(Slot slot, String patientName, long minutesAgo, NotifyChannel channel) {
-        return entries.save(new WaitlistEntry(slot.getClinic(), slot.getService(), patientName, "p@example.com",
+        return entries.save(TestData.consentingEntry(slot.getClinic(), slot.getService(), patientName, "p@example.com",
                 "+15145550199", channel, NOW.minus(Duration.ofMinutes(minutesAgo)))).getId();
     }
 

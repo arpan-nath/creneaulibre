@@ -1,8 +1,13 @@
 package com.creneaulibre.backend.notification;
 
+import com.creneaulibre.backend.consent.ContactOptOuts;
+import com.creneaulibre.backend.domain.ConsentTexts;
+import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.notification.NotificationProperties.Twilio;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.util.LinkedMultiValueMap;
@@ -10,15 +15,21 @@ import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
-/** SMS par l'API Messages de Twilio. */
+/** SMS par l'API Messages de Twilio. An opt-out known to Twilio only is recorded when it refuses a message. */
 class TwilioSmsNotificationSender implements NotificationSender {
+
+    private static final Logger log = LoggerFactory.getLogger(TwilioSmsNotificationSender.class);
+
+    /** The recipient replied STOP: https://www.twilio.com/docs/api/errors/21610 */
+    private static final int UNSUBSCRIBED_RECIPIENT = 21610;
 
     private final RestClient client;
     private final URI url;
     private final String credentials;
     private final String from;
+    private final ContactOptOuts optOuts;
 
-    TwilioSmsNotificationSender(RestClient client, URI baseUrl, Twilio twilio) {
+    TwilioSmsNotificationSender(RestClient client, URI baseUrl, Twilio twilio, ContactOptOuts optOuts) {
         this.client = client;
         this.url = UriComponentsBuilder.fromUri(baseUrl)
                 .pathSegment("2010-04-01", "Accounts", twilio.accountSid(), "Messages.json")
@@ -26,6 +37,7 @@ class TwilioSmsNotificationSender implements NotificationSender {
         this.credentials = HttpHeaders.encodeBasicAuth(
                 twilio.accountSid(), twilio.authToken(), StandardCharsets.UTF_8);
         this.from = twilio.fromNumber();
+        this.optOuts = optOuts;
     }
 
     @Override
@@ -35,12 +47,28 @@ class TwilioSmsNotificationSender implements NotificationSender {
         form.add("From", from);
         form.add("Body", """
                 %s : un créneau s'est libéré pour « %s ». Premier arrivé, premier servi : %s
-                Reply STOP to unsubscribe""".formatted(
-                notification.clinicName(), notification.serviceName(), notification.claimUrl()));
-        NotificationHttp.send(client.post()
+                %s / %s""".formatted(
+                notification.clinicName(), notification.serviceName(), notification.claimUrl(),
+                ConsentTexts.SMS_STOP_NOTICE_FR, ConsentTexts.SMS_STOP_NOTICE_EN));
+        int error = NotificationHttp.send(client.post()
                 .uri(url)
                 .headers(headers -> headers.setBasicAuth(credentials))
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .body(form), notification.channel(), "Twilio");
+        if (error == UNSUBSCRIBED_RECIPIENT) {
+            recordOptOut(notification);
+        }
+    }
+
+    private void recordOptOut(OfferNotification notification) {
+        log.warn("Twilio error {}, recording the opt-out: entry {}",
+                UNSUBSCRIBED_RECIPIENT, notification.waitlistEntryId());
+        try {
+            optOuts.optOut(ContactChannel.SMS, notification.recipient());
+        } catch (RuntimeException e) {
+            // Not the message, which could contain the phone number. Twilio will report it again next time.
+            log.error("Opt-out of entry {} not recorded: {}",
+                    notification.waitlistEntryId(), e.getClass().getSimpleName());
+        }
     }
 }

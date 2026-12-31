@@ -46,8 +46,32 @@ public class WaitlistEntry {
     @Column(nullable = false)
     private WaitlistStatus status = WaitlistStatus.WAITING;
 
-    /** Proof of consent (CASL, Law 25) given by the patient on self-signup; null if the clinic made the entry. */
+    /** First consent, whatever the channel (CASL, Law 25); null if none was ever recorded. */
     private Instant consentGivenAt;
+
+    private Instant smsConsentAt;
+
+    private Instant emailConsentAt;
+
+    /** Name of the {@link ConsentSource} of the last consent recorded. */
+    @Column(length = 32)
+    private String consentSource;
+
+    /** Wording of that consent, see {@link ConsentTexts#CURRENT_VERSION}. */
+    @Column(length = 32)
+    private String consentTextVersion;
+
+    /** User of the clinic who attested that consent; null for the public form, and once the user is deleted. */
+    private Long consentRecordedByUserId;
+
+    /** Date of the STOP. The consent is kept, but no longer has any effect. */
+    private Instant smsOptedOutAt;
+
+    private Instant emailUnsubscribedAt;
+
+    /** Secret of the unsubscribe link. */
+    @Column(nullable = false, updatable = false, length = 64)
+    private String unsubscribeToken;
 
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -63,7 +87,8 @@ public class WaitlistEntry {
             String patientEmail,
             String patientPhone,
             NotifyChannel notifyChannel,
-            Instant createdAt) {
+            Instant createdAt,
+            String unsubscribeToken) {
         this.clinic = clinic;
         this.service = service;
         this.patientName = patientName;
@@ -71,11 +96,79 @@ public class WaitlistEntry {
         this.patientPhone = patientPhone;
         this.notifyChannel = notifyChannel;
         this.createdAt = createdAt.truncatedTo(ChronoUnit.SECONDS);
+        this.unsubscribeToken = unsubscribeToken;
     }
 
-    /** @param givenAt truncated to the second, like the column */
-    public void recordConsent(Instant givenAt) {
-        this.consentGivenAt = givenAt.truncatedTo(ChronoUnit.SECONDS);
+    /**
+     * Has no effect on an opt-out, which always prevails.
+     *
+     * @param recordedByUserId null for the public form
+     * @param givenAt truncated to the second, like the column
+     */
+    public void recordConsent(ContactChannel channel, ConsentSource source, String textVersion, Long recordedByUserId,
+            Instant givenAt) {
+        Instant at = givenAt.truncatedTo(ChronoUnit.SECONDS);
+        switch (channel) {
+            case SMS -> smsConsentAt = at;
+            case EMAIL -> emailConsentAt = at;
+        }
+        if (consentGivenAt == null) {
+            consentGivenAt = at;
+        }
+        this.consentSource = source.name();
+        this.consentTextVersion = textVersion;
+        this.consentRecordedByUserId = recordedByUserId;
+    }
+
+    /** Keeps the date of an earlier opt-out. The row must be locked, unless it is new. */
+    public void optOut(ContactChannel channel, Instant now) {
+        Instant at = now.truncatedTo(ChronoUnit.SECONDS);
+        switch (channel) {
+            case SMS -> smsOptedOutAt = smsOptedOutAt == null ? at : smsOptedOutAt;
+            case EMAIL -> emailUnsubscribedAt = emailUnsubscribedAt == null ? at : emailUnsubscribedAt;
+        }
+    }
+
+    /** Only at the request of the patient (START). The row must be locked. */
+    public void clearSmsOptOut() {
+        this.smsOptedOutAt = null;
+    }
+
+    /** Email or phone number as stored; may be null or blank. */
+    public String contact(ContactChannel channel) {
+        return switch (channel) {
+            case SMS -> patientPhone;
+            case EMAIL -> patientEmail;
+        };
+    }
+
+    public ChannelConsentStatus consentStatus(ContactChannel channel) {
+        String contact = contact(channel);
+        if (contact == null || contact.isBlank()) {
+            return ChannelConsentStatus.NOT_PROVIDED;
+        }
+        boolean sms = channel == ContactChannel.SMS;
+        if ((sms ? smsOptedOutAt : emailUnsubscribedAt) != null) {
+            return ChannelConsentStatus.OPTED_OUT;
+        }
+        return (sms ? smsConsentAt : emailConsentAt) != null
+                ? ChannelConsentStatus.OK : ChannelConsentStatus.NO_CONSENT;
+    }
+
+    /** Whether the patient chose this channel and can be notified on it. */
+    public boolean isNotifiableBy(ContactChannel channel) {
+        return (notifyChannel == NotifyChannel.BOTH || notifyChannel.name().equals(channel.name()))
+                && consentStatus(channel) == ChannelConsentStatus.OK;
+    }
+
+    /** Chosen channels on which the patient can really be notified; null if there is none. */
+    public NotifyChannel notifiableChannel() {
+        boolean email = isNotifiableBy(ContactChannel.EMAIL);
+        boolean sms = isNotifiableBy(ContactChannel.SMS);
+        if (email && sms) {
+            return NotifyChannel.BOTH;
+        }
+        return email ? NotifyChannel.EMAIL : sms ? NotifyChannel.SMS : null;
     }
 
     public void markNotified() {
@@ -140,6 +233,18 @@ public class WaitlistEntry {
 
     public Instant getConsentGivenAt() {
         return consentGivenAt;
+    }
+
+    public Instant getSmsOptedOutAt() {
+        return smsOptedOutAt;
+    }
+
+    public Instant getEmailUnsubscribedAt() {
+        return emailUnsubscribedAt;
+    }
+
+    public String getUnsubscribeToken() {
+        return unsubscribeToken;
     }
 
     public Instant getCreatedAt() {

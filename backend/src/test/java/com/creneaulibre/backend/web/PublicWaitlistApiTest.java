@@ -214,6 +214,7 @@ class PublicWaitlistApiTest extends ApiTestSupport {
     void comparesWithTheEntriesCreatedByTheClinic() throws Exception {
         createdId(postAs(clinic.token(), clinic.path("/waitlist"), body()
                 .put("patientEmail", "Marie@Example.com").put("patientPhone", "+1 514 555-0199")
+                .put("smsConsentAttested", true).put("emailConsentAttested", true)
                 .without("consent").toString()));
 
         join(body("marie@example.com", null, "EMAIL")).andExpect(error(409, "WAITLIST_ALREADY_JOINED"));

@@ -39,7 +39,8 @@ class RateLimitApiTest extends ApiTestSupport {
             "/api/auth/register,                    15, 400",
             "/api/auth/demo,                        15, 201",
             "/api/public/invitations/inconnue/accept, 15, 400",
-            "/api/public/offers/inconnu/claim,      20, 404"})
+            "/api/public/offers/inconnu/claim,      20, 404",
+            "/api/public/unsubscribe/inconnu,       20, 404"})
     void refusesRequestsBeyondTheLimitOfOneAddress(String path, int limit, int normalStatus) throws Exception {
         for (int i = 0; i < limit; i++) {
             call(path, IP).andExpect(status().is(normalStatus));

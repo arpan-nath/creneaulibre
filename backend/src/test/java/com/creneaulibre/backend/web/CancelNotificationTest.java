@@ -93,7 +93,11 @@ class CancelNotificationTest extends ApiTestSupport {
                         tuple("Luc", Channel.SMS, "+15145550003"));
         assertThat(SENT.getFirst()).isEqualTo(new OfferNotification(Channel.EMAIL, "marie@example.com",
                 "http://localhost:3000/claim/" + tokenOf("Marie"), "Marie", "Clinique Rosemont",
-                "Consultation générale", TestData.STARTS_AT, Instant.parse("2027-01-15T12:30:00Z")));
+                "Consultation générale", TestData.STARTS_AT, Instant.parse("2027-01-15T12:30:00Z"), entryId("Marie"),
+                "http://localhost:3000/unsubscribe/" + unsubscribeTokenOf("Marie"),
+                "http://localhost:8080/api/public/unsubscribe/" + unsubscribeTokenOf("Marie")));
+        assertThat(SENT.get(1)).extracting(OfferNotification::unsubscribeUrl, OfferNotification::oneClickUnsubscribeUrl)
+                .containsOnlyNulls();
     }
 
     /** Inscriptions antérieures à la validation des coordonnées (v1.2). */
@@ -104,7 +108,8 @@ class CancelNotificationTest extends ApiTestSupport {
         jdbc.update("UPDATE waitlist_entries SET patient_phone = NULL WHERE patient_name = 'Marie'");
         jdbc.update("UPDATE waitlist_entries SET patient_email = NULL WHERE patient_name = 'Paul'");
 
-        cancelIsOk(2);
+        // Paul cannot be reached at all: he keeps his turn instead of getting an offer that he would never see.
+        cancelIsOk(1);
 
         assertThat(SENT).extracting(OfferNotification::recipient).containsExactly("marie@example.com");
     }
@@ -231,6 +236,15 @@ class CancelNotificationTest extends ApiTestSupport {
         return jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
     }
 
+    private long entryId(String patientName) {
+        return jdbc.queryForObject("SELECT id FROM waitlist_entries WHERE patient_name = ?", Long.class, patientName);
+    }
+
+    private String unsubscribeTokenOf(String patientName) {
+        return jdbc.queryForObject(
+                "SELECT unsubscribe_token FROM waitlist_entries WHERE patient_name = ?", String.class, patientName);
+    }
+
     private String tokenOf(String patientName) {
         return jdbc.queryForObject("""
                 SELECT o.token FROM slot_offers o JOIN waitlist_entries e ON e.id = o.waitlist_entry_id
@@ -240,7 +254,8 @@ class CancelNotificationTest extends ApiTestSupport {
 
     private void addPatient(String name, String email, String phone, String channel) throws Exception {
         createdId(postAs(clinic.token(), clinic.path("/waitlist"), """
-                {"serviceId": %d, "patientName": "%s", "patientEmail": %s, "patientPhone": %s, "notifyChannel": "%s"}
+                {"serviceId": %d, "patientName": "%s", "patientEmail": %s, "patientPhone": %s, "notifyChannel": "%s",
+                 "smsConsentAttested": true, "emailConsentAttested": true}
                 """.formatted(clinic.serviceId(), name, email, phone, channel)));
     }
 }

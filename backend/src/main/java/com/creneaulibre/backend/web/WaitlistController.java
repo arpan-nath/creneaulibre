@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.web;
 
+import com.creneaulibre.backend.dto.AttestConsentRequest;
 import com.creneaulibre.backend.dto.CreateWaitlistEntryRequest;
 import com.creneaulibre.backend.dto.WaitlistEntryDto;
 import com.creneaulibre.backend.service.WaitlistService;
@@ -35,6 +36,12 @@ public class WaitlistController {
     public WaitlistEntryDto create(
             @PathVariable Long clinicId, @Valid @RequestBody CreateWaitlistEntryRequest request) {
         return waitlist.create(clinicId, request);
+    }
+
+    @PostMapping("/{entryId}/consent")
+    public WaitlistEntryDto attestConsent(@PathVariable Long clinicId, @PathVariable Long entryId,
+            @Valid @RequestBody AttestConsentRequest request) {
+        return waitlist.attestConsent(clinicId, entryId, request);
     }
 
     @PostMapping("/{entryId}/cancel")
