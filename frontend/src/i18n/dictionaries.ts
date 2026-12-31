@@ -507,6 +507,7 @@ const fr = {
     attestOptedOut:
       "Ce patient s'est désinscrit de ce canal : la clinique ne peut pas le réactiver.",
     attestNoContact: "Ce patient n'a pas de coordonnée pour ce canal.",
+    attestUnavailable: "Les SMS ne sont pas disponibles pour ce numéro.",
     attestInactive: "Cette inscription n'est plus active.",
     attestInvalidPhone:
       "Le numéro de téléphone enregistré pour ce patient est invalide. Pour le corriger, retirez cette inscription, puis ajoutez de nouveau le patient.",
@@ -1523,6 +1524,7 @@ const en: Dictionary = {
     attestOptedOut:
       "This patient unsubscribed from this channel: the clinic cannot reactivate it.",
     attestNoContact: "This patient has no contact details for this channel.",
+    attestUnavailable: "SMS isn't available for this number.",
     attestInactive: "This registration is no longer active.",
     attestInvalidPhone:
       "The phone number on file for this patient is invalid. To correct it, remove this registration, then add the patient again.",

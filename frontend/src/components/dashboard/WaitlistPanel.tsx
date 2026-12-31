@@ -136,6 +136,8 @@ function toConflictKey(code: ApiError["code"]): MessageKey {
   switch (code) {
     case "CHANNEL_OPTED_OUT":
       return "attestOptedOut";
+    case "CHANNEL_UNAVAILABLE":
+      return "attestUnavailable";
     case "CONTACT_NOT_PROVIDED":
       return "attestNoContact";
     case "WAITLIST_ENTRY_INELIGIBLE":
@@ -249,9 +251,22 @@ export function WaitlistPanel({
     return message === "errorUncertain" ? "removeUncertain" : message;
   }
 
-  function toAttestError(error: unknown, channel: ConsentChannel): MessageKey {
+  function toAttestError(
+    error: unknown,
+    entry: WaitlistEntryDto,
+    channel: ConsentChannel,
+  ): MessageKey {
     const message = onError(error);
     if (error instanceof ApiError) {
+      if (error.status === 409 && error.code === "CHANNEL_UNAVAILABLE") {
+        // Stop offering the attestation even before, or without, the new list.
+        onSaved({
+          ...entry,
+          ...(channel === "SMS"
+            ? { smsStatus: "UNAVAILABLE" as const }
+            : { emailStatus: "UNAVAILABLE" as const }),
+        });
+      }
       if (error.status === 404 || error.status === 409) {
         onRefresh();
         return error.status === 404
@@ -305,7 +320,7 @@ export function WaitlistPanel({
       entry,
       channel,
       () => attestWaitlistConsent(session.clinicId, entry.id, channel),
-      (error) => toAttestError(error, channel),
+      (error) => toAttestError(error, entry, channel),
     );
 
   /**

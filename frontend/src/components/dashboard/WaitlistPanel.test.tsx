@@ -509,6 +509,45 @@ describe.each(["fr", "en"] as const)("consent of an entry (%s)", (lang) => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 
+  it("stops offering SMS when the number became unavailable", async () => {
+    vi.mocked(attestWaitlistConsent).mockRejectedValue(
+      new ApiError(
+        409,
+        "CHANNEL_UNAVAILABLE",
+        "Ce canal n'est pas disponible pour cette inscription.",
+      ),
+    );
+    renderPanel([{ smsStatus: "NO_CONSENT", emailStatus: "NO_CONSENT" }], lang);
+    const list = screen.getByRole("list", { name: text.list });
+    const smsItem = within(list)
+      .getByText(text.missing[1])
+      .closest("li")!;
+    await userEvent.click(within(smsItem).getByRole("button"));
+    await userEvent.click(box(text.sms));
+    await userEvent.click(screen.getByRole("button", { name: text.confirm }));
+
+    const message =
+      lang === "fr"
+        ? "Les SMS ne sont pas disponibles pour ce numéro."
+        : "SMS isn't available for this number.";
+    const error = await screen.findByText(message);
+    expect(error).toBeVisible();
+    expect(screen.queryByText(text.conflict)).toBeNull();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(attestWaitlistConsent).toHaveBeenCalledExactlyOnceWith(1, 7, "SMS");
+
+    // The refresh of this test brings nothing: the entry itself was updated.
+    expect(badges(lang)).toEqual([text.missing[0], text.unavailable[1]]);
+    const remaining = confirmButtons();
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].closest("li")).toHaveTextContent(text.missing[0]);
+    const entry = error.closest("li")!;
+    expect(entry).not.toHaveTextContent(
+      /STOP|21610|désinscrit|unsubscribed|autre clinique|another clinic/i,
+    );
+    expect(screen.queryByText(text.stopScope)).toBeNull();
+  });
+
   it.each(["SMS", "EMAIL"] as const)(
     "says that the contact on file is invalid: %s",
     async (channel) => {
