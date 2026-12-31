@@ -8,6 +8,7 @@ import {
   cancelWaitlistEntry,
   channelConsent,
   createWaitlistEntry,
+  isPhoneRejected,
 } from "@/lib/api";
 import { EMAIL_PATTERN, normalizePhone } from "@/lib/validation";
 import type {
@@ -75,9 +76,20 @@ const STATUSES: Record<WaitlistStatus, { label: MessageKey; tone: BadgeTone }> =
     CANCELLED: { label: "waitlistCancelled", tone: "muted" },
   };
 
+interface ConsentBadge {
+  labels: Record<ConsentChannel, MessageKey>;
+  tone: BadgeTone;
+}
+
+/** Neither allowed nor missing: there is nothing to confirm. */
+const UNKNOWN_CONSENT: ConsentBadge = {
+  labels: { SMS: "consentUnknown", EMAIL: "consentUnknown" },
+  tone: "muted",
+};
+
 const CONSENTS: Record<
   Exclude<ChannelConsentStatus, "NOT_PROVIDED">,
-  { labels: Record<ConsentChannel, MessageKey>; tone: BadgeTone }
+  ConsentBadge
 > = {
   OK: {
     labels: { SMS: "consentOkSms", EMAIL: "consentOkEmail" },
@@ -97,6 +109,20 @@ const ATTESTATIONS: Record<ConsentChannel, MessageKey> = {
   SMS: "attestSms",
   EMAIL: "attestEmail",
 };
+
+/** Why a consent cannot be confirmed, by code of the 409. */
+function toConflictKey(code: ApiError["code"]): MessageKey {
+  switch (code) {
+    case "CHANNEL_OPTED_OUT":
+      return "attestOptedOut";
+    case "CONTACT_NOT_PROVIDED":
+      return "attestNoContact";
+    case "WAITLIST_ENTRY_INELIGIBLE":
+      return "attestInactive";
+    default:
+      return "attestConflict";
+  }
+}
 
 function parse(
   values: Record<Field, string>,
@@ -207,7 +233,9 @@ export function WaitlistPanel({
     if (error instanceof ApiError) {
       if (error.status === 404 || error.status === 409) {
         onRefresh();
-        return error.status === 404 ? "removeNotFound" : "attestConflict";
+        return error.status === 404
+          ? "removeNotFound"
+          : toConflictKey(error.code);
       }
     }
     if (message === "errorUncertain") return "attestUncertain";
@@ -279,8 +307,8 @@ export function WaitlistPanel({
   /** No action on a channel the patient opted out of: only they can return. */
   function renderConsent(entry: WaitlistEntryDto, channel: ConsentChannel) {
     const consent = channelConsent(entry, channel);
-    if (!consent || consent === "NOT_PROVIDED") return null;
-    const { labels, tone } = CONSENTS[consent];
+    if (consent === "NOT_PROVIDED") return null;
+    const { labels, tone } = consent ? CONSENTS[consent] : UNKNOWN_CONSENT;
     const channelName = d[CHANNEL_BADGES[channel]];
     const label = d[labels[channel]];
     return (
@@ -471,6 +499,10 @@ function WaitlistForm({
     submit: async (body) =>
       onSaved(await createWaitlistEntry(session.clinicId, body)),
     onError,
+    toFieldErrors: (error, body) =>
+      isPhoneRejected(error, body.patientPhone)
+        ? { patientPhone: "phoneRejected" }
+        : null,
   });
   const channel = form.values.notifyChannel;
   const emailRequired = channel !== "SMS";

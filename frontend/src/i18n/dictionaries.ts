@@ -266,6 +266,8 @@ const fr = {
     emailInvalid: "Entrez un courriel valide, par exemple nom@exemple.ca.",
     phoneInvalid:
       "Entrez un numéro valide, par exemple 514 555-0199, ou avec l'indicatif du pays, comme +33 1 23 45 67 89.",
+    phoneRejected:
+      "Ce numéro de téléphone n'a pas été accepté. Vérifiez-le, par exemple 514 555-0199.",
     consentRequired:
       "Cochez cette case pour que la clinique puisse vous prévenir.",
     errorInvalid:
@@ -475,6 +477,7 @@ const fr = {
     addEntry: "Ajouter un patient",
     addingEntry: "Ajout du patient…",
     entryAdded: "Le patient est ajouté à la liste d'attente.",
+    /** Approved texts, like attestEmail and doneTitle: see consentTexts.ts. */
     attestSms:
       "Je confirme que ce patient a accepté de recevoir des messages de {clinic} par SMS au sujet des places libérées.",
     attestEmail:
@@ -490,11 +493,16 @@ const fr = {
     consentMissing: "Consentement manquant",
     consentOptedOutSms: "Désinscrit (STOP)",
     consentOptedOutEmail: "Désinscrit",
+    consentUnknown: "Statut inconnu",
     attestAction: "Confirmer le consentement",
     attesting: "Confirmation en cours…",
     attestDone: "Consentement confirmé ({channel}) : {name}.",
     attestConflict:
-      "Ce consentement ne peut pas être confirmé : le patient s'est désinscrit ou son inscription n'est plus active. Vérifiez son statut dans la liste.",
+      "Ce consentement ne peut pas être confirmé pour l'instant. Vérifiez le statut du patient dans la liste avant de réessayer.",
+    attestOptedOut:
+      "Ce patient s'est désinscrit de ce canal : la clinique ne peut pas le réactiver.",
+    attestNoContact: "Ce patient n'a pas de coordonnée pour ce canal.",
+    attestInactive: "Cette inscription n'est plus active.",
     attestUncertain:
       "Nous n'avons pas pu vérifier que le consentement est enregistré. Vérifiez votre connexion, puis le statut du patient avant de réessayer.",
     patientName: "Nom du patient",
@@ -508,6 +516,8 @@ const fr = {
     emailInvalid: "Entrez un courriel valide, par exemple nom@exemple.ca.",
     phoneInvalid:
       "Entrez un numéro valide, par exemple 514 555-0199, ou avec l'indicatif du pays, comme +33 1 23 45 67 89.",
+    phoneRejected:
+      "Ce numéro de téléphone n'a pas été accepté. Vérifiez-le, par exemple 514 555-0199.",
     servicesEmpty: "Aucun service pour l'instant.",
     addService: "Ajouter un service",
     addingService: "Ajout du service…",
@@ -912,6 +922,8 @@ const fr = {
       SERVICE_PRICE_CHANGED: "Prix modifié",
       SERVICE_DELETED: "Service supprimé",
       WAITLIST_ENTRY_DELETED: "Inscription supprimée",
+      WAITLIST_CONSENT_RECORDED: "Consentement enregistré à l'ajout",
+      WAITLIST_CONSENT_ATTESTED: "Consentement confirmé par la clinique",
       CLINIC_CONTACT_UPDATED: "Coordonnées de la clinique modifiées",
     },
     entities: {
@@ -1252,6 +1264,8 @@ const en: Dictionary = {
     emailInvalid: "Enter a valid email, for example name@example.com.",
     phoneInvalid:
       "Enter a valid number, for example 514-555-0199, or include the country code, such as +33 1 23 45 67 89.",
+    phoneRejected:
+      "This phone number was not accepted. Check it, for example 514-555-0199.",
     consentRequired: "Check this box so the clinic can notify you.",
     errorInvalid:
       "Some of the information was rejected. Check the fields and try again.",
@@ -1471,11 +1485,16 @@ const en: Dictionary = {
     consentMissing: "Consent missing",
     consentOptedOutSms: "Unsubscribed (STOP)",
     consentOptedOutEmail: "Unsubscribed",
+    consentUnknown: "Status unknown",
     attestAction: "Confirm consent",
     attesting: "Confirming…",
     attestDone: "Consent confirmed ({channel}): {name}.",
     attestConflict:
-      "This consent cannot be confirmed: the patient unsubscribed or their registration is no longer active. Check their status in the list.",
+      "This consent cannot be confirmed right now. Check the patient's status in the list before trying again.",
+    attestOptedOut:
+      "This patient unsubscribed from this channel: the clinic cannot reactivate it.",
+    attestNoContact: "This patient has no contact details for this channel.",
+    attestInactive: "This registration is no longer active.",
     attestUncertain:
       "We could not check that the consent was saved. Check your connection, then check the patient's status before trying again.",
     patientName: "Patient name",
@@ -1489,6 +1508,8 @@ const en: Dictionary = {
     emailInvalid: "Enter a valid email, for example name@example.com.",
     phoneInvalid:
       "Enter a valid number, for example 514-555-0199, or include the country code, such as +33 1 23 45 67 89.",
+    phoneRejected:
+      "This phone number was not accepted. Check it, for example 514-555-0199.",
     servicesEmpty: "No services yet.",
     addService: "Add a service",
     addingService: "Adding service…",
@@ -1880,6 +1901,8 @@ const en: Dictionary = {
       SERVICE_PRICE_CHANGED: "Price changed",
       SERVICE_DELETED: "Service deleted",
       WAITLIST_ENTRY_DELETED: "Waitlist entry deleted",
+      WAITLIST_CONSENT_RECORDED: "Consent recorded when added",
+      WAITLIST_CONSENT_ATTESTED: "Consent confirmed by the clinic",
       CLINIC_CONTACT_UPDATED: "Clinic contact details updated",
     },
     entities: {

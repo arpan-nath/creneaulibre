@@ -21,6 +21,8 @@ export const AUDIT_ACTIONS = [
   "STAFF_INVITATION_ACCEPTED",
   "STAFF_INVITATION_REVOKED",
   "STAFF_REMOVED",
+  "WAITLIST_CONSENT_RECORDED",
+  "WAITLIST_CONSENT_ATTESTED",
   "WAITLIST_ENTRY_DELETED",
   "CLINIC_CONTACT_UPDATED",
 ] as const satisfies readonly AuditAction[];
@@ -65,6 +67,8 @@ const TONES: Record<AuditAction, AuditTone> = {
   SERVICE_PRICE_CHANGED: "warning",
   SERVICE_DELETED: "danger",
   WAITLIST_ENTRY_DELETED: "danger",
+  WAITLIST_CONSENT_RECORDED: "success",
+  WAITLIST_CONSENT_ATTESTED: "success",
   CLINIC_CONTACT_UPDATED: "neutral",
 };
 

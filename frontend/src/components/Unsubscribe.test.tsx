@@ -59,6 +59,12 @@ it("is not indexed", () => {
   expect(metadata.robots).toEqual({ index: false, follow: false });
 });
 
+it("is described as being about one clinic", () => {
+  expect(metadata.description).toBe(
+    "Ne plus recevoir de courriels de votre clinique au sujet des places libérées.",
+  );
+});
+
 describe.each(["fr", "en"] as const)("unsubscribe page (%s)", (lang) => {
   const text = TEXTS[lang];
   const open = () =>

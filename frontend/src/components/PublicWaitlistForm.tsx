@@ -13,6 +13,7 @@ import { useLanguage } from "@/i18n/LanguageProvider";
 import {
   ApiError,
   getPublicClinic,
+  isPhoneRejected,
   isRateLimited,
   joinPublicWaitlist,
 } from "@/lib/api";
@@ -384,6 +385,11 @@ function JoinForm({
             clinicName,
             serviceName: service?.name ?? "",
           });
+          return;
+        }
+        if (isPhoneRejected(error, parsed.body.patientPhone)) {
+          setErrors({ patientPhone: "phoneRejected" });
+          form.querySelector<HTMLElement>('[name="patientPhone"]')?.focus();
           return;
         }
         setFormError(toMessageKey(error));

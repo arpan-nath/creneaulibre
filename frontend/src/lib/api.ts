@@ -75,6 +75,25 @@ export function isRateLimited(error: unknown): boolean {
   return error instanceof ApiError && error.status === 429;
 }
 
+/**
+ * The API refused the phone number of a request that had one. There is no code
+ * for it: only the message, "Requête invalide : ...", names what is invalid. A
+ * message that names another field alone is not about the phone; one that names
+ * nothing known is, since the forms already check the other fields with the
+ * same rules as the API.
+ */
+export function isPhoneRejected(
+  error: unknown,
+  phone: string | undefined,
+): boolean {
+  if (!phone || !(error instanceof ApiError)) return false;
+  if (error.status !== 400 || error.code !== "VALIDATION_ERROR") return false;
+  return (
+    /téléphone/i.test(error.message) ||
+    !/courriel|nom du patient|service|canal|consentement/i.test(error.message)
+  );
+}
+
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
@@ -412,7 +431,10 @@ export function cancelWaitlistEntry(
   });
 }
 
-/** Refused with 409 for a channel the patient opted out of. */
+/**
+ * Refused with 409 for a channel the patient opted out of, a missing contact or
+ * an entry that is no longer active: the code tells them apart.
+ */
 export function attestWaitlistConsent(
   clinicId: number,
   entryId: number,
@@ -435,8 +457,8 @@ const CONSENT_STATUSES: readonly string[] = [
 ] satisfies ChannelConsentStatus[];
 
 /**
- * Consent of an entry for one channel, or null for a status unknown to this
- * frontend. An API that sends no status only has entries with a consent.
+ * Consent of an entry for one channel, or null when it is unknown: a status that
+ * is missing or new to this frontend never counts as a consent.
  */
 export function channelConsent(
   entry: WaitlistEntryDto,
@@ -446,12 +468,8 @@ export function channelConsent(
     channel === "SMS"
       ? [entry.smsStatus, entry.patientPhone]
       : [entry.emailStatus, entry.patientEmail];
-  if (status == null) {
-    const used =
-      entry.notifyChannel === "BOTH" || entry.notifyChannel === channel;
-    return contact && used ? "OK" : "NOT_PROVIDED";
-  }
-  return CONSENT_STATUSES.includes(status) ? status : null;
+  if (status != null && CONSENT_STATUSES.includes(status)) return status;
+  return contact ? null : "NOT_PROVIDED";
 }
 
 // Billing (session cookie)

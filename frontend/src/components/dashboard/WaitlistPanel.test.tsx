@@ -1,4 +1,4 @@
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -114,6 +114,17 @@ const TEXTS = {
     confirm: "Confirmer le consentement",
     confirmed: "Consentement confirmé (SMS) : Marie Roy.",
     conflict: /^Ce consentement ne peut pas être confirmé/,
+    conflicts: {
+      CHANNEL_OPTED_OUT:
+        "Ce patient s'est désinscrit de ce canal : la clinique ne peut pas le réactiver.",
+      CONTACT_NOT_PROVIDED: "Ce patient n'a pas de coordonnée pour ce canal.",
+      WAITLIST_ENTRY_INELIGIBLE: "Cette inscription n'est plus active.",
+    },
+    unknown: ["Courriel : Statut inconnu", "SMS : Statut inconnu"],
+    phoneRejected:
+      "Ce numéro de téléphone n'a pas été accepté. Vérifiez-le, par exemple 514 555-0199.",
+    invalid:
+      "Certaines informations ont été refusées. Vérifiez les champs et réessayez.",
   },
   en: {
     sms: "I confirm that this patient agreed to receive messages from Clinique Test by text message (SMS) about freed-up slots.",
@@ -135,6 +146,18 @@ const TEXTS = {
     confirm: "Confirm consent",
     confirmed: "Consent confirmed (SMS): Marie Roy.",
     conflict: /^This consent cannot be confirmed/,
+    conflicts: {
+      CHANNEL_OPTED_OUT:
+        "This patient unsubscribed from this channel: the clinic cannot reactivate it.",
+      CONTACT_NOT_PROVIDED:
+        "This patient has no contact details for this channel.",
+      WAITLIST_ENTRY_INELIGIBLE: "This registration is no longer active.",
+    },
+    unknown: ["Email: Status unknown", "SMS: Status unknown"],
+    phoneRejected:
+      "This phone number was not accepted. Check it, for example 514-555-0199.",
+    invalid:
+      "Some of the information was rejected. Check the fields and try again.",
   },
 } as const;
 
@@ -236,6 +259,47 @@ describe.each(["fr", "en"] as const)("adding a patient (%s)", (lang) => {
     await submit();
     expect(await screen.findByText(text.refused)).toBeVisible();
   });
+
+  it("points to a phone number refused by the API", async () => {
+    vi.mocked(createWaitlistEntry).mockRejectedValueOnce(
+      new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Requête invalide : le téléphone du patient est invalide.",
+      ),
+    );
+    renderPanel([], lang);
+    await fillIn();
+    await userEvent.selectOptions(screen.getByLabelText(text.channel), "SMS");
+    await userEvent.type(phoneField(), "514 555-0199");
+    await userEvent.click(box(text.sms));
+    await submit();
+    expect(await screen.findByText(text.phoneRejected)).toBeVisible();
+    expect(phoneField()).toHaveAccessibleDescription(text.phoneRejected);
+    expect(phoneField()).toHaveFocus();
+    expect(screen.queryByText(text.invalid)).toBeNull();
+
+    // Nothing typed is lost, and a correction can be sent.
+    expect(phoneField()).toHaveValue("514 555-0199");
+    expect(box(text.sms)).toBeChecked();
+    await userEvent.type(phoneField(), "{Backspace}8");
+    expect(screen.queryByText(text.phoneRejected)).toBeNull();
+    await submit();
+    expect(await screen.findByText(text.added)).toBeVisible();
+  });
+
+  it("does not blame the phone number for another refusal", async () => {
+    vi.mocked(createWaitlistEntry).mockRejectedValue(
+      new ApiError(400, "VALIDATION_ERROR", "Request failed with status 400"),
+    );
+    renderPanel([], lang);
+    await fillIn();
+    await userEvent.type(emailField(), "marie@example.com");
+    await userEvent.click(box(text.email));
+    await submit();
+    expect(await screen.findByText(text.invalid)).toBeVisible();
+    expect(screen.queryByText(text.phoneRejected)).toBeNull();
+  });
 });
 
 const badges = (lang: Lang) => {
@@ -300,6 +364,32 @@ describe.each(["fr", "en"] as const)("consent of an entry (%s)", (lang) => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
     expect(badges(lang)).toEqual([text.ok[0], text.missing[1]]);
   });
+
+  it.each([
+    "CHANNEL_OPTED_OUT",
+    "CONTACT_NOT_PROVIDED",
+    "WAITLIST_ENTRY_INELIGIBLE",
+  ] as const)("says why it cannot be confirmed: %s", async (code) => {
+    vi.mocked(attestWaitlistConsent).mockRejectedValue(
+      new ApiError(409, code, "Refused"),
+    );
+    renderPanel([{ smsStatus: "NO_CONSENT" }], lang);
+    await userEvent.click(confirmButtons()[0]);
+    await userEvent.click(box(text.sms));
+    await userEvent.click(screen.getByRole("button", { name: text.confirm }));
+    expect(await screen.findByText(text.conflicts[code])).toBeVisible();
+    expect(screen.queryByText(text.conflict)).toBeNull();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([undefined, null, "PAUSED" as never])(
+    "is unknown, with nothing to confirm, for the status %s",
+    (status) => {
+      renderPanel([{ smsStatus: status, emailStatus: status }], lang);
+      expect(badges(lang)).toEqual(text.unknown);
+      expect(confirmButtons()).toHaveLength(0);
+    },
+  );
 });
 
 it.each([
@@ -347,24 +437,12 @@ it.each(["CLAIMED", "CANCELLED"] as const)(
   },
 );
 
-it.each([
-  ["both channels", {}, ["Courriel autorisé", "SMS autorisé"]],
-  ["a channel not used", { notifyChannel: "SMS" }, ["SMS autorisé"]],
-  ["a missing contact", { patientPhone: null }, ["Courriel autorisé"]],
-] as const)(
-  "falls back to the contacts without a status: %s",
-  (_, entry, expected) => {
-    for (const [index, none] of [undefined, null].entries()) {
-      renderPanel([
-        { ...entry, id: index, smsStatus: none, emailStatus: none },
-      ]);
-      expect(badges("fr")).toEqual(expected);
-      cleanup();
-    }
-  },
-);
+it("shows no badge without a status for a missing contact", () => {
+  renderPanel([{ patientPhone: null, smsStatus: null, emailStatus: null }]);
+  expect(badges("fr")).toEqual(["Courriel : Statut inconnu"]);
+});
 
-it("shows no badge for a status it does not know", () => {
+it("keeps the known status next to an unknown one", () => {
   renderPanel([{ smsStatus: "PAUSED" as never }]);
-  expect(badges("fr")).toEqual(["Courriel autorisé"]);
+  expect(badges("fr")).toEqual(["Courriel autorisé", "SMS : Statut inconnu"]);
 });

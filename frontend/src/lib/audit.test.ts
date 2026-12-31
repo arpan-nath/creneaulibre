@@ -207,6 +207,17 @@ describe("formatAuditDetails, metadata written by the backend", () => {
       "Service #4 · Notified",
     ],
     [
+      "WAITLIST_CONSENT_RECORDED",
+      {
+        serviceId: 4,
+        consentSource: "CLINIC_ATTESTED",
+        consentTextVersion: "2026-12-31.v1",
+        channels: ["EMAIL", "SMS"],
+      },
+      "Service n° 4",
+      "Service #4",
+    ],
+    [
       "CLINIC_CONTACT_UPDATED",
       { addressSet: true, phoneSet: false, fieldsChanged: ["phone"] },
       "—",
@@ -274,6 +285,14 @@ describe("labels", () => {
     SERVICE_PRICE_CHANGED: ["Prix modifié", "Price changed"],
     SERVICE_DELETED: ["Service supprimé", "Service deleted"],
     WAITLIST_ENTRY_DELETED: ["Inscription supprimée", "Waitlist entry deleted"],
+    WAITLIST_CONSENT_RECORDED: [
+      "Consentement enregistré à l'ajout",
+      "Consent recorded when added",
+    ],
+    WAITLIST_CONSENT_ATTESTED: [
+      "Consentement confirmé par la clinique",
+      "Consent confirmed by the clinic",
+    ],
     CLINIC_CONTACT_UPDATED: [
       "Coordonnées de la clinique modifiées",
       "Clinic contact details updated",
@@ -282,8 +301,8 @@ describe("labels", () => {
 
   const NOT_EMITTED = ["SLOT_UPDATED", "SLOT_DELETED", "SERVICE_DELETED"];
 
-  it("offers the 11 actions of the backend as filters", () => {
-    expect(AUDIT_ACTIONS).toHaveLength(11);
+  it("offers the 13 actions of the backend as filters", () => {
+    expect(AUDIT_ACTIONS).toHaveLength(13);
     expect([...AUDIT_ACTIONS].sort()).toEqual(
       Object.keys(LABELS)
         .filter((action) => !NOT_EMITTED.includes(action))
@@ -308,6 +327,11 @@ describe("labels", () => {
     expect(auditActionTone("CLINIC_CONTACT_UPDATED")).toBe(
       auditActionTone("SERVICE_UPDATED"),
     );
+  });
+
+  it("gives a consent the tone of a success", () => {
+    expect(auditActionTone("WAITLIST_CONSENT_RECORDED")).toBe("success");
+    expect(auditActionTone("WAITLIST_CONSENT_ATTESTED")).toBe("success");
   });
 
   it("shows an unknown action as is, in a muted tone", () => {

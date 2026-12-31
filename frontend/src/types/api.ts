@@ -134,10 +134,7 @@ export type NotifyChannel = "EMAIL" | "SMS" | "BOTH";
 
 export type WaitlistStatus = "WAITING" | "NOTIFIED" | "CLAIMED" | "CANCELLED";
 
-/**
- * Consent of a patient for one channel. ASSUMED, like everything below that
- * mentions consent or unsubscribing: not in docs/API_CONTRACT.md yet.
- */
+/** Consent of a patient for one channel. Only OK allows a message. */
 export type ChannelConsentStatus =
   | "OK"
   | "NO_CONSENT"
@@ -157,7 +154,7 @@ export interface WaitlistEntryDto {
   notifyChannel: NotifyChannel;
   status: WaitlistStatus;
   createdAt: IsoDateString;
-  /** Absent from an older API: read both through channelConsent(). */
+  /** Read both through channelConsent(): one that is missing is unknown. */
   smsStatus?: ChannelConsentStatus | null;
   emailStatus?: ChannelConsentStatus | null;
 }
@@ -237,7 +234,7 @@ export interface PublicWaitlistJoinResponse {
   status: "WAITING";
 }
 
-// Public email unsubscribe (assumed)
+/** Public email unsubscribe (section 8): same answer to GET and POST. */
 export interface PublicUnsubscribeDto {
   clinicName: string;
   emailUnsubscribed: boolean;
@@ -351,6 +348,8 @@ export type AuditAction =
   | "SERVICE_PRICE_CHANGED"
   | "SERVICE_DELETED"
   | "WAITLIST_ENTRY_DELETED"
+  | "WAITLIST_CONSENT_RECORDED"
+  | "WAITLIST_CONSENT_ATTESTED"
   | "CLINIC_CONTACT_UPDATED";
 
 export interface AuditLogItem {
@@ -471,6 +470,8 @@ export type KnownApiErrorCode =
   | "SLOT_ALREADY_CLAIMED"
   | "WAITLIST_ENTRY_INELIGIBLE"
   | "WAITLIST_ALREADY_JOINED"
+  | "CONTACT_NOT_PROVIDED"
+  | "CHANNEL_OPTED_OUT"
   | "SLOT_NOT_BOOKED"
   | "SUBSCRIPTION_ALREADY_ACTIVE"
   | "INVITATION_ALREADY_PENDING"

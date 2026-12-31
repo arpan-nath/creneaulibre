@@ -112,6 +112,8 @@ interface AddFormOptions<F extends string, B> {
   parse: (values: Record<F, string>) => Parsed<F, B>;
   submit: (body: B) => Promise<void>;
   onError: (error: unknown) => MessageKey;
+  /** Errors of the API to show on a field instead of under the form. */
+  toFieldErrors?: (error: unknown, body: B) => FieldErrors<F> | null;
   /** Computes the values to show and send from those typed so far. */
   derive?: (typed: Record<F, string>) => Record<F, string>;
 }
@@ -123,6 +125,7 @@ export function useAddForm<F extends string, B>({
   parse,
   submit,
   onError,
+  toFieldErrors,
   derive,
 }: AddFormOptions<F, B>) {
   const { t } = useLanguage();
@@ -136,16 +139,19 @@ export function useAddForm<F extends string, B>({
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
+    const showFieldErrors = (fieldErrors: FieldErrors<F>) => {
+      setErrors(fieldErrors);
+      const first = (Object.keys(initial) as F[]).find(
+        (name) => fieldErrors[name],
+      );
+      form.querySelector<HTMLElement>(`[name="${first}"]`)?.focus();
+    };
     void run(async () => {
       setFormError(null);
       setSucceeded(false);
       const parsed = parse(values);
       if ("errors" in parsed) {
-        setErrors(parsed.errors);
-        const first = (Object.keys(initial) as F[]).find(
-          (name) => parsed.errors[name],
-        );
-        form.querySelector<HTMLElement>(`[name="${first}"]`)?.focus();
+        showFieldErrors(parsed.errors);
         return;
       }
       setErrors({});
@@ -154,7 +160,9 @@ export function useAddForm<F extends string, B>({
         setTyped(initial);
         setSucceeded(true);
       } catch (error) {
-        setFormError(onError(error));
+        const fieldErrors = toFieldErrors?.(error, parsed.body);
+        if (fieldErrors) showFieldErrors(fieldErrors);
+        else setFormError(onError(error));
       }
     });
   }

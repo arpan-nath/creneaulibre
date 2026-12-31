@@ -1,7 +1,7 @@
 import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getPublicClinic, joinPublicWaitlist } from "@/lib/api";
+import { ApiError, getPublicClinic, joinPublicWaitlist } from "@/lib/api";
 import { renderInLanguage } from "@/test/renderInLanguage";
 import { PublicWaitlistForm } from "./PublicWaitlistForm";
 
@@ -40,6 +40,8 @@ const TEXTS = {
     submit: "M'inscrire à la liste d'attente",
     required: "Cochez cette case pour que la clinique puisse vous prévenir.",
     joined: "Vous êtes sur la liste d'attente",
+    phoneRejected:
+      "Ce numéro de téléphone n'a pas été accepté. Vérifiez-le, par exemple 514 555-0199.",
   },
   en: {
     sms: "I agree to receive alerts from Clinique Test by text message (SMS) when a slot opens up. I can unsubscribe at any time by replying STOP.",
@@ -52,6 +54,8 @@ const TEXTS = {
     submit: "Join the waitlist",
     required: "Check this box so the clinic can notify you.",
     joined: "You are on the waitlist",
+    phoneRejected:
+      "This phone number was not accepted. Check it, for example 514-555-0199.",
   },
 } as const;
 
@@ -123,6 +127,25 @@ describe.each(["fr", "en"] as const)("consent (%s)", (lang) => {
         consent: true,
       },
     );
+  });
+
+  it("points to a phone number refused by the API", async () => {
+    vi.mocked(joinPublicWaitlist).mockRejectedValue(
+      new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Requête invalide : le téléphone du patient est invalide.",
+      ),
+    );
+    await pick(1);
+    await userEvent.type(screen.getByLabelText(text.name), "Marie Roy");
+    const phone = screen.getByLabelText(text.phone);
+    await userEvent.type(phone, "514 555-0199");
+    await userEvent.click(box(text.sms));
+    await submit();
+    expect(await screen.findByText(text.phoneRejected)).toBeVisible();
+    expect(phone).toHaveAccessibleDescription(text.phoneRejected);
+    expect(phone).toHaveFocus();
   });
 
   it("has to be given again for a channel that was dropped", async () => {

@@ -1,11 +1,15 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { WaitlistEntryDto } from "@/types/api";
 import {
+  ApiError,
   attestWaitlistConsent,
+  channelConsent,
   getAdminStats,
   getAuditLogs,
   getCancelPreview,
   getMe,
   getUnsubscribe,
+  isPhoneRejected,
   unsubscribeEmail,
   updateClinicContact,
 } from "./api";
@@ -97,4 +101,56 @@ it.each([
     expect.stringMatching(/\/api\/public\/unsubscribe\/a%2Fb$/),
     expect.objectContaining({ method, body: undefined }),
   );
+});
+
+describe("channelConsent", () => {
+  const consent = (entry: object) => {
+    const full = { patientPhone: "+15145550199", patientEmail: null, ...entry };
+    return channelConsent(full as WaitlistEntryDto, "SMS");
+  };
+
+  it.each(["OK", "NO_CONSENT", "OPTED_OUT", "NOT_PROVIDED"])(
+    "keeps a known status: %s",
+    (smsStatus) => expect(consent({ smsStatus })).toBe(smsStatus),
+  );
+
+  it.each([undefined, null, "PAUSED"])(
+    "never takes %s for a consent",
+    (smsStatus) => {
+      expect(consent({ smsStatus, notifyChannel: "SMS" })).toBeNull();
+      expect(consent({ smsStatus, patientPhone: null })).toBe("NOT_PROVIDED");
+    },
+  );
+});
+
+describe("isPhoneRejected", () => {
+  const PHONE = "+15145550199";
+  const invalid = (message: string) =>
+    new ApiError(400, "VALIDATION_ERROR", message);
+
+  it.each([
+    ["Requête invalide : le téléphone du patient est invalide.", true],
+    [
+      "Requête invalide : le courriel du patient est invalide ; le téléphone du patient est invalide.",
+      true,
+    ],
+    // Nothing recognizable: the phone is the likely reason.
+    ["Request failed with status 400", true],
+    ["Requête invalide : le courriel du patient est invalide.", false],
+    ["Requête invalide : le service est obligatoire.", false],
+  ])("reads the message: %s", (message, expected) => {
+    expect(isPhoneRejected(invalid(message), PHONE)).toBe(expected);
+  });
+
+  it("needs a phone number and a validation error", () => {
+    const message = "le téléphone du patient est invalide";
+    expect(isPhoneRejected(invalid(message), undefined)).toBe(false);
+    for (const error of [
+      new ApiError(400, "CONSENT_REQUIRED", message),
+      new ApiError(500, "INTERNAL_ERROR", message),
+      new Error(message),
+    ]) {
+      expect(isPhoneRejected(error, PHONE)).toBe(false);
+    }
+  });
 });
