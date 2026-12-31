@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
+import { loginUrl } from "@/lib/nextPath";
 import {
   refreshSession,
   useSession,
@@ -13,12 +14,15 @@ import { card, pageShell, primaryButton } from "./styles";
 
 interface RequireSessionProps {
   loadingLabel: string;
+  /** Page to come back to after signing in, instead of the dashboard. */
+  returnTo?: string;
   children: (auth: AuthenticatedState) => ReactNode;
 }
 
 /** Renders a protected page, or sends the visitor to /login. */
 export function RequireSession({
   loadingLabel,
+  returnTo,
   children,
 }: RequireSessionProps) {
   const router = useRouter();
@@ -28,8 +32,8 @@ export function RequireSession({
 
   // Covers arriving signed out, signing out, and an expired session.
   useEffect(() => {
-    if (status === "anonymous") router.replace("/login");
-  }, [status, router]);
+    if (status === "anonymous") router.replace(loginUrl(returnTo));
+  }, [status, returnTo, router]);
 
   if (state.status === "authenticated") return children(state);
 

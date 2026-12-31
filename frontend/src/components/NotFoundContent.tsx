@@ -1,12 +1,15 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
+import { showNotFound } from "@/lib/notFoundPage";
 import { narrowShell, primaryButton } from "./styles";
 
 export function NotFoundContent() {
   const { t } = useLanguage();
   const n = t.notFound;
+  useEffect(showNotFound, []);
   return (
     <div className={`${narrowShell} text-center`}>
       <p className="font-semibold text-teal-800">404</p>

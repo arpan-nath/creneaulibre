@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  getAdminStats,
   getAuditLogs,
   getCancelPreview,
   getMe,
@@ -54,4 +55,18 @@ it("fills the contact details missing from an older API", async () => {
     address: null,
     phone: null,
   });
+});
+
+it("reads the admin statistics with the session cookie alone", async () => {
+  const fetchMock = stubFetch({});
+  await getAdminStats();
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.stringMatching(/^https?:\/\/[^/]+\/api\/admin\/stats$/),
+    expect.objectContaining({ method: "GET", credentials: "include" }),
+  );
+  // A credential for servers only. Headers ignores the case of the names.
+  const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  const headers = new Headers(init.headers);
+  expect(headers.get("Accept")).toBe("application/json");
+  expect(headers.has("X-Admin-Token")).toBe(false);
 });

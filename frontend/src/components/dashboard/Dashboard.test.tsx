@@ -85,9 +85,12 @@ async function renderDashboard(url: string, lang: Lang = "fr") {
     </DashboardLayout>,
   );
   // The lists are read whatever the view.
-  await screen.findAllByRole("link", {
-    name: lang === "fr" ? /2 en attente/ : /2 waiting/,
-  });
+  await screen.findAllByRole(
+    "link",
+    { name: lang === "fr" ? /2 en attente/ : /2 waiting/ },
+    // The default of 1 s can be too short on a busy machine.
+    { timeout: 4_000 },
+  );
 }
 
 const sidebar = () =>

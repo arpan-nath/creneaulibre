@@ -5,6 +5,8 @@ import { useEffect, useRef } from "react";
 import { toView } from "@/components/dashboard/navigation";
 import type { Dictionary } from "@/i18n/dictionaries";
 import { useLanguage } from "@/i18n/LanguageProvider";
+import { useAdminStatsShown } from "@/lib/adminStatsTitle";
+import { useNotFoundShown } from "@/lib/notFoundPage";
 import { MAIN_ID } from "./PageMain";
 
 const BRAND = "CréneauLibre";
@@ -14,6 +16,8 @@ export function pageTitle(
   pathname: string,
   tab: string | null,
   t: Dictionary,
+  /** The stats are on screen, which the API only allows to an admin. */
+  adminStatsShown = false,
 ): string {
   const titles = t.titles;
   const name = (() => {
@@ -26,6 +30,8 @@ export function pageTitle(
         return titles.privacy;
       case "/terms":
         return titles.terms;
+      case "/admin/stats":
+        return adminStatsShown ? t.adminStats.title : null;
       case "/dashboard":
         return t.nav[toView(tab)];
       case "/dashboard/team":
@@ -53,7 +59,13 @@ export function pageTitle(
 export function RouteEffects() {
   const { t } = useLanguage();
   const pathname = usePathname();
-  const title = pageTitle(pathname, useSearchParams().get("tab"), t);
+  const tab = useSearchParams().get("tab");
+  // A page can turn out not to exist once its data is read.
+  const notFound = useNotFoundShown();
+  const adminStatsShown = useAdminStatsShown();
+  const title = notFound
+    ? `${t.titles.notFound} | ${BRAND}`
+    : pageTitle(pathname, tab, t, adminStatsShown);
   const previousRef = useRef(pathname);
 
   useEffect(() => {

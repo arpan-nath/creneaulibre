@@ -16,6 +16,10 @@ const COMPACT_DATE: Intl.DateTimeFormatOptions = {
   month: "short",
   year: "numeric",
 };
+const SHORT_DAY: Intl.DateTimeFormatOptions = {
+  day: "numeric",
+  month: "short",
+};
 const TIME: Intl.DateTimeFormatOptions = {
   hour: "numeric",
   minute: "2-digit",
@@ -67,6 +71,11 @@ export function formatTimeRange(
 /** Day without the year, ex. "mardi 29 décembre" or "Tuesday, December 29". */
 export function formatDay(iso: IsoDateString, lang: Lang): string {
   return format(iso, lang, { ...DATE, year: undefined });
+}
+
+/** Date for a table, ex. "30 déc. 2026" or "Dec 30, 2026". */
+export function formatShortDate(iso: IsoDateString, lang: Lang): string {
+  return format(iso, lang, { ...SHORT_DAY, year: "numeric" });
 }
 
 /** Time without its zone, ex. "8 h 30" or "8:30 a.m.". */
@@ -132,6 +141,11 @@ export function formatWeekday(day: string, lang: Lang): string {
   return format(midday(day), lang, { weekday: "short" });
 }
 
+/** Calendar day for the axis of a chart, ex. "30 déc." or "Dec 30". */
+export function formatShortDay(day: string, lang: Lang): string {
+  return format(midday(day), lang, SHORT_DAY);
+}
+
 /** Calendar day in full, with its year only if asked: "Mardi 29 décembre". */
 export function formatCalendarDay(
   day: string,
@@ -144,10 +158,9 @@ export function formatCalendarDay(
 
 /** Ex. "28 déc. – 3 janv. 2027", from the Monday of the week. */
 export function formatWeek(monday: string, lang: Lang): string {
-  const day: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" };
-  const start = format(midday(monday), lang, day);
+  const start = format(midday(monday), lang, SHORT_DAY);
   const end = format(midday(addDays(monday, 6)), lang, {
-    ...day,
+    ...SHORT_DAY,
     year: "numeric",
   });
   return `${start} – ${end}`;
