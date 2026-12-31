@@ -25,13 +25,17 @@ Database locks (`SlotRepository#findByIdForUpdate`, `PESSIMISTIC_WRITE`) plus a 
 
 ### 2. No message without proven consent, nor after an opt-out (STOP or unsubscribe)
 
-**KNOWN GAP: not yet enforced — guarded by Loop 1.** This is not guaranteed today:
+`ConsentGatedNotificationSender` is the only way to the providers, and checks the consent and the opt-outs again right before each message. Enforced by:
 
-- no consent is requested or recorded when a clinic adds a patient;
-- STOP is not handled;
-- there is no unsubscribe link in emails.
-
-Only the public signup form requires and records consent: `PublicWaitlistApiTest#requiresAnExplicitConsent`, `#recordsWhenThePatientConsented`.
+- **Sending**: `ConsentNotificationGuardTest`, on the requests that the providers receive:
+  - `#theGateIsTheOnlyWayToTheProviders`, `#theGateRefusesAChannelWithoutConsentOrOptedOut`, `#theGateRefusesWhatItCannotCheck`;
+  - `#aCancellationOnlyNotifiesTheConsentingChannels`, `#theFollowingWavesOnlyNotifyTheConsentingChannels`;
+  - `#anOptOutAppliesToTheMessagesAlreadyQueued`, `#aStopBlocksTheSmsOfAllTheClinics`, `#unsubscribingFromOneClinicDoesNotStopTheEmailsOfAnother`.
+- **STOP by SMS**, for all the clinics: `TwilioWebhookApiTest#anOptOutKeywordAppliesToTheNumberInAllTheClinics`, `#theOptOutTypeStopOptsOutWhateverTheText`, `#refusesAnUnsignedOrTamperedRequest`.
+- **Unsubscribe link in emails**, for the clinic of the link: `PublicUnsubscribeApiTest#onlyUnsubscribesTheEmailFromTheClinicOfTheLink`, `#laterEntriesInheritTheUnsubscriptionInTheSameClinicOnly`, `#readingTheLinkChangesNothing`.
+- **Same contact, whatever the spelling**: `ContactNormalizerTest#normalizesPhonesToE164`, `#normalizesEmails`, `#rejectsInvalidEmails`, `#rejectsAnythingElse`.
+- **Consent texts**, identical in the backend and the frontend: `ConsentTextsSyncTest#theFrontendDisplaysTheTextsOfTheBackend`.
+- **Consent recorded**: public form, `PublicWaitlistApiTest#requiresAnExplicitConsent`, `#recordsWhenThePatientConsented`; patient added by a clinic, `WaitlistConsentApiTest#refusesAContactWithoutAnAttestation`, `#recordsWhoAttestedTheConsentAndWhen`.
 
 ### 3. A clinic never sees another clinic's data, and no patient data appears in technical logs or in the demo
 

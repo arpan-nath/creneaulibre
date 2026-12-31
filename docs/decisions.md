@@ -124,9 +124,9 @@ This procedure requires Arpan's approval. Nothing in it is executed by the pull 
   - 0 cross-clinic leaks: `CrossClinicIsolationGuardTest` (new), on every route discovered under `/api/clinics/{clinicId}`.
   - 0 patient data in technical logs: `NoPatientPiiInLogsGuardTest` (new). It found a real leak: `LogNotificationSender` logged the recipient and the claim link, in dev and test but also in production with `NOTIFICATION_ALLOW_LOG_FALLBACK=true`. It now logs the channel only.
   - Offer fairness: `Rule4OfferFairnessGuardTest` (new), `OfferWaveTest#aConcurrentClaimPreventsAnyWave`, `PublicOfferApiTest#theFirstClaimWinsAndTheOthersAreTold`.
+  - 0 messages without consent or after an opt-out: a known gap when this entry was written, enforced since Loop 1 (PR #17) by `ConsentNotificationGuardTest`, `TwilioWebhookApiTest`, `PublicUnsubscribeApiTest`, `ContactNormalizerTest` and `ConsentTextsSyncTest`.
 - Enforced today, in CI job `guards` (new): no disabled, skipped or focused test, and no build that skips the tests, by `scripts/check-no-disabled-tests.sh`. One documented exception: `backend/Dockerfile`.
 - Known gaps, not enforced:
-  - Loop 1: consent capture when a clinic adds a patient, STOP handling, email unsubscribe.
   - Loops 2–3: delivery status visible to the clinic, retries, failure alerts.
   - SMS delivered in < 30 seconds: latency not instrumented yet.
   - A message already queued when the slot is claimed can still leave: the slot is not checked again before sending. Not assigned to a loop.
