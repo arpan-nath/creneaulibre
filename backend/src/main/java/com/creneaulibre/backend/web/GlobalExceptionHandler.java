@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.web;
 
+import com.creneaulibre.backend.config.StackTraces;
 import com.creneaulibre.backend.dto.ApiError;
 import com.creneaulibre.backend.service.ApiException;
 import com.creneaulibre.backend.service.SlotClaimException;
@@ -47,14 +48,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     /** Interblocage, délai de verrou dépassé, version périmée ou contrainte violée : la requête peut être relancée. */
     @ExceptionHandler({ConcurrencyFailureException.class, DataIntegrityViolationException.class})
     ResponseEntity<Object> handleConflict(Exception e) {
-        log.warn("Conflit d'accès aux données", e);
+        log.warn("Conflit d'accès aux données{}", StackTraces.withoutMessages(e));
         return respond(HttpStatus.CONFLICT, new HttpHeaders(), "CONFLICT",
                 "La requête est en conflit avec une autre opération. Veuillez réessayer.");
     }
 
     @ExceptionHandler
     ResponseEntity<Object> handleUnexpected(Exception e) {
-        log.error("Erreur inattendue", e);
+        log.error("Erreur inattendue{}", StackTraces.withoutMessages(e));
         return respond(HttpStatus.INTERNAL_SERVER_ERROR, new HttpHeaders(), "INTERNAL_ERROR", "Erreur interne.");
     }
 
@@ -88,7 +89,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleExceptionInternal(Exception e, Object body, HttpHeaders headers,
             HttpStatusCode status, WebRequest request) {
         if (status.is5xxServerError()) {
-            log.error("Erreur de traitement", e);
+            log.error("Erreur de traitement{}", StackTraces.withoutMessages(e));
         }
         ApiError error = StatusErrors.of(status);
         return respond(status, headers, error.code(), error.message());

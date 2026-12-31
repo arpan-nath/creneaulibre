@@ -84,11 +84,11 @@ class NotificationSenderTest {
     }
 
     @Test
-    void theLogSenderLogsTheClaimLink(CapturedOutput output) {
+    void theLogSenderLogsTheChannelWithoutAnyPatientData(CapturedOutput output) {
         new LogNotificationSender().send(NOTIFICATION);
 
-        assertThat(output).contains("SMS", "entry 7", "http://localhost:3000/claim/abc")
-                .doesNotContain("+15145550199", "Marie");
+        assertThat(output).contains("Notification SMS not sent")
+                .doesNotContain("+15145550199", "/claim/abc", "Marie");
     }
 
     @Test

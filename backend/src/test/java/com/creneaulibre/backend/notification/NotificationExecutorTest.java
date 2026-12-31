@@ -9,6 +9,7 @@ import static org.mockito.Mockito.mock;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import java.time.Instant;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -33,6 +34,20 @@ class NotificationExecutorTest {
             Channel.SMS, "+15145550199", "http://localhost:3000/claim/abc", "Marie", "Clinique Rosemont",
             "Nettoyage dentaire", Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"),
             7L, null, null);
+
+    @Test
+    void anUnexpectedFailureOfTheExecutorLeaksNothing(CapturedOutput output) {
+        OfferNotificationListener listener = new OfferNotificationListener(mock(), task -> {
+            throw new IllegalStateException("Refused for Marie, +15145550199",
+                    new IllegalArgumentException("/claim/abc"));
+        });
+
+        assertThatCode(() -> listener.onOffersCreated(new OffersCreatedEvent(List.of(NOTIFICATION))))
+                .doesNotThrowAnyException();
+
+        assertThat(output).contains("Envoi SMS abandonné", "IllegalStateException", "Caused by: ", "\tat ")
+                .doesNotContain("Marie", "+15145550199", "/claim/abc");
+    }
 
     @Test
     @Timeout(30)

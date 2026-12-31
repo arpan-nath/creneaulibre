@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.notification;
 
+import com.creneaulibre.backend.config.StackTraces;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -36,7 +37,7 @@ class OfferNotificationListener {
                 // Sans la pile : une file pleine peut provoquer des centaines de rejets d'affilée.
                 log.error("Envoi {} rejeté : file des notifications pleine ou arrêt en cours", notification.channel());
             } catch (RuntimeException e) {
-                log.error("Envoi {} abandonné", notification.channel(), e);
+                log.error("Envoi {} abandonné{}", notification.channel(), StackTraces.withoutMessages(e));
             }
         }
     }
@@ -45,7 +46,8 @@ class OfferNotificationListener {
         try {
             sender.send(notification);
         } catch (RuntimeException e) {
-            log.error("Échec d'envoi {}", notification.channel(), e);
+            // The consent is read from the database here: the message of the exception could quote the patient.
+            log.error("Échec d'envoi {}{}", notification.channel(), StackTraces.withoutMessages(e));
         }
     }
 }
