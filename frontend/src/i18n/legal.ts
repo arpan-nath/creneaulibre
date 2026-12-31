@@ -134,7 +134,7 @@ export const privacy: Record<Lang, LegalContent> = {
             },
             {
               term: "Retrait du consentement",
-              text: "vous désinscrire d'un canal (STOP pour les SMS, dans toutes les cliniques utilisant ce service; lien de désinscription pour les courriels de la clinique concernée) ou demander à la clinique de vous retirer de la liste d'attente.",
+              text: "vous désinscrire d'un canal (STOP pour les SMS, dans toutes les cliniques utilisant ce service ; lien de désinscription pour les courriels de la clinique concernée) ou demander à la clinique de vous retirer de la liste d'attente.",
             },
           ],
           `Pour exercer ces droits, adressez-vous à votre clinique ou écrivez à ${CONTACT_EMAIL}. Pour ne plus recevoir de SMS, vous pouvez aussi répondre STOP à l'un de nos messages.`,

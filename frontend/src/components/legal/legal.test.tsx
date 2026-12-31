@@ -284,7 +284,7 @@ const PRIVACY_WITHDRAWAL: {
     lang: "fr",
     title: "Vos droits",
     term: "Retrait du consentement",
-    text: "vous désinscrire d'un canal (STOP pour les SMS, dans toutes les cliniques utilisant ce service; lien de désinscription pour les courriels de la clinique concernée) ou demander à la clinique de vous retirer de la liste d'attente.",
+    text: "vous désinscrire d'un canal (STOP pour les SMS, dans toutes les cliniques utilisant ce service ; lien de désinscription pour les courriels de la clinique concernée) ou demander à la clinique de vous retirer de la liste d'attente.",
   },
   {
     lang: "en",
