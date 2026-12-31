@@ -1,6 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { Lang } from "@/i18n/dictionaries";
+import { privacy } from "@/i18n/legal";
 import { renderInLanguage } from "@/test/renderInLanguage";
 import { PrivacyContent } from "./PrivacyContent";
 import { TermsContent } from "./TermsContent";
@@ -33,7 +34,7 @@ const PRIVACY: {
   {
     lang: "fr",
     title: "Politique de confidentialité",
-    updated: "Dernière mise à jour : décembre 2026",
+    updated: "Dernière mise à jour : 31 décembre 2026",
     sections: [
       [
         "Responsable de la protection des renseignements personnels",
@@ -87,7 +88,7 @@ const PRIVACY: {
   {
     lang: "en",
     title: "Privacy Policy",
-    updated: "Last updated: December 2026",
+    updated: "Last updated: December 31, 2026",
     sections: [
       ["Privacy officer", ["Arpan Nath", EMAIL, "Québec, Canada", "Law 25"]],
       [
@@ -216,3 +217,59 @@ it.each(TERMS)("shows the terms of service ($lang)", (expected) => {
   }
   expectContactLinks();
 });
+
+/** Proposed wording, pending Arpan's confirmation: do not change without his approval. */
+const PRIVACY_CONSENT: {
+  lang: Lang;
+  updated: string;
+  title: string;
+  paragraphs: string[];
+  /** Title of the section that follows. */
+  next: string;
+}[] = [
+  {
+    lang: "fr",
+    updated: "Dernière mise à jour : 31 décembre 2026",
+    title: "Consentement et désinscription",
+    paragraphs: [
+      "Le consentement est demandé séparément pour chaque canal, SMS et courriel. Lorsqu'une personne s'inscrit elle-même en ligne, elle coche une case pour chaque canal choisi ; aucune case n'est cochée d'avance.",
+      "Lorsqu'une clinique ajoute elle-même un patient à sa liste d'attente, elle doit attester, pour chaque moyen de contact saisi, que ce patient a accepté de recevoir des messages de la clinique par ce canal au sujet des places libérées. La clinique est responsable d'obtenir ce consentement avant l'ajout.",
+      "Vous pouvez retirer votre consentement à tout moment : répondez STOP à un SMS pour ne plus recevoir de SMS de CréneauLibre, pour toutes les cliniques qui utilisent ce service, ou utilisez le lien de désinscription présent dans chaque courriel pour ne plus recevoir les courriels de cette clinique. La désinscription d'un canal ne s'applique pas à l'autre. La clinique ne peut pas annuler votre désinscription ni réactiver un canal dont vous vous êtes désinscrit.",
+    ],
+    next: "Vos droits",
+  },
+  {
+    lang: "en",
+    updated: "Last updated: December 31, 2026",
+    title: "Consent and unsubscribing",
+    paragraphs: [
+      "Consent is requested separately for each channel, text message (SMS) and email. When people sign up online themselves, they check one box for each channel they choose; no box is checked in advance.",
+      "When a clinic adds a patient to its waitlist itself, it must attest, for each contact method entered, that the patient agreed to receive messages from the clinic through that channel about freed-up slots. The clinic is responsible for obtaining this consent before adding the patient.",
+      "You can withdraw your consent at any time: reply STOP to a text message to stop receiving text messages from CréneauLibre, for every clinic that uses this service, or use the unsubscribe link in every email to stop receiving emails from that clinic. Unsubscribing from one channel does not apply to the other. The clinic cannot reverse your opt-out or reactivate a channel you unsubscribed from.",
+    ],
+    next: "Your rights",
+  },
+];
+
+it.each(PRIVACY_CONSENT)(
+  "pins the consent section of the privacy policy ($lang)",
+  ({ lang, updated, title, paragraphs, next }) => {
+    const { sections, updated: actualUpdated } = privacy[lang];
+    expect(actualUpdated).toBe(updated);
+    const index = sections.findIndex((item) => item.title === title);
+    expect(sections[index]).toEqual({ title, blocks: paragraphs });
+    expect(sections[index + 1].title).toBe(next);
+
+    renderInLanguage(lang, <PrivacyContent />);
+    // textContent, unlike toHaveTextContent, compares the whitespace exactly.
+    expect(heading(privacy[lang].title, 1).nextElementSibling?.textContent).toBe(
+      updated,
+    );
+    const rendered = section(title);
+    expect(Array.from(rendered.children, (child) => child.textContent)).toEqual([
+      title,
+      ...paragraphs,
+    ]);
+    expect(rendered.nextElementSibling).toBe(section(next));
+  },
+);
