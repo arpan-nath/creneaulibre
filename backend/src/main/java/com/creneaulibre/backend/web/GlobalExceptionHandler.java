@@ -47,15 +47,37 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     /** Interblocage, délai de verrou dépassé, version périmée ou contrainte violée : la requête peut être relancée. */
     @ExceptionHandler({ConcurrencyFailureException.class, DataIntegrityViolationException.class})
     ResponseEntity<Object> handleConflict(Exception e) {
-        log.warn("Conflit d'accès aux données", e);
+        log.warn("Conflit d'accès aux données{}", stackTraceWithoutMessages(e));
         return respond(HttpStatus.CONFLICT, new HttpHeaders(), "CONFLICT",
                 "La requête est en conflit avec une autre opération. Veuillez réessayer.");
     }
 
     @ExceptionHandler
     ResponseEntity<Object> handleUnexpected(Exception e) {
-        log.error("Erreur inattendue", e);
+        log.error("Erreur inattendue{}", stackTraceWithoutMessages(e));
         return respond(HttpStatus.INTERNAL_SERVER_ERROR, new HttpHeaders(), "INTERNAL_ERROR", "Erreur interne.");
+    }
+
+    /**
+     * Types and stack frames of the exception and of all its causes, without their messages: the message of a database
+     * driver or of a framework can quote the refused value, such as the phone, the email or the token of a patient.
+     */
+    static String stackTraceWithoutMessages(Throwable error) {
+        StringBuilder text = new StringBuilder();
+        java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (Throwable current = error; current != null && seen.add(current); current = current.getCause()) {
+            text.append('\n').append(current == error ? "" : "Caused by: ").append(current.getClass().getName());
+            for (StackTraceElement frame : current.getStackTrace()) {
+                text.append("\n\tat ").append(frame);
+            }
+            for (Throwable suppressed : current.getSuppressed()) {
+                text.append("\n\tSuppressed: ").append(suppressed.getClass().getName());
+                for (StackTraceElement frame : suppressed.getStackTrace()) {
+                    text.append("\n\t\tat ").append(frame);
+                }
+            }
+        }
+        return text.toString();
     }
 
     @Override
@@ -88,7 +110,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleExceptionInternal(Exception e, Object body, HttpHeaders headers,
             HttpStatusCode status, WebRequest request) {
         if (status.is5xxServerError()) {
-            log.error("Erreur de traitement", e);
+            log.error("Erreur de traitement{}", stackTraceWithoutMessages(e));
         }
         ApiError error = StatusErrors.of(status);
         return respond(status, headers, error.code(), error.message());

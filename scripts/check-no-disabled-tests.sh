@@ -3,15 +3,20 @@
 #
 #   ./scripts/check-no-disabled-tests.sh [directory]     (default: this repository)
 #
-# Escape hatch, to be justified in review: a line that contains "guard-allow: <reason>" is accepted, for example
-#   RUN mvn -B package -DskipTests # guard-allow: the tests run in CI
+# Escape hatch, to be justified in review: a line that contains "guard-allow: <reason>" is accepted, only in the files
+# of ALLOWED_FILES and with a reason of at least MIN_REASON characters, for example
+#   RUN mvn -B package -DskipTests # guard-allow: the full test suites run in CI
+# Anywhere else, the marker itself is a violation. Only the documentation (*.md) and this script may mention it.
 set -euo pipefail
 
 cd "${1:-"$(dirname "${BASH_SOURCE[0]}")/.."}"
 
-readonly ALLOW='guard-allow:[[:space:]]*[[:alnum:]]'
-readonly JAVA='@([[:alnum:]_.]+\.)?(Disabled|Ignore([^[:alnum:]_]|$))|assumeTrue\([[:space:]]*false|assumeFalse\([[:space:]]*true'
-readonly FRONTEND='(^|[^[:alnum:]_.])((it|describe|test|suite)(\.[[:alnum:]]+)*\.(skip|only)([^[:alnum:]_]|$)|(xit|xdescribe|xtest)[[:space:]]*\()'
+readonly ALLOWED_FILES=('./backend/Dockerfile')
+readonly MIN_REASON=15
+# "Disabled" also matches @DisabledIf*, @DisabledOn*, etc.
+readonly JAVA='@([[:alnum:]_.]+\.)?(Disabled|Enabled(If|On|ForJreRange|InNativeImage)|Ignore([^[:alnum:]_]|$))|assumeTrue\([[:space:]]*false|assumeFalse\([[:space:]]*true'
+# The first group keeps words such as "benefit(" and methods such as "model.fit(" out.
+readonly FRONTEND='(^|[^[:alnum:]_.$])((it|describe|test|suite)(\.[[:alnum:]]+)*\.(skip|only|todo|skipIf|runIf)([^[:alnum:]_]|$)|(xit|xdescribe|xtest|fit|fdescribe)[[:space:]]*\()'
 readonly BUILD='-DskipTests|-Dmaven\.test\.skip|<skipTests>|<maven\.test\.skip>'
 
 violations=0
@@ -23,9 +28,27 @@ files() {
     -o -type f \( "$@" \) -print0
 }
 
+is_allowed_file() {
+  local allowed
+  for allowed in "${ALLOWED_FILES[@]}"; do
+    [ "$1" != "$allowed" ] || return 0
+  done
+  return 1
+}
+
+# has_reason <line>: whether the marker is followed by a long enough reason.
+has_reason() {
+  local reason
+  case $1 in *guard-allow:*) ;; *) return 1 ;; esac
+  reason=${1#*guard-allow:}
+  reason=${reason#"${reason%%[![:space:]]*}"}
+  reason=${reason%"${reason##*[![:space:]]}"}
+  [ "${#reason}" -ge "$MIN_REASON" ]
+}
+
 # check <label> <forbidden pattern> <find expression...>
 check() {
-  local label=$1 pattern=$2 list matches='' allowed='' refused='' count
+  local label=$1 pattern=$2 list allowed='' refused='' count line
   shift 2
   list=$(mktemp)
   files "$@" > "$list"
@@ -41,14 +64,17 @@ check() {
     found=$(grep -nHE -e "$pattern" -- "$file") || status=$?
     # 1 means no match; anything above is an error.
     [ "$status" -le 1 ] || { rm -f "$list"; exit "$status"; }
-    [ -z "$found" ] || matches+="${found}"$'\n'
+    [ -n "$found" ] || continue
+    while IFS= read -r line; do
+      if is_allowed_file "$file" && has_reason "$line"; then
+        allowed+="${allowed:+$'\n'}$line"
+      else
+        refused+="${refused:+$'\n'}$line"
+      fi
+    done <<< "$found"
   done < "$list"
   rm -f "$list"
 
-  if [ -n "$matches" ]; then
-    allowed=$(printf '%s' "$matches" | grep -E -e "$ALLOW" || true)
-    refused=$(printf '%s' "$matches" | grep -vE -e "$ALLOW" || true)
-  fi
   if [ -n "$allowed" ]; then
     echo "Allowed ($label):"
     printf '%s\n' "$allowed" | sed 's|^\./|  |'
@@ -62,6 +88,33 @@ check() {
   echo "Checked $count file(s): $label"
 }
 
+# Every marker of the repository must be in an allowed file, with a reason, even on a line that nothing forbids.
+check_markers() {
+  local list file found line problem
+  list=$(mktemp)
+  files ! -name '*.md' ! -path './scripts/check-no-disabled-tests.sh' > "$list"
+  while IFS= read -r -d '' file; do
+    local status=0
+    found=$(grep -InHF -e 'guard-allow' -- "$file") || status=$?
+    [ "$status" -le 1 ] || { rm -f "$list"; exit "$status"; }
+    [ -n "$found" ] || continue
+    while IFS= read -r line; do
+      if ! is_allowed_file "$file"; then
+        problem="guard-allow is not accepted in this file (allowed: ${ALLOWED_FILES[*]#./})"
+      elif ! has_reason "$line"; then
+        problem="guard-allow needs \": <reason>\" with at least $MIN_REASON characters"
+      else
+        continue
+      fi
+      echo "FORBIDDEN ($problem):" >&2
+      echo "  ${line#./}" >&2
+      violations=$((violations + 1))
+    done <<< "$found"
+  done < "$list"
+  rm -f "$list"
+  echo "Checked the guard-allow markers"
+}
+
 check "disabled Java tests" "$JAVA" \
   -path './backend/src/test/*' -name '*.java'
 
@@ -73,8 +126,10 @@ check "builds that skip the tests" "$BUILD" \
   \( -path './.github/workflows/*' -o -path './scripts/*' -o -name 'Dockerfile*' -o -path './backend/pom.xml' \) \
   ! -path './scripts/check-no-disabled-tests.sh'
 
+check_markers
+
 if [ "$violations" -gt 0 ]; then
-  echo "FAILED: $violations violation(s). Fix the test, or justify the line with \"guard-allow: <reason>\"." >&2
+  echo "FAILED: $violations violation(s). Fix the test or the build. Exceptions are limited to: ${ALLOWED_FILES[*]#./}." >&2
   exit 1
 fi
 echo "OK: no disabled test, $exceptions documented exception(s)."

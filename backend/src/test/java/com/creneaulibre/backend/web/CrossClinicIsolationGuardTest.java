@@ -51,7 +51,11 @@ class CrossClinicIsolationGuardTest extends ApiTestSupport {
     /** The only refusal accepted by the control: Stripe is deliberately not configured in the tests. */
     private static final String NO_BILLING = "BILLING_NOT_CONFIGURED";
 
-    /** In every name and email of the victim, and nowhere else. */
+    /**
+     * In the names and emails that {@link #victim} chooses: clinic (and the slug derived from its name), accounts,
+     * invitation, practitioners and patients. Not in the email of the patients, nor in the default service: a response
+     * that reveals only those is not detected by the marker. Never in the data of the attacker nor in {@link #body}.
+     */
     private static final String MARKER = "victimsdottir";
 
     record Route(HttpMethod method, String pattern) {

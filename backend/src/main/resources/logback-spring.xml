@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <include resource="org/springframework/boot/logging/logback/base.xml"/>
+  <!--
+    At DEBUG or TRACE, the frameworks log bound SQL values, loaded entities, request bodies and request URLs, which
+    contain the names, phones, emails and offer tokens of patients. Their level never goes below INFO, even when the
+    root level is lowered for diagnosis. The application loggers (com.creneaulibre) still follow the configured level.
+  -->
+  <logger name="org.hibernate" level="INFO"/>
+  <logger name="org.springframework" level="INFO"/>
+  <logger name="_org.springframework" level="INFO"/>
+</configuration>

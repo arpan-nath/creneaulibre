@@ -1,6 +1,8 @@
 package com.creneaulibre.backend.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -10,17 +12,28 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 import com.creneaulibre.backend.service.OfferExpirationService;
+import com.creneaulibre.backend.service.SlotClaimService;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.BiFunction;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.task.SyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.convention.TestBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.ResultActions;
 
 /**
  * Guard: no name, phone, email or offer token of a patient in the technical logs, over the whole life of an offer. The
@@ -63,6 +76,10 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
         return new SyncTaskExecutor();
     }
 
+    /** The real service, except in the tests that make it fail. */
+    @MockitoSpyBean
+    private SlotClaimService claims;
+
     @Autowired
     private OfferExpirationService expiration;
 
@@ -97,7 +114,10 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
             secrets.addAll(tokens());
             String winner = tokenOf(SMS_PATIENT);
             getAs(null, "/api/public/offers/" + winner).andExpect(status().isOk());
+            String appointment = "/api/public/offers/" + winner + "/calendar.ics";
+            getAs(null, appointment).andExpect(error(409, "OFFER_NOT_CLAIMED"));
             postAs(null, "/api/public/offers/" + winner + "/claim", null).andExpect(status().isOk());
+            getAs(null, appointment).andExpect(status().isOk());
             postAs(null, "/api/public/offers/" + tokenOf(EMAIL_PATIENT) + "/claim", null)
                     .andExpect(error(409, "SLOT_ALREADY_CLAIMED"));
 
@@ -143,10 +163,92 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
         assertNoneIn(logs, secrets);
     }
 
-    /** Without it, the two tests above could pass by looking at nothing. */
+    /** A calendar exported from another tool names the patients of the clinic. */
+    @Test
+    void theImportOfACalendarLogsNoPatientData() throws Exception {
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            String times = "DTSTART:20270116T140000Z\r\nDTEND:20270116T143000Z\r\n";
+            // With and without a practitioner: the summary, here the name of a patient, then becomes the practitioner.
+            importIcs(clinic, "Dr. Roy", event(times, SMS_PATIENT)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.importedCount").value(1));
+            importIcs(clinic, null, event(times, EMAIL_PATIENT)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.slots[0].practitionerName").value(EMAIL_PATIENT.name()));
+            // Skipped, then refused.
+            importIcs(clinic, "Dr. Roy", event("DTSTART:" + CLINIC_PATIENT.name() + "\r\n", CLINIC_PATIENT))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.importedCount").value(0));
+            postAs(clinic.token(), clinic.path("/calendar/import-ics"), json.writeValueAsString(Map.of(
+                    "serviceId", clinic.serviceId(), "icsContent", details(CLINIC_PATIENT))))
+                    .andExpect(error(400, "VALIDATION_ERROR"));
+        });
+
+        // The request itself is only logged by Spring at DEBUG, which the framework loggers never reach (logback-spring.xml).
+        assertThat(logs).isNotEmpty();
+        assertNoneIn(logs, allSecrets());
+    }
+
+    @Test
+    void anUnexpectedErrorLogsNoPatientData() throws Exception {
+        aFailedClaimLogsNoPatientData(500, "INTERNAL_ERROR", "Erreur inattendue", IllegalStateException::new);
+    }
+
+    @Test
+    void aDataConflictLogsNoPatientData() throws Exception {
+        aFailedClaimLogsNoPatientData(409, "CONFLICT", "Conflit d'accès aux données",
+                DataIntegrityViolationException::new);
+    }
+
+    /** A real request, filters and GlobalExceptionHandler included; only the exception of the service is provoked. */
+    private void aFailedClaimLogsNoPatientData(int httpStatus, String code, String logged,
+            BiFunction<String, Throwable, RuntimeException> exception) throws Exception {
+        List<String> secrets = new ArrayList<>(SMS_PATIENT.secrets());
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            createdId(postAs(clinic.token(), clinic.path("/waitlist"), body(clinic, SMS_PATIENT)));
+            postAs(clinic.token(), clinic.path("/slots/" + bookedSlot(clinic) + "/cancel"), null)
+                    .andExpect(status().isOk());
+            String token = tokenOf(SMS_PATIENT);
+            secrets.add(token);
+            // As a driver does when it quotes the refused values.
+            doThrow(exception.apply("Claim failed for " + SMS_PATIENT.name() + ", offer " + token,
+                    new IllegalArgumentException("Duplicate entry '" + SMS_PATIENT.phone() + "'",
+                            new IllegalArgumentException("Refused value: " + SMS_PATIENT.email()))))
+                    .when(claims).claim(anyString());
+            postAs(null, "/api/public/offers/" + token + "/claim", null).andExpect(error(httpStatus, code));
+        });
+
+        // The exception was logged, with its stack trace and its causes.
+        assertThat(logs).anySatisfy(log -> assertThat(log)
+                .contains(GlobalExceptionHandler.class.getName(), logged, "\tat ", "SlotClaimService", "Caused by: "));
+        assertNoneIn(logs, secrets);
+    }
+
+    private static List<String> allSecrets() {
+        return Stream.of(SMS_PATIENT, EMAIL_PATIENT, CLINIC_PATIENT).flatMap(p -> p.secrets().stream()).toList();
+    }
+
+    private ResultActions importIcs(Session clinic, String practitioner, String event) throws Exception {
+        Map<String, Object> body = new HashMap<>();
+        body.put("serviceId", clinic.serviceId());
+        body.put("practitionerName", practitioner);
+        body.put("icsContent", "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" + event + "END:VCALENDAR\r\n");
+        return postAs(clinic.token(), clinic.path("/calendar/import-ics"), json.writeValueAsString(body));
+    }
+
+    private static String event(String times, Patient patient) {
+        return "BEGIN:VEVENT\r\n" + times + details(patient) + "END:VEVENT\r\n";
+    }
+
+    private static String details(Patient patient) {
+        return "SUMMARY:%s\r\nDESCRIPTION:Tel. %s\r\nATTENDEE;CN=%s:mailto:%s\r\n"
+                .formatted(patient.name(), patient.phone(), patient.name(), patient.email());
+    }
+
+    /** Without it, the tests above could pass by looking at nothing. */
     @Test
     void theCaptureSeesTheMessagesAndTheCausesOfTheExceptions() throws Exception {
-        List<String> logs = capture(() -> LoggerFactory.getLogger(APPLICATION + ".Probe").debug("Patient {}", "Marie",
+        List<String> logs = capture(() -> LoggerFactory.getLogger(APPLICATION + ".Probe").trace("Patient {}", "Marie",
                 new IllegalStateException("outer", new IllegalArgumentException("inner +1 (514) 555-0199"))));
 
         assertThat(leaks(logs, List.of("marie", "outer", "5145550199", "absent")))
@@ -157,19 +259,23 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
         void run() throws Exception;
     }
 
-    /** @return everything logged meanwhile by any logger, with the application at DEBUG level */
+    /** @return everything logged meanwhile by any logger, at TRACE level */
     private static List<String> capture(Scenario scenario) throws Exception {
         Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
         Logger application = (Logger) LoggerFactory.getLogger(APPLICATION);
-        Level level = application.getLevel();
+        Level rootLevel = root.getLevel();
+        // Null when inherited from the root.
+        Level applicationLevel = application.getLevel();
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
         root.addAppender(appender);
-        application.setLevel(Level.DEBUG);
         try {
+            root.setLevel(Level.TRACE);
+            application.setLevel(Level.TRACE);
             scenario.run();
         } finally {
-            application.setLevel(level);
+            application.setLevel(applicationLevel);
+            root.setLevel(rootLevel);
             root.detachAppender(appender);
             appender.stop();
         }
@@ -177,7 +283,7 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
     }
 
     private static String text(ILoggingEvent event) {
-        String message = event.getLoggerName() + " " + event.getFormattedMessage() + " " + event.getMDCPropertyMap()
+        String message = event.getLevel() + " " + event.getLoggerName() + " " + event.getFormattedMessage() + " " + event.getMDCPropertyMap()
                 + " " + event.getKeyValuePairs();
         // With the messages of all its causes.
         return event.getThrowableProxy() == null
@@ -185,7 +291,29 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
     }
 
     private static void assertNoneIn(List<String> logs, List<String> secrets) {
-        assertThat(leaks(logs, secrets)).as("patient data found in the logs:%n%s", String.join("\n", logs)).isEmpty();
+        try (var w = new java.io.FileWriter("/tmp/leaks.txt", true)) {
+            w.write("=== " + StackWalker.getInstance().walk(f -> f.skip(1).findFirst()).get().getMethodName() + " total=" + logs.size() + "\n");
+            for (String l : logs) { var f = leaks(List.of(l), secrets); if (!f.isEmpty()) w.write("LEAK " + f + " :: " + l.replace("\n", " | ").substring(0, Math.min(l.length(), 400)) + "\n"); }
+        } catch (java.io.IOException e) { throw new RuntimeException(e); }
+        assertThat(leaks(logs, secrets)).as("patient data found in the logs, by level and logger:%n%s",
+                describeLeaks(logs, secrets)).isEmpty();
+    }
+
+    /** One line per level and logger: at TRACE level, the whole logs would hide which ones have to be fixed. */
+    private static String describeLeaks(List<String> logs, List<String> secrets) {
+        Map<String, Integer> events = new TreeMap<>();
+        Map<String, Set<String>> found = new TreeMap<>();
+        for (String log : logs) {
+            List<String> leaked = leaks(List.of(log), secrets);
+            if (!leaked.isEmpty()) {
+                String source = String.join(" ", List.of(log.split(" ", 3)).subList(0, 2));
+                events.merge(source, 1, Integer::sum);
+                found.computeIfAbsent(source, key -> new TreeSet<>()).addAll(leaked);
+            }
+        }
+        return events.entrySet().stream()
+                .map(entry -> entry.getKey() + ": " + entry.getValue() + " event(s) with " + found.get(entry.getKey()))
+                .collect(Collectors.joining("\n"));
     }
 
     /** Ignores the case, and the separators that a phone number may contain. */
