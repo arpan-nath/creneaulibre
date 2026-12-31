@@ -5,6 +5,7 @@ const fr = {
     login: "Espace clinique",
     claim: "Réclamer un créneau",
     waitlist: "Liste d'attente",
+    unsubscribe: "Désinscription",
     invite: "Rejoindre une équipe",
     privacy: "Politique de confidentialité",
     terms: "Conditions d'utilisation",
@@ -251,8 +252,10 @@ const fr = {
     channelBoth: "Courriel et SMS",
     email: "Courriel",
     phone: "Téléphone",
-    consent:
-      "J'autorise {clinic} à m'envoyer des alertes par SMS ou courriel quand un créneau se libère. Répondez STOP pour vous désinscrire.",
+    consentSms:
+      "J'accepte de recevoir des alertes de {clinic} par SMS quand un créneau se libère. Je peux me désinscrire à tout moment en répondant STOP.",
+    consentEmail:
+      "J'accepte de recevoir des alertes de {clinic} par courriel quand un créneau se libère. Chaque courriel contient un lien de désinscription.",
     consentPrivacy: "Consultez notre",
     consentPrivacyLink: "politique de confidentialité",
     newTab: "nouvel onglet",
@@ -295,6 +298,26 @@ const fr = {
     loadErrorTitle: "Une erreur est survenue",
     loadErrorText:
       "Impossible d'afficher la liste d'attente. Vérifiez votre connexion et réessayez.",
+    retry: "Réessayer",
+  },
+  unsubscribe: {
+    loading: "Chargement de votre désinscription…",
+    title: "Se désinscrire des courriels de {clinic} ?",
+    text: "Vous ne recevrez plus de courriels de {clinic} au sujet des places libérées.",
+    /** Replaces {clinic} when the API gives no name. */
+    clinicFallback: "votre clinique",
+    submit: "Confirmer la désinscription",
+    submitting: "Désinscription en cours…",
+    doneTitle: "Vous êtes désinscrit des courriels de {clinic}.",
+    doneText: "Vous n'avez rien d'autre à faire. Vous pouvez fermer cette page.",
+    notFoundTitle: "Lien non valide",
+    notFoundText: "Ce lien de désinscription n'est pas valide ou a expiré.",
+    errorTitle: "Une erreur est survenue",
+    errorLoadText:
+      "Impossible d'afficher cette page. Vérifiez votre connexion et réessayez.",
+    errorSubmitText:
+      "Nous n'avons pas pu confirmer votre désinscription. Vérifiez votre connexion et réessayez.",
+    errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
     retry: "Réessayer",
   },
   dashboard: {
@@ -452,6 +475,28 @@ const fr = {
     addEntry: "Ajouter un patient",
     addingEntry: "Ajout du patient…",
     entryAdded: "Le patient est ajouté à la liste d'attente.",
+    attestSms:
+      "Je confirme que ce patient a accepté de recevoir des messages de {clinic} par SMS au sujet des places libérées.",
+    attestEmail:
+      "Je confirme que ce patient a accepté de recevoir des messages de {clinic} par courriel au sujet des places libérées.",
+    attestRequired:
+      "Cochez cette case pour confirmer le consentement du patient pour ce canal.",
+    errorConsentRequired:
+      "Le consentement du patient doit être confirmé pour chaque moyen de contact saisi.",
+    consentList: "Consentement par canal",
+    consentStatus: "{channel} : {status}",
+    consentOkSms: "SMS autorisé",
+    consentOkEmail: "Courriel autorisé",
+    consentMissing: "Consentement manquant",
+    consentOptedOutSms: "Désinscrit (STOP)",
+    consentOptedOutEmail: "Désinscrit",
+    attestAction: "Confirmer le consentement",
+    attesting: "Confirmation en cours…",
+    attestDone: "Consentement confirmé ({channel}) : {name}.",
+    attestConflict:
+      "Ce consentement ne peut pas être confirmé : le patient s'est désinscrit ou son inscription n'est plus active. Vérifiez son statut dans la liste.",
+    attestUncertain:
+      "Nous n'avons pas pu vérifier que le consentement est enregistré. Vérifiez votre connexion, puis le statut du patient avant de réessayer.",
     patientName: "Nom du patient",
     channel: "Prévenir par",
     channelSummary: "Prévenir par : {channel}",
@@ -949,6 +994,7 @@ const en: Dictionary = {
     login: "Clinic sign-in",
     claim: "Claim a slot",
     waitlist: "Waitlist",
+    unsubscribe: "Unsubscribe",
     invite: "Join a team",
     privacy: "Privacy Policy",
     terms: "Terms of Service",
@@ -1192,8 +1238,10 @@ const en: Dictionary = {
     channelBoth: "Email and text message",
     email: "Email",
     phone: "Phone",
-    consent:
-      "I authorize {clinic} to send me alerts by text message or email when a slot opens up. Reply STOP to unsubscribe.",
+    consentSms:
+      "I agree to receive alerts from {clinic} by text message (SMS) when a slot opens up. I can unsubscribe at any time by replying STOP.",
+    consentEmail:
+      "I agree to receive alerts from {clinic} by email when a slot opens up. Each email contains an unsubscribe link.",
     consentPrivacy: "See our",
     consentPrivacyLink: "privacy policy",
     newTab: "new tab",
@@ -1235,6 +1283,25 @@ const en: Dictionary = {
     loadErrorTitle: "Something went wrong",
     loadErrorText:
       "We could not display the waitlist. Check your connection and try again.",
+    retry: "Try again",
+  },
+  unsubscribe: {
+    loading: "Loading your unsubscribe request…",
+    title: "Unsubscribe from emails from {clinic}?",
+    text: "You will no longer receive emails from {clinic} about freed-up slots.",
+    clinicFallback: "your clinic",
+    submit: "Confirm unsubscription",
+    submitting: "Unsubscribing…",
+    doneTitle: "You are unsubscribed from emails from {clinic}.",
+    doneText: "There is nothing else you need to do. You can close this page.",
+    notFoundTitle: "Invalid link",
+    notFoundText: "This unsubscribe link is not valid or has expired.",
+    errorTitle: "Something went wrong",
+    errorLoadText:
+      "We could not display this page. Check your connection and try again.",
+    errorSubmitText:
+      "We could not confirm that you are unsubscribed. Check your connection and try again.",
+    errorRateLimited: "Too many attempts. Please try again in a moment.",
     retry: "Try again",
   },
   dashboard: {
@@ -1389,6 +1456,28 @@ const en: Dictionary = {
     addEntry: "Add a patient",
     addingEntry: "Adding patient…",
     entryAdded: "The patient has been added to the waitlist.",
+    attestSms:
+      "I confirm that this patient agreed to receive messages from {clinic} by text message (SMS) about freed-up slots.",
+    attestEmail:
+      "I confirm that this patient agreed to receive messages from {clinic} by email about freed-up slots.",
+    attestRequired:
+      "Check this box to confirm the patient's consent for this channel.",
+    errorConsentRequired:
+      "The patient's consent must be confirmed for each contact method entered.",
+    consentList: "Consent by channel",
+    consentStatus: "{channel}: {status}",
+    consentOkSms: "SMS allowed",
+    consentOkEmail: "Email allowed",
+    consentMissing: "Consent missing",
+    consentOptedOutSms: "Unsubscribed (STOP)",
+    consentOptedOutEmail: "Unsubscribed",
+    attestAction: "Confirm consent",
+    attesting: "Confirming…",
+    attestDone: "Consent confirmed ({channel}): {name}.",
+    attestConflict:
+      "This consent cannot be confirmed: the patient unsubscribed or their registration is no longer active. Check their status in the list.",
+    attestUncertain:
+      "We could not check that the consent was saved. Check your connection, then check the patient's status before trying again.",
     patientName: "Patient name",
     channel: "Notify by",
     channelSummary: "Notify by: {channel}",

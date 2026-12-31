@@ -1,56 +1,138 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it, vi } from "vitest";
-import { getPublicClinic } from "@/lib/api";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getPublicClinic, joinPublicWaitlist } from "@/lib/api";
 import { renderInLanguage } from "@/test/renderInLanguage";
 import { PublicWaitlistForm } from "./PublicWaitlistForm";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   getPublicClinic: vi.fn(),
+  joinPublicWaitlist: vi.fn(),
 }));
 
 beforeEach(() => {
+  vi.clearAllMocks();
   vi.mocked(getPublicClinic).mockResolvedValue({
     clinicName: "Clinique Test",
     clinicSlug: "clinique-test",
     services: [{ id: 1, name: "Nettoyage", durationMinutes: 30 }],
   });
+  vi.mocked(joinPublicWaitlist).mockResolvedValue({
+    id: 1,
+    clinicName: "Clinique Test",
+    serviceName: "Nettoyage",
+    notifyChannel: "BOTH",
+    status: "WAITING",
+  });
 });
 
-it.each([
-  {
-    lang: "fr",
-    consent:
-      "J'autorise Clinique Test à m'envoyer des alertes par SMS ou courriel quand un créneau se libère. Répondez STOP pour vous désinscrire. Consultez notre politique de confidentialité (nouvel onglet).",
+const TEXTS = {
+  fr: {
+    sms: "J'accepte de recevoir des alertes de Clinique Test par SMS quand un créneau se libère. Je peux me désinscrire à tout moment en répondant STOP.",
+    email:
+      "J'accepte de recevoir des alertes de Clinique Test par courriel quand un créneau se libère. Chaque courriel contient un lien de désinscription.",
+    channels: ["Courriel", "SMS", "Courriel et SMS"],
     // Testing Library drops the space before the visually hidden text.
     link: /^politique de confidentialité ?\(nouvel onglet\)$/,
+    name: "Nom complet",
+    phone: "Téléphone",
+    submit: "M'inscrire à la liste d'attente",
+    required: "Cochez cette case pour que la clinique puisse vous prévenir.",
+    joined: "Vous êtes sur la liste d'attente",
   },
-  {
-    lang: "en",
-    consent:
-      "I authorize Clinique Test to send me alerts by text message or email when a slot opens up. Reply STOP to unsubscribe. See our privacy policy (new tab).",
+  en: {
+    sms: "I agree to receive alerts from Clinique Test by text message (SMS) when a slot opens up. I can unsubscribe at any time by replying STOP.",
+    email:
+      "I agree to receive alerts from Clinique Test by email when a slot opens up. Each email contains an unsubscribe link.",
+    channels: ["Email", "Text message", "Email and text message"],
     link: /^privacy policy ?\(new tab\)$/,
+    name: "Full name",
+    phone: "Phone",
+    submit: "Join the waitlist",
+    required: "Check this box so the clinic can notify you.",
+    joined: "You are on the waitlist",
   },
-] as const)(
-  "links to the privacy policy from the consent ($lang)",
-  async ({ lang, consent, link: linkName }) => {
-    const user = userEvent.setup();
-    renderInLanguage(lang, <PublicWaitlistForm clinicSlug="clinique-test" />);
+} as const;
 
-    const checkbox = await screen.findByRole("checkbox");
-    const label = checkbox.closest("label")!;
-    expect(label).toHaveTextContent(consent);
-    const link = within(label).getByRole("link", { name: linkName });
+describe.each(["fr", "en"] as const)("consent (%s)", (lang) => {
+  const text = TEXTS[lang];
+  const box = (name: string) => screen.getByRole("checkbox", { name });
+  const pick = (index: number) =>
+    userEvent.click(screen.getByRole("radio", { name: text.channels[index] }));
+  const submit = () =>
+    userEvent.click(screen.getByRole("button", { name: text.submit }));
+
+  beforeEach(async () => {
+    renderInLanguage(lang, <PublicWaitlistForm clinicSlug="clinique-test" />);
+    await screen.findByRole("button", { name: text.submit });
+  });
+
+  it("is asked for each channel in use, and never given in advance", async () => {
+    for (const [index, names] of [
+      [0, [text.email]],
+      [1, [text.sms]],
+      [2, [text.email, text.sms]],
+    ] as const) {
+      await pick(index);
+      expect(screen.getAllByRole("checkbox")).toHaveLength(names.length);
+      for (const name of names) expect(box(name)).not.toBeChecked();
+    }
+  });
+
+  it("links once to the privacy policy, without checking anything", async () => {
+    await pick(2);
+    const link = screen.getByRole("link", { name: text.link });
     expect(link).toHaveAttribute("href", "/privacy");
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
-
-    // user-event always forwards a click in a label to its control; browsers do
-    // not when it lands on a link. fireEvent leaves that to the DOM.
     fireEvent.click(link);
-    expect(checkbox).not.toBeChecked();
-    await user.click(within(label).getByText(/STOP/));
-    expect(checkbox).toBeChecked();
-  },
-);
+    expect(box(text.email)).not.toBeChecked();
+    expect(box(text.sms)).not.toBeChecked();
+  });
+
+  it("is required for every channel before sending", async () => {
+    await pick(2);
+    await userEvent.type(screen.getByLabelText(text.name), "Marie Roy");
+    await userEvent.type(
+      screen.getByRole("textbox", { name: text.channels[0] }),
+      "marie@example.com",
+    );
+    await userEvent.type(screen.getByLabelText(text.phone), "514 555-0199");
+    await submit();
+    expect(screen.getAllByText(text.required)).toHaveLength(2);
+    expect(box(text.email)).toHaveFocus();
+
+    await userEvent.click(box(text.email));
+    await submit();
+    expect(box(text.sms)).toHaveFocus();
+    expect(box(text.sms)).toHaveAccessibleDescription(text.required);
+    expect(joinPublicWaitlist).not.toHaveBeenCalled();
+
+    await userEvent.click(box(text.sms));
+    await submit();
+    expect(await screen.findByText(text.joined)).toBeVisible();
+    expect(joinPublicWaitlist).toHaveBeenCalledExactlyOnceWith(
+      "clinique-test",
+      {
+        serviceId: 1,
+        patientName: "Marie Roy",
+        notifyChannel: "BOTH",
+        patientEmail: "marie@example.com",
+        patientPhone: "+15145550199",
+        consent: true,
+      },
+    );
+  });
+
+  it("has to be given again for a channel that was dropped", async () => {
+    await pick(2);
+    await userEvent.click(box(text.email));
+    await userEvent.click(box(text.sms));
+    await pick(0);
+    expect(box(text.email)).toBeChecked();
+    await pick(2);
+    expect(box(text.email)).toBeChecked();
+    expect(box(text.sms)).not.toBeChecked();
+  });
+});

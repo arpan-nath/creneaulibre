@@ -54,6 +54,7 @@ export function toMessageKey(error: unknown): MessageKey {
   if (isSubscriptionRequired(error)) return "errorSubscription";
   if (isRateLimited(error)) return "errorRateLimited";
   if (error.code === "WAITLIST_ENTRY_INELIGIBLE") return "errorIneligible";
+  if (error.code === "CONSENT_REQUIRED") return "errorConsentRequired";
   if (isUncertain(error)) return "errorUncertain";
   if (error.status === 400 || error.status === 422) return "errorInvalid";
   if (error.status === 409) return "errorConflict";

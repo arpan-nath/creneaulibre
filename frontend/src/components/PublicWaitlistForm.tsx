@@ -24,7 +24,7 @@ import type {
   PublicWaitlistJoinResponse,
 } from "@/types/api";
 import { fill, isUncertain, useAction } from "./dashboard/shared";
-import { FormAlert, SelectField, TextField } from "./fields";
+import { CheckboxField, FormAlert, SelectField, TextField } from "./fields";
 import { usePublishClinicName } from "./PatientClinicProvider";
 import { StatusPanel } from "./StatusPanel";
 import {
@@ -33,6 +33,7 @@ import {
   narrowShell,
   primaryButton,
   secondaryButton,
+  textLink,
 } from "./styles";
 
 /** On garde des clés, pas des textes, pour suivre un changement de langue. */
@@ -58,7 +59,8 @@ interface Values {
   notifyChannel: NotifyChannel;
   patientEmail: string;
   patientPhone: string;
-  consent: boolean;
+  emailConsent: boolean;
+  smsConsent: boolean;
 }
 
 const INITIAL: Values = {
@@ -67,7 +69,8 @@ const INITIAL: Values = {
   notifyChannel: "EMAIL",
   patientEmail: "",
   patientPhone: "",
-  consent: false,
+  emailConsent: false,
+  smsConsent: false,
 };
 
 const CHANNELS: readonly { value: NotifyChannel; label: MessageKey }[] = [
@@ -94,7 +97,8 @@ const FIELDS: readonly (keyof Values)[] = [
   "notifyChannel",
   "patientEmail",
   "patientPhone",
-  "consent",
+  "emailConsent",
+  "smsConsent",
 ];
 
 /** Un champ masqué par le choix du canal n'est ni validé ni envoyé. */
@@ -102,7 +106,7 @@ function parse(
   values: Values,
 ): { errors: FieldErrors } | { body: PublicWaitlistJoinRequest } {
   const errors: FieldErrors = {};
-  const { notifyChannel, consent } = values;
+  const { notifyChannel } = values;
   const patientName = values.patientName.trim();
   const email = values.patientEmail.trim();
   const phone = values.patientPhone.trim();
@@ -113,12 +117,13 @@ function parse(
   if (needsEmail(notifyChannel)) {
     if (!email) errors.patientEmail = "required";
     else if (!EMAIL_PATTERN.test(email)) errors.patientEmail = "emailInvalid";
+    if (!values.emailConsent) errors.emailConsent = "consentRequired";
   }
   if (needsPhone(notifyChannel)) {
     if (!phone) errors.patientPhone = "required";
     else if (!normalizedPhone) errors.patientPhone = "phoneInvalid";
+    if (!values.smsConsent) errors.smsConsent = "consentRequired";
   }
-  if (!consent) errors.consent = "consentRequired";
 
   if (Object.keys(errors).length > 0) return { errors };
   return {
@@ -129,7 +134,8 @@ function parse(
       ...(needsEmail(notifyChannel) && { patientEmail: email }),
       ...(needsPhone(notifyChannel) &&
         normalizedPhone && { patientPhone: normalizedPhone }),
-      consent,
+      // Every channel used was accepted above.
+      consent: true,
     },
   };
 }
@@ -398,6 +404,19 @@ function JoinForm({
     };
   }
 
+  function consentField(name: "emailConsent" | "smsConsent", label: MessageKey) {
+    const errorKey = errors[name];
+    return {
+      id: `waitlist-${name}`,
+      name,
+      label: fill(p[label], { clinic: clinicName }),
+      checked: values[name],
+      disabled: pending,
+      error: errorKey && p[errorKey],
+      onChange: (checked: boolean) => change({ [name]: checked }, [name]),
+    };
+  }
+
   return (
     <>
       <h1
@@ -454,10 +473,20 @@ function JoinForm({
                   value={value}
                   checked={channel === value}
                   onChange={() =>
-                    change({ notifyChannel: value }, [
-                      "patientEmail",
-                      "patientPhone",
-                    ])
+                    change(
+                      {
+                        notifyChannel: value,
+                        // A box that is hidden must be checked again.
+                        ...(!needsEmail(value) && { emailConsent: false }),
+                        ...(!needsPhone(value) && { smsConsent: false }),
+                      },
+                      [
+                        "patientEmail",
+                        "patientPhone",
+                        "emailConsent",
+                        "smsConsent",
+                      ],
+                    )
                   }
                   className="size-5 shrink-0 accent-teal-800"
                 />
@@ -484,13 +513,26 @@ function JoinForm({
             maxLength={32}
           />
         )}
-        <ConsentField
-          label={fill(p.consent, { clinic: clinicName })}
-          checked={values.consent}
-          disabled={pending}
-          error={errors.consent && p[errors.consent]}
-          onChange={(consent) => change({ consent }, ["consent"])}
-        />
+        <div className="space-y-2">
+          {needsEmail(channel) && (
+            <CheckboxField {...consentField("emailConsent", "consentEmail")} />
+          )}
+          {needsPhone(channel) && (
+            <CheckboxField {...consentField("smsConsent", "consentSms")} />
+          )}
+          <p className="text-[0.9375rem] text-stone-700">
+            {p.consentPrivacy}{" "}
+            <Link
+              href="/privacy"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`${textLink} inline-block py-3`}
+            >
+              {p.consentPrivacyLink}
+              <span className="sr-only"> ({p.newTab})</span>
+            </Link>
+          </p>
+        </div>
         <FormAlert message={formError && p[formError]} />
         {formError === "errorNotFound" && (
           <button
@@ -513,65 +555,6 @@ function JoinForm({
         </p>
       </form>
     </>
-  );
-}
-
-/** Consentement explicite (LCAP / Loi 25) : jamais coché d'avance. */
-function ConsentField({
-  label,
-  checked,
-  disabled,
-  error,
-  onChange,
-}: {
-  label: string;
-  checked: boolean;
-  disabled: boolean;
-  error: string | undefined;
-  onChange: (checked: boolean) => void;
-}) {
-  const p = useLanguage().t.publicWaitlist;
-  return (
-    <div>
-      <label
-        className={`flex cursor-pointer items-start gap-3 rounded-xl border bg-surface p-3.5 text-[0.9375rem] has-checked:border-teal-800 has-checked:bg-teal-50 has-disabled:cursor-not-allowed ${error ? "border-rose-700" : "border-stone-500"}`}
-      >
-        <input
-          type="checkbox"
-          name="consent"
-          required
-          checked={checked}
-          disabled={disabled}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? "waitlist-consent-note" : undefined}
-          onChange={(event) => onChange(event.target.checked)}
-          className="mt-0.5 size-6 shrink-0 accent-teal-800"
-        />
-        <span className="min-w-0 break-words">
-          {label} {p.consentPrivacy}{" "}
-          <Link
-            href="/privacy"
-            target="_blank"
-            rel="noopener noreferrer"
-            // Lire la politique ne doit pas cocher la case.
-            onClick={(event) => event.stopPropagation()}
-            className="text-teal-800 underline decoration-teal-800/40 underline-offset-4 hover:decoration-teal-800"
-          >
-            {p.consentPrivacyLink}
-            <span className="sr-only"> ({p.newTab})</span>
-          </Link>
-          .
-        </span>
-      </label>
-      {error && (
-        <p
-          id="waitlist-consent-note"
-          className="mt-1.5 text-sm text-rose-700"
-        >
-          {error}
-        </p>
-      )}
-    </div>
   );
 }
 

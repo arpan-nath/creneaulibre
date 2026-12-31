@@ -1,9 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  attestWaitlistConsent,
   getAdminStats,
   getAuditLogs,
   getCancelPreview,
   getMe,
+  getUnsubscribe,
+  unsubscribeEmail,
   updateClinicContact,
 } from "./api";
 
@@ -69,4 +72,29 @@ it("reads the admin statistics with the session cookie alone", async () => {
   const headers = new Headers(init.headers);
   expect(headers.get("Accept")).toBe("application/json");
   expect(headers.has("X-Admin-Token")).toBe(false);
+});
+
+it("attests the consent of a waitlist entry for one channel", async () => {
+  const fetchMock = stubFetch({ id: 7 });
+  await attestWaitlistConsent(1, 7, "SMS");
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.stringMatching(/\/api\/clinics\/1\/waitlist\/7\/consent$/),
+    expect.objectContaining({
+      method: "POST",
+      body: '{"channel":"SMS","consentAttested":true}',
+    }),
+  );
+});
+
+it.each([
+  ["GET", getUnsubscribe],
+  ["POST", unsubscribeEmail],
+] as const)("encodes the token to unsubscribe (%s)", async (method, call) => {
+  const answer = { clinicName: "Clinique", emailUnsubscribed: true };
+  const fetchMock = stubFetch(answer);
+  await expect(call("a/b")).resolves.toEqual(answer);
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.stringMatching(/\/api\/public\/unsubscribe\/a%2Fb$/),
+    expect.objectContaining({ method, body: undefined }),
+  );
 });

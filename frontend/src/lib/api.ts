@@ -2,6 +2,7 @@ import type {
   AcceptInvitationRequest,
   AdminStatsResponse,
   ApiErrorCode,
+  AttestConsentRequest,
   AuditLogPageResponse,
   AuditLogParams,
   AuthResponse,
@@ -12,11 +13,13 @@ import type {
   CalendarImportIcsResponse,
   CancelPreviewResponse,
   CancelSlotResponse,
+  ChannelConsentStatus,
   CheckoutSessionRequest,
   CheckoutSessionResponse,
   ClaimOfferResponse,
   ClinicContactRequest,
   ClinicContactResponse,
+  ConsentChannel,
   CreateServiceRequest,
   CreateSlotRequest,
   CreateStaffInvitationRequest,
@@ -28,6 +31,7 @@ import type {
   PublicClinicDto,
   PublicInvitationDto,
   PublicOfferResponse,
+  PublicUnsubscribeDto,
   PublicWaitlistJoinRequest,
   PublicWaitlistJoinResponse,
   RegisterRequest,
@@ -265,6 +269,29 @@ export function joinPublicWaitlist(
   });
 }
 
+// Public email unsubscribe. The token identifies the patient and the clinic.
+/** Read-only: mail scanners open links, so nothing changes before the POST. */
+export function getUnsubscribe(
+  token: string,
+  signal?: AbortSignal,
+): Promise<PublicUnsubscribeDto> {
+  return request(`/public/unsubscribe/${encodeURIComponent(token)}`, {
+    cache: "no-store",
+    signal,
+  });
+}
+
+/** Idempotent: safe to send again. */
+export function unsubscribeEmail(
+  token: string,
+  signal?: AbortSignal,
+): Promise<PublicUnsubscribeDto> {
+  return request(`/public/unsubscribe/${encodeURIComponent(token)}`, {
+    method: "POST",
+    signal,
+  });
+}
+
 // Services (session cookie)
 export function getServices(
   clinicId: number,
@@ -383,6 +410,48 @@ export function cancelWaitlistEntry(
     method: "POST",
     signal,
   });
+}
+
+/** Refused with 409 for a channel the patient opted out of. */
+export function attestWaitlistConsent(
+  clinicId: number,
+  entryId: number,
+  channel: ConsentChannel,
+  signal?: AbortSignal,
+): Promise<WaitlistEntryDto> {
+  const body: AttestConsentRequest = { channel, consentAttested: true };
+  return request(`/clinics/${clinicId}/waitlist/${entryId}/consent`, {
+    method: "POST",
+    body,
+    signal,
+  });
+}
+
+const CONSENT_STATUSES: readonly string[] = [
+  "OK",
+  "NO_CONSENT",
+  "OPTED_OUT",
+  "NOT_PROVIDED",
+] satisfies ChannelConsentStatus[];
+
+/**
+ * Consent of an entry for one channel, or null for a status unknown to this
+ * frontend. An API that sends no status only has entries with a consent.
+ */
+export function channelConsent(
+  entry: WaitlistEntryDto,
+  channel: ConsentChannel,
+): ChannelConsentStatus | null {
+  const [status, contact] =
+    channel === "SMS"
+      ? [entry.smsStatus, entry.patientPhone]
+      : [entry.emailStatus, entry.patientEmail];
+  if (status == null) {
+    const used =
+      entry.notifyChannel === "BOTH" || entry.notifyChannel === channel;
+    return contact && used ? "OK" : "NOT_PROVIDED";
+  }
+  return CONSENT_STATUSES.includes(status) ? status : null;
 }
 
 // Billing (session cookie)

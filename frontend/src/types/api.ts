@@ -134,6 +134,19 @@ export type NotifyChannel = "EMAIL" | "SMS" | "BOTH";
 
 export type WaitlistStatus = "WAITING" | "NOTIFIED" | "CLAIMED" | "CANCELLED";
 
+/**
+ * Consent of a patient for one channel. ASSUMED, like everything below that
+ * mentions consent or unsubscribing: not in docs/API_CONTRACT.md yet.
+ */
+export type ChannelConsentStatus =
+  | "OK"
+  | "NO_CONSENT"
+  | "OPTED_OUT"
+  | "NOT_PROVIDED";
+
+/** A single channel, unlike NotifyChannel. */
+export type ConsentChannel = Exclude<NotifyChannel, "BOTH">;
+
 export interface WaitlistEntryDto {
   id: number;
   clinicId: number;
@@ -144,6 +157,9 @@ export interface WaitlistEntryDto {
   notifyChannel: NotifyChannel;
   status: WaitlistStatus;
   createdAt: IsoDateString;
+  /** Absent from an older API: read both through channelConsent(). */
+  smsStatus?: ChannelConsentStatus | null;
+  emailStatus?: ChannelConsentStatus | null;
 }
 
 /** Courriel et téléphone sont optionnels car NULL est permis dans le schéma. */
@@ -153,6 +169,14 @@ export interface CreateWaitlistEntryRequest {
   patientEmail?: string;
   patientPhone?: string;
   notifyChannel: NotifyChannel;
+  /** The clinic attests the consent of the patient for each contact it sends. */
+  smsConsentAttested?: true;
+  emailConsentAttested?: true;
+}
+
+export interface AttestConsentRequest {
+  channel: ConsentChannel;
+  consentAttested: true;
 }
 
 // 6. Réclamation publique
@@ -211,6 +235,12 @@ export interface PublicWaitlistJoinResponse {
   serviceName: string;
   notifyChannel: NotifyChannel;
   status: "WAITING";
+}
+
+// Public email unsubscribe (assumed)
+export interface PublicUnsubscribeDto {
+  clinicName: string;
+  emailUnsubscribed: boolean;
 }
 
 // 9. Billing and Stripe subscriptions
@@ -422,6 +452,7 @@ export type KnownApiErrorCode =
   // 400
   | "VALIDATION_ERROR"
   | "BAD_REQUEST"
+  | "CONSENT_REQUIRED"
   | "INVALID_SIGNATURE"
   // 401
   | "UNAUTHORIZED"
