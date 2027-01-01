@@ -11,7 +11,9 @@ import static org.mockito.Mockito.doThrow;
 import com.creneaulibre.backend.IntegrationTest;
 import com.creneaulibre.backend.TestData;
 import com.creneaulibre.backend.consent.ContactOptOuts;
-import com.creneaulibre.backend.consent.OptOutSource;
+import com.creneaulibre.backend.consent.InboundOptOut.Type;
+import com.creneaulibre.backend.consent.InboundOptOuts;
+import com.creneaulibre.backend.consent.OptOutDeadline;
 import com.creneaulibre.backend.domain.ChannelConsentStatus;
 import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.ContactChannel;
@@ -66,8 +68,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.AopTestUtils;
 
 /**
- * An opt-out that arrives while the gate is checking the consent: one of the two waits for the other, in the real
- * database. Also, which dispatches of SMS are left once several attempts overlapped.
+ * An opt-out that arrives while the gate is at work, in the real database. It is received at once, and applied to the
+ * entries before the check or after the answer of the provider, never in between. Also, which dispatches of SMS are left
+ * once several attempts overlapped.
  */
 @IntegrationTest
 @Timeout(60)
@@ -109,6 +112,12 @@ class OptOutRaceTest {
     private AuditService audit;
 
     @Autowired
+    private InboundOptOuts inbox;
+
+    @Autowired
+    private OptOutInboxJob inboxJob;
+
+    @Autowired
     private ConsentGatedNotificationSender gate;
 
     @Autowired
@@ -147,7 +156,7 @@ class OptOutRaceTest {
         data.clear();
     }
 
-    /** The opt-out has written its rows, and is committed while the gate is at work: the gate must wait, then see it. */
+    /** The opt-out has changed the entries, and is committed while the gate is at work: the gate must wait, then see it. */
     @ParameterizedTest
     @EnumSource(Channel.class)
     void nothingLeavesAfterAnOptOutThatWasBeingCommitted(Channel channel) throws Exception {
@@ -176,91 +185,121 @@ class OptOutRaceTest {
     }
 
     /**
-     * The STOP arrives once the consent was read, and before the dispatch is recorded. It must not be committed in
-     * between: it then comes after the SMS, and answers it.
+     * The STOP arrives once the consent was read, and before the dispatch is recorded. It is not applied in between, but it
+     * is received: the SMS does not leave, and the STOP does not answer it.
      */
     @Test
-    void aStopCannotBeCommittedBetweenTheConsentAndTheDispatch() throws Exception {
+    void aStopReceivedBetweenTheConsentAndTheDispatchPreventsTheSending() throws Exception {
         WaitlistEntry entry = marie(data.slot(SlotStatus.OPEN));
         AtomicReference<Future<?>> stop = new AtomicReference<>();
-        List<Boolean> committedBeforeTheDispatch = new CopyOnWriteArrayList<>();
+        List<Boolean> appliedBeforeTheDispatch = new CopyOnWriteArrayList<>();
         doAnswer(call -> {
-            Object optedOut = call.callRealMethod();
+            Object pending = call.callRealMethod();
             if (stop.get() == null) {
                 stop.set(threads.submit(() -> optOut(Channel.SMS, entry)));
                 waitAtMost(stop.get(), HEAD_START_MS);
             }
-            return optedOut;
-        }).when(optOuts).isOptedOut(any(), any(), anyString());
+            return pending;
+        }).when(optOuts).pendingStatus(any(), any(), anyString());
         doAnswer(call -> {
-            committedBeforeTheDispatch.add(stop.get().isDone());
+            appliedBeforeTheDispatch.add(stop.get().isDone());
             return call.callRealMethod();
         }).when(optOuts).recordSmsDispatch(any());
 
-        gate.send(notification(Channel.SMS, entry), Optional::empty);
+        assertThat(gate.send(notification(Channel.SMS, entry), Optional::empty))
+                .isEqualTo(DeliveryResult.refused("SMS_UNAVAILABLE"));
         stop.get().get(20, TimeUnit.SECONDS);
 
-        assertThat(committedBeforeTheDispatch).containsExactly(false);
-        assertThat(RECEIVED).hasSize(1);
-        assertThat(smsStatus(entry)).isEqualTo(ChannelConsentStatus.OPTED_OUT);
-        assertThat(gate.send(notification(Channel.SMS, entry), Optional::empty).errorCode()).isEqualTo("OPTED_OUT");
-        assertThat(RECEIVED).hasSize(1);
+        assertThat(appliedBeforeTheDispatch).containsExactly(false);
+        assertThat(RECEIVED).isEmpty();
+        assertThat(dispatches()).isEmpty();
+        assertThat(smsStatus(entry)).isEqualTo(ChannelConsentStatus.UNAVAILABLE);
+        assertThat(gate.send(notification(Channel.SMS, entry), Optional::empty).errorCode())
+                .isEqualTo("SMS_UNAVAILABLE");
+        assertThat(RECEIVED).isEmpty();
     }
 
-    /** The same for an email, which records no dispatch: the unsubscription waits for the end of the check. */
+    /** The same for an email, which records no dispatch. */
     @Test
-    void anUnsubscriptionCannotBeCommittedDuringTheCheck() throws Exception {
+    void anUnsubscriptionReceivedDuringTheCheckPreventsTheSending() throws Exception {
         WaitlistEntry entry = marie(data.slot(SlotStatus.OPEN));
-        List<Boolean> committedDuringTheCheck = new CopyOnWriteArrayList<>();
+        List<Boolean> appliedDuringTheCheck = new CopyOnWriteArrayList<>();
         AtomicReference<Future<?>> unsubscription = new AtomicReference<>();
         doAnswer(call -> {
             Object optedOut = call.callRealMethod();
             unsubscription.set(threads.submit(() -> optOut(Channel.EMAIL, entry)));
             waitAtMost(unsubscription.get(), HEAD_START_MS);
-            committedDuringTheCheck.add(unsubscription.get().isDone());
+            appliedDuringTheCheck.add(unsubscription.get().isDone());
             return optedOut;
         }).when(optOuts).isOptedOut(any(), any(), anyString());
 
-        gate.send(notification(Channel.EMAIL, entry), Optional::empty);
+        assertThat(gate.send(notification(Channel.EMAIL, entry), Optional::empty))
+                .isEqualTo(DeliveryResult.refused("OPTED_OUT"));
+        assertThat(RECEIVED).isEmpty();
         unsubscription.get().get(20, TimeUnit.SECONDS);
 
-        assertThat(committedDuringTheCheck).containsExactly(false);
+        assertThat(appliedDuringTheCheck).containsExactly(false);
     }
 
     /**
-     * The check is over and the dispatch recorded, but the provider was not called yet. An opt-out that arrives then must
-     * not be committed before the provider has answered: otherwise, the message would leave after it.
+     * The check is over and the dispatch recorded, but the provider was not called yet: the last moment when an opt-out can
+     * still prevent the sending. The STOP answers the earlier SMS, of another clinic, not the one that did not leave.
      */
     @ParameterizedTest
     @EnumSource(Channel.class)
-    void anOptOutCannotBeCommittedBetweenTheCheckAndTheEndOfTheCall(Channel channel) throws Exception {
+    void anOptOutReceivedRightBeforeTheCallPreventsTheSending(Channel channel) throws Exception {
         WaitlistEntry entry = marie(data.slot(SlotStatus.OPEN));
-        AtomicReference<Future<?>> optOut = new AtomicReference<>();
-        List<Boolean> committed = new CopyOnWriteArrayList<>();
-        // The last step before the provider: the record of the dispatch, or the check for an email.
+        WaitlistEntry elsewhere = marieInAnotherClinic();
+        recordAnEarlierSms(elsewhere);
+        List<Long> before = dispatches();
         Answer<Object> optOutAfterwards = call -> {
             Object result = call.callRealMethod();
-            if (optOut.get() == null) {
-                optOut.set(threads.submit(() -> optOut(channel, entry)));
-                waitAtMost(optOut.get(), HEAD_START_MS);
-            }
+            // From another connection, like the request.
+            threads.submit(() -> receive(channel, entry)).get(5, TimeUnit.SECONDS);
             return result;
         };
         switch (channel) {
             case SMS -> doAnswer(optOutAfterwards).when(optOuts).recordSmsDispatch(any());
             case EMAIL -> doAnswer(optOutAfterwards).when(optOuts).isOptedOut(any(), any(), anyString());
         }
+
+        assertThat(gate.send(notification(channel, entry), Optional::empty)).isEqualTo(
+                DeliveryResult.refused(channel == Channel.SMS ? "SMS_UNAVAILABLE" : "OPTED_OUT"));
+
+        assertThat(RECEIVED).isEmpty();
+        assertThat(dispatches()).isEqualTo(before);
+        applyAll();
+        assertThat(entries.findById(entry.getId()).orElseThrow().consentStatus(channel.contact())).isEqualTo(
+                channel == Channel.SMS ? ChannelConsentStatus.UNAVAILABLE : ChannelConsentStatus.OPTED_OUT);
+        if (channel == Channel.SMS) {
+            assertThat(smsStatus(elsewhere)).isEqualTo(ChannelConsentStatus.OPTED_OUT);
+        }
+    }
+
+    /**
+     * An opt-out that arrives during the call is received at once, but must not be applied before the provider has
+     * answered: what becomes of the SMS tells which clinic the STOP answers.
+     */
+    @ParameterizedTest
+    @EnumSource(Channel.class)
+    void anOptOutIsNotAppliedBeforeTheEndOfTheCall(Channel channel) throws Exception {
+        WaitlistEntry entry = marie(data.slot(SlotStatus.OPEN));
+        AtomicReference<Future<?>> optOut = new AtomicReference<>();
+        List<Boolean> applied = new CopyOnWriteArrayList<>();
         provider = notification -> {
-            committed.add(optOut.get().isDone());
+            threads.submit(() -> receive(channel, entry)).get(1, TimeUnit.SECONDS);
+            optOut.set(threads.submit(this::applyAll));
             waitAtMost(optOut.get(), HEAD_START_MS);
-            committed.add(optOut.get().isDone());
+            applied.add(optOut.get().isDone());
             return DeliveryResult.sent();
         };
 
         assertThat(gate.send(notification(channel, entry), Optional::empty)).isEqualTo(DeliveryResult.sent());
+        // Applied or not at this instant, it blocks the next message.
+        assertThat(gate.send(notification(channel, entry), Optional::empty)).isEqualTo(DeliveryResult.refused("OPTED_OUT"));
         optOut.get().get(20, TimeUnit.SECONDS);
 
-        assertThat(committed).as("when the provider is called, then when it answers").containsExactly(false, false);
+        assertThat(applied).as("when the provider answers").containsExactly(false);
         assertThat(RECEIVED).hasSize(1);
         assertThat(entries.findById(entry.getId()).orElseThrow().consentStatus(channel.contact()))
                 .isEqualTo(ChannelConsentStatus.OPTED_OUT);
@@ -270,7 +309,7 @@ class OptOutRaceTest {
 
     @ParameterizedTest
     @EnumSource(Channel.class)
-    void anOptOutCommittedBeforeTheCheckPreventsTheSending(Channel channel) {
+    void anOptOutCommittedBeforeTheCheckPreventsTheSending(Channel channel) throws Exception {
         WaitlistEntry entry = marie(data.slot(SlotStatus.OPEN));
         recordAnEarlierSms(entry);
         List<Long> before = dispatches();
@@ -284,7 +323,7 @@ class OptOutRaceTest {
 
     /** The application can stop during the call: the dispatch is already committed, and a STOP will find it. */
     @Test
-    void theDispatchIsCommittedBeforeTheCall() {
+    void theDispatchIsCommittedBeforeTheCall() throws Exception {
         WaitlistEntry entry = marie(data.slot(SlotStatus.OPEN));
         List<Integer> duringTheCall = new CopyOnWriteArrayList<>();
         provider = notification -> {
@@ -330,12 +369,11 @@ class OptOutRaceTest {
     }
 
     /**
-     * All the connections of the pool are taken while opt-outs wait for a message, and more threads wait for one. The
-     * message must still leave at once. The opt-outs no longer take these connections themselves (OptOutWaitTest), so the
-     * test does.
+     * All the connections of the pool are taken while a message is being sent, and opt-outs wait for one. The message must
+     * still leave at once.
      */
     @Test
-    void optOutsThatTakeAllTheConnectionsDoNotBlockTheMessageTheyWaitFor() throws Exception {
+    void theRequestsThatTakeAllTheConnectionsDoNotBlockAMessage() throws Exception {
         WaitlistEntry entry = marie(data.slot(SlotStatus.OPEN));
         HikariPoolMXBean pool = dataSource.unwrap(HikariDataSource.class).getHikariPoolMXBean();
         int size = dataSource.unwrap(HikariDataSource.class).getMaximumPoolSize();
@@ -450,7 +488,7 @@ class OptOutRaceTest {
     }
 
     /**
-     * The gate only locks the contact, the STOP the contact then its entries, and the claim its slot, its offers, then the
+     * The gate only locks the contact, applying the STOP the contact then its entries, and the claim its slot, its offers, then the
      * entries. ContactLockTest checks this order; here, all of them run at once.
      */
     @RepeatedTest(5)
@@ -570,12 +608,30 @@ class OptOutRaceTest {
                 entry.getId());
     }
 
-    private Void optOut(Channel channel, WaitlistEntry entry) {
+    /** The request, which only adds a row to the inbox. */
+    private Void receive(Channel channel, WaitlistEntry entry) {
         switch (channel) {
-            case SMS -> optOuts.optOutSms(PHONE, OptOutSource.TWILIO_WEBHOOK);
-            case EMAIL -> optOuts.unsubscribeEmailOf(entry.getId(), entry.getClinic().getId(), EMAIL);
+            case SMS -> inbox.recordSms(Type.STOP, PHONE, null);
+            case EMAIL -> inbox.recordUnsubscription(entry.getId(), entry.getClinic().getId(), EMAIL,
+                    OptOutDeadline.start());
         }
         return null;
+    }
+
+    /** As the scheduler does, until nothing is left. */
+    private Void applyAll() throws InterruptedException {
+        long start = System.nanoTime();
+        while (jdbc.queryForObject("SELECT COUNT(*) FROM inbound_opt_outs", Integer.class) > 0) {
+            assertThat(System.nanoTime() - start).as("nanoseconds to apply the opt-outs").isLessThan(10_000_000_000L);
+            inboxJob.applyDue();
+            Thread.sleep(20);
+        }
+        return null;
+    }
+
+    private Void optOut(Channel channel, WaitlistEntry entry) throws InterruptedException {
+        receive(channel, entry);
+        return applyAll();
     }
 
     private ChannelConsentStatus smsStatus(WaitlistEntry entry) {

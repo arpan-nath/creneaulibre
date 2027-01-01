@@ -1,7 +1,7 @@
 package com.creneaulibre.backend.notification;
 
 import com.creneaulibre.backend.config.ShutdownTimeouts;
-import com.creneaulibre.backend.consent.ContactOptOuts;
+import com.creneaulibre.backend.consent.InboundOptOuts;
 import com.creneaulibre.backend.notification.NotificationProperties.Resend;
 import com.creneaulibre.backend.notification.NotificationProperties.Twilio;
 import java.net.URI;
@@ -21,7 +21,8 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.web.client.RestClient;
 
 @Configuration
-@EnableConfigurationProperties({NotificationProperties.class, RetryProperties.class, OpsAlertProperties.class})
+@EnableConfigurationProperties({NotificationProperties.class, RetryProperties.class, OpsAlertProperties.class,
+        OptOutInboxProperties.class})
 class NotificationConfig {
 
     private static final Logger log = LoggerFactory.getLogger(NotificationConfig.class);
@@ -46,7 +47,7 @@ class NotificationConfig {
     @Bean
     NotificationSender notificationSender(
             RestClient.Builder builder, Environment environment, NotificationProperties properties,
-            ContactOptOuts optOuts) {
+            InboundOptOuts optOuts) {
         boolean devOrTest = Arrays.stream(environment.getActiveProfiles())
                 .anyMatch(profile -> profile.equals("dev") || profile.equals("test"));
         Supplier<RestClient> client = () ->

@@ -12,7 +12,7 @@ public interface NotificationSender {
      * The same for a caller that holds the lock of the contact of the patient. Nothing may take it during the call, not
      * even from another connection: it would wait for the end of the call itself.
      *
-     * @param afterRelease receives what needs this lock, such as recording an opt-out, for the caller to run later
+     * @param afterRelease receives what may wait for the database, such as recording an opt-out, for the caller to run later
      */
     default DeliveryResult send(OfferNotification notification, Consumer<Runnable> afterRelease) {
         return send(notification);

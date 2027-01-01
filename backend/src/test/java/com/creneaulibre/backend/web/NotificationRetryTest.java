@@ -542,6 +542,7 @@ class NotificationRetryTest extends ApiTestSupport {
 
         assertThat(REQUESTS).hasSize(1);
         assertThat(rows()).containsExactly("SMS FAILED 1 TWILIO_21610");
+        applyOptOuts();
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM waitlist_entries WHERE sms_opted_out_at IS NOT NULL", Integer.class)).isEqualTo(1);
     }
@@ -608,6 +609,7 @@ class NotificationRetryTest extends ApiTestSupport {
         return slot;
     }
 
+    /** Not applied to the entries: what is in the inbox must be enough. */
     private void stop() throws Exception {
         String path = "/api/webhooks/twilio/sms";
         mockMvc.perform(post(path).contentType(MediaType.APPLICATION_FORM_URLENCODED)

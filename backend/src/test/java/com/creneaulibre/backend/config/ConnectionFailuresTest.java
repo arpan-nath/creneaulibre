@@ -19,7 +19,9 @@ import org.springframework.transaction.CannotCreateTransactionException;
 class ConnectionFailuresTest {
 
     static Stream<RuntimeException> aPoolTimeoutIsRecognizedWhoeverAskedForTheConnection() {
-        SQLTransientConnectionException timeout = new SQLTransientConnectionException("request timed out");
+        // As HikariCP writes it: HikariPoolTimeoutTest checks it on a real pool.
+        SQLTransientConnectionException timeout = new SQLTransientConnectionException("HikariPool-1 - Connection is not "
+                + "available, request timed out after 3000ms (total=18, active=18, idle=0, waiting=3)");
         return Stream.of(new CannotCreateTransactionException("x", timeout),
                 new CannotGetJdbcConnectionException("x", timeout), new DataAccessResourceFailureException("x", timeout),
                 new JpaSystemException(new IllegalStateException("x", timeout)));
@@ -41,9 +43,30 @@ class ConnectionFailuresTest {
         assertThat(ConnectionFailures.isConnectionFailure(lost)).isTrue();
     }
 
+    /** The driver throws the same type: the service is not overloaded, its database is unreachable. */
+    @Test
+    void aTransientErrorOfTheDriverIsNotAPoolTimeout() {
+        RuntimeException refused = new CannotCreateTransactionException("x", new SQLTransientConnectionException(
+                "Communications link failure"));
+
+        assertThat(ConnectionFailures.isPoolTimeout(refused)).isFalse();
+        assertThat(ConnectionFailures.isConnectionFailure(refused)).isTrue();
+    }
+
+    /** The pool times out as well when it cannot open any connection: it then gives the reason as the cause. */
+    @Test
+    void aPoolThatCannotConnectIsNotAPoolTimeout() {
+        SQLTransientConnectionException timeout = new SQLTransientConnectionException("HikariPool-1 - Connection is not "
+                + "available, request timed out after 3000ms (total=0, active=0, idle=0, waiting=0)", "08S01",
+                new SQLNonTransientConnectionException("Connection refused"));
+
+        assertThat(ConnectionFailures.isPoolTimeout(new CannotCreateTransactionException("x", timeout))).isFalse();
+        assertThat(ConnectionFailures.isConnectionFailure(timeout)).isTrue();
+    }
+
     @Test
     void anErrorIsNeverAPoolTimeout() {
-        SQLTransientConnectionException timeout = new SQLTransientConnectionException("x");
+        SQLTransientConnectionException timeout = new SQLTransientConnectionException("request timed out after 3000ms");
         timeout.initCause(new OutOfMemoryError("planted"));
 
         assertThat(ConnectionFailures.isPoolTimeout(new CannotCreateTransactionException("x", timeout))).isFalse();

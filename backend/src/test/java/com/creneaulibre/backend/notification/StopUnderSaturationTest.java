@@ -3,6 +3,8 @@ package com.creneaulibre.backend.notification;
 import static com.creneaulibre.backend.FixedClockConfig.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -19,7 +21,6 @@ import com.zaxxer.hikari.HikariDataSource;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,20 +28,28 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import javax.sql.DataSource;
+import org.hibernate.TransactionException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.orm.jpa.JpaSystemException;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
@@ -71,8 +80,12 @@ class StopUnderSaturationTest {
     @Autowired
     private WaitlistEntryRepository entries;
 
-    @Autowired
+    /** The real one, except in the tests that make it fail. */
+    @MockitoSpyBean
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private OptOutInboxJob job;
 
     @Autowired
     private DataSource dataSource;
@@ -138,45 +151,64 @@ class StopUnderSaturationTest {
     }
 
     /**
-     * The worst case, each step after the other: no connection, then the lock of the contact is taken, then no connection
-     * again, for ever. Each wait alone would be acceptable: together, they must still end before Twilio gives up.
+     * The worst case, each step after the other: no connection, then statements that reach their timeout, then no
+     * connection again, for ever. Each wait alone would be acceptable: together, they must still end before Twilio gives up.
      */
     @Test
     void theStepsOfAStopShareASingleDeadline(CapturedOutput output) throws Exception {
+        insertFails(() -> {
+            Thread.sleep(1_000);
+            return new QueryTimeoutException("planted");
+        });
         takeAllTheConnections();
-        // As a sending to this contact that never ends, whose connection is never given back.
-        Connection sending = taken.removeFirst();
-        sending.setAutoCommit(false);
-        try (Statement lock = sending.createStatement()) {
-            lock.executeQuery("SELECT stripe FROM contact_send_locks FOR UPDATE").close();
+        CompletableFuture<Answer> stop = CompletableFuture.supplyAsync(this::stop);
+        Thread.sleep(hikari().getConnectionTimeout() + 1_000);
+        releaseConnections();
+        Thread.sleep(3_500);
+        assertThat(stop).isNotDone();
+        // The last one apart: the STOP may be using it.
+        for (int i = 1; i < hikari().getMaximumPoolSize(); i++) {
+            taken.add(dataSource.getConnection());
         }
-        try {
-            CompletableFuture<Answer> stop = CompletableFuture.supplyAsync(this::stop);
-            Thread.sleep(hikari().getConnectionTimeout() + 1_000);
-            releaseConnections();
-            Thread.sleep(3_500);
-            assertThat(stop).isNotDone();
-            // The last one apart: the STOP may be using it.
-            for (int i = 2; i < hikari().getMaximumPoolSize(); i++) {
-                taken.add(dataSource.getConnection());
-            }
-            CompletableFuture<Connection> last = CompletableFuture.supplyAsync(this::connection);
+        CompletableFuture<Connection> last = CompletableFuture.supplyAsync(this::connection);
 
-            Answer answer = stop.get(70, TimeUnit.SECONDS);
+        Answer answer = stop.get(70, TimeUnit.SECONDS);
 
-            taken.add(last.get(5, TimeUnit.SECONDS));
-            assertBusy(answer);
-            // 12 seconds, and 1 for the statements of the last attempt: see OptOutDeadline.
-            assertThat(answer.time()).isBetween(Duration.ofSeconds(8), Duration.ofSeconds(14));
-        } finally {
-            sending.rollback();
-            sending.setAutoCommit(true);
-            sending.close();
-        }
+        taken.add(last.get(5, TimeUnit.SECONDS));
+        assertBusy(answer);
+        // 11 seconds, and 1 for the statement of the last attempt (and 1 if the pool finds a dead connection, not here):
+        // see OptOutDeadline.
+        assertThat(answer.time()).isBetween(Duration.ofSeconds(7), Duration.ofSeconds(13));
         releaseConnections();
         assertThat(optedOut()).isZero();
         assertThat(output.getOut().lines().filter(line -> line.contains("STOP_NOT_RECORDED"))).hasSize(1);
         verify(alerts).recordFailure(Channel.SMS, "STOP_NOT_RECORDED");
+    }
+
+    static Stream<RuntimeException> aDatabaseThatStaysTooBusyIsAnsweredAsBusy() {
+        return Stream.of(new CannotAcquireLockException("planted"),
+                new JpaSystemException(new TransactionException("transaction timeout expired")));
+    }
+
+    /** Neither 409, which GlobalExceptionHandler gives to a conflict, nor 500, which it gives to a JpaSystemException. */
+    @ParameterizedTest
+    @MethodSource
+    void aDatabaseThatStaysTooBusyIsAnsweredAsBusy(RuntimeException failure, CapturedOutput output) throws Exception {
+        insertFails(() -> failure);
+
+        assertBusy(stop());
+        assertBusy(unsubscribe(unsubscribeToken()));
+
+        assertThat(output.getOut().lines().filter(line -> line.contains("_NOT_RECORDED"))).hasSize(2)
+                .allMatch(line -> line.contains("ERROR"));
+        verify(alerts).recordFailure(Channel.SMS, "STOP_NOT_RECORDED");
+        verify(alerts).recordFailure(Channel.EMAIL, "UNSUBSCRIBE_NOT_RECORDED");
+    }
+
+    private void insertFails(Callable<RuntimeException> failure) {
+        doAnswer(call -> {
+            throw failure.call();
+        }).when(jdbc).update(startsWith("INSERT INTO inbound_opt_outs"), any(Object[].class));
     }
 
     /** The search of the entry from the token comes first, and needs a connection as well. */
@@ -245,12 +277,15 @@ class StopUnderSaturationTest {
         }
     }
 
+    /** Once what was recorded is applied. */
     private int optedOut() {
+        job.applyDue();
         return jdbc.queryForObject(
                 "SELECT COUNT(*) FROM waitlist_entries WHERE sms_opted_out_at IS NOT NULL", Integer.class);
     }
 
     private int unsubscribed() {
+        job.applyDue();
         return jdbc.queryForObject(
                 "SELECT COUNT(*) FROM waitlist_entries WHERE email_unsubscribed_at IS NOT NULL", Integer.class);
     }

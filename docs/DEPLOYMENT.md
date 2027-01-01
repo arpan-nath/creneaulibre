@@ -62,7 +62,8 @@ RESEND_API_KEY=<re_...>
 RESEND_FROM_EMAIL=CréneauLibre <offres@creneaulibre.ca>
 # Optional: email to each of ADMIN_EMAILS when messages could not be delivered, at most one per window and per instance
 # of the backend (off by default). Also when a STOP or an
-# unsubscription could not be recorded (STOP_NOT_RECORDED, UNSUBSCRIBE_NOT_RECORDED).
+# unsubscription could not be recorded (STOP_NOT_RECORDED, UNSUBSCRIBE_NOT_RECORDED), or not applied yet
+# (OPT_OUT_NOT_APPLIED: it already blocks the messages, and is tried again).
 # OPS_ALERT_EMAIL_ENABLED=true
 # ADMIN_EMAILS also gives access to the usage statistics: see the README before adding an address.
 # ADMIN_EMAILS=<admin@...>
@@ -70,6 +71,9 @@ RESEND_FROM_EMAIL=CréneauLibre <offres@creneaulibre.ca>
 # Retries: the defaults are justified in docs/decisions.md. NOTIFICATION_RETRY_ENABLED=false stops them, and the alerts.
 # NOTIFICATION_CONNECT_TIMEOUT (2s) and NOTIFICATION_READ_TIMEOUT (5s) must stay below 15s together: the application
 # refuses to start otherwise.
+# Opt-outs: recorded at once, then applied to the waitlists by a task. Keep the defaults. This task has no switch
+# on purpose: without it, the opt-outs would pile up, with their phone numbers and emails.
+# OPT_OUT_INBOX_POLL_INTERVAL=1s, OPT_OUT_INBOX_CLAIM_LEASE=30s, OPT_OUT_INBOX_RETENTION=24h, OPT_OUT_INBOX_PURGE_INTERVAL=1h
 
 # Stripe Billing (optional at first; required to enable Checkout/Portal/Webhooks)
 STRIPE_SECRET_KEY=<sk_live_... or sk_test_...>
@@ -153,27 +157,29 @@ This procedure requires Arpan's approval. Nothing in it is executed by the pull 
 
 ---
 
-## 7. Migration `V9`: Notification Outbox and Contact Locks
+## 7. Migration `V9`: Notification Outbox, Contact Locks and Opt-Out Inbox
 
-`V9` only adds two tables: `notification_outbox`, empty, and `contact_send_locks`, with 4096 rows that hold nothing but a number. No existing row changes, and no earlier offer is sent again. This procedure requires Arpan's approval. Nothing in it is executed by the pull request itself.
+`V9` only adds three tables: `notification_outbox` and `inbound_opt_outs`, both empty, and `contact_send_locks`, with 4096 rows that hold nothing but a number. No existing row changes, and no earlier offer is sent again. This procedure requires Arpan's approval. Nothing in it is executed by the pull request itself.
 
 1. **Rehearsal from `V8` to `V9` on a MySQL 9.7.4 copy with fictitious data.** Production runs MySQL 9.7.4 (image mysql:9 on Railway). Create a disposable MySQL 9.7.4 database, apply `V1`–`V8` with Flyway (`target=8`), and add fictitious data: a real clinic and a demo, entries, slots, `PENDING` and `EXPIRED` offers, and a row in `sms_dispatches`. Note `CHECKSUM TABLE` for each table, then apply `V9__notification_outbox.sql` with Flyway. Check that:
-   - the checksums are the same, and `notification_outbox` is empty;
+   - the checksums are the same, and `notification_outbox` and `inbound_opt_outs` are empty;
    - a second row for the same `offer_id` and `channel` is refused (error `1062`);
    - deleting a clinic deletes its rows in `notification_outbox`, and `DELETE FROM clinics` leaves no offer behind;
    - `contact_send_locks` has a single column, `stripe INT`, its primary key, and no foreign key (`SHOW CREATE TABLE contact_send_locks`);
    - `SELECT COUNT(*), MIN(stripe), MAX(stripe) FROM contact_send_locks;` gives `4096`, `0` and `4095`;
-   - after a message and a `STOP` with fictitious data, that query gives the same result: nothing is ever written to this table.
+   - after a message and a `STOP` with fictitious data, that query gives the same result: nothing is ever written to this table;
+   - `inbound_opt_outs` has no foreign key (`SHOW CREATE TABLE inbound_opt_outs`). After a `STOP` with fictitious data, its row is gone within a few seconds, and the entry shows the opt-out.
 
    `V9` changed while its pull request was open: a test database that already has an earlier `V9` is refused by Flyway (checksum). Drop that disposable database, and never use `flyway repair` on production for it.
 2. **Backup.** Take a full MySQL snapshot or backup of production.
-3. **Deployment.** The new backend runs `V9` at startup. An old instance that still runs ignores both tables, `notification_outbox` and `contact_send_locks`. **During the overlap of a rolling deployment, the guarantees are therefore incomplete:**
-   - a `STOP` or an unsubscription received by one instance does not wait for a message that the other one is sending: that message can still leave just after the opt-out is committed. The opt-out itself is recorded, and applies to the next messages;
+3. **Deployment.** The new backend runs `V9` at startup. An old instance that still runs ignores the three tables. **During the overlap of a rolling deployment, the guarantees are therefore incomplete:**
+   - a `STOP` or an unsubscription received by the new instance waits in `inbound_opt_outs` for about a second, and the old instance does not read that table: it can still send a message meanwhile. Once the opt-out is applied to the entries, both respect it;
+   - a `STOP` received by the old instance is written to the entries directly, without waiting for a message that the new one is sending: that message can still leave just after it;
    - the messages of the old instance are attempted once, without any retry nor alert, and are lost if it stops first;
-   - both guarantees hold once the old instance has stopped. To have no such window, stop all the old instances before starting the new one, as for `V8`, at the price of a short interruption. Otherwise, deploy when no clinic is cancelling slots, and keep the overlap short.
+   - all the guarantees hold once the old instance has stopped. To have no such window, stop all the old instances before starting the new one, as for `V8`, at the price of a short interruption. Otherwise, deploy when no clinic is cancelling slots, and keep the overlap short.
 
    Each instance uses 20 connections at most (18 + 2), so 40 with two new instances: check that `max_connections` allows it (151 by default).
-4. **Verification.** Check that `flyway_schema_history` has version `9` with `success = 1`, that `SELECT COUNT(*), MIN(stripe), MAX(stripe) FROM contact_send_locks;` gives `4096`, `0` and `4095`, and that `GET /api/health` returns `200`. Never empty `contact_send_locks`, and restore it with its rows: without them, no message leaves and no `STOP` is recorded. Later, `SELECT status, last_error_code, COUNT(*) FROM notification_outbox GROUP BY status, last_error_code;` shows the deliveries without any patient data. Search the logs for `NOTIFICATION_DELIVERY_FAILED` and for `STOP_NOT_RECORDED`: the latter is a `STOP` that must be recorded by hand, from the messages received at that time in the Twilio console.
-5. **Rollback.** Deploy the previous backend and keep the tables: the previous version starts with them. The messages still `PENDING` are not sent meanwhile. If the new version is deployed again, those whose offer has expired are cancelled, not sent.
+4. **Verification.** Check that `flyway_schema_history` has version `9` with `success = 1`, that `SELECT COUNT(*), MIN(stripe), MAX(stripe) FROM contact_send_locks;` gives `4096`, `0` and `4095`, and that `GET /api/health` returns `200`. Never empty `contact_send_locks`, and restore it with its rows: without them, no message leaves and no `STOP` is applied. `SELECT type, COUNT(*), MIN(received_at) FROM inbound_opt_outs WHERE processed_at IS NULL GROUP BY type;` must be empty, or only hold the last seconds: never select `contact_key`, which is a phone number or an email. Later, `SELECT status, last_error_code, COUNT(*) FROM notification_outbox GROUP BY status, last_error_code;` shows the deliveries without any patient data. Search the logs for `NOTIFICATION_DELIVERY_FAILED`, for `OPT_OUT_NOT_APPLIED` (an opt-out that blocks the messages but that the clinic does not see; it is tried again by itself) and for `STOP_NOT_RECORDED`: the latter is a `STOP` that must be recorded by hand, from the messages received at that time in the Twilio console.
+5. **Rollback.** First stop the traffic and wait until no row of `inbound_opt_outs` has `processed_at` at `NULL` (query above, a few seconds): the previous version does not read this table, and would send messages to these patients. Then deploy the previous backend and keep the tables: the previous version starts with them. The messages still `PENDING` are not sent meanwhile. If the new version is deployed again, those whose offer has expired are cancelled, not sent.
 
 > **Deleting a clinic by hand**: delete its offers, slots and waitlist entries first, in the order of `DemoClinicCleanupService`. Production is MySQL 9.7.4. `V9` no longer adds a cascading foreign key from `notification_outbox` to `slot_offers`, which made `DELETE FROM clinics` leave offers behind on 9.7.4 (see `docs/decisions.md`).

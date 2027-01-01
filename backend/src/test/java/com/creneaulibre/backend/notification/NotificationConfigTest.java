@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
-import com.creneaulibre.backend.consent.ContactOptOuts;
+import com.creneaulibre.backend.consent.InboundOptOuts;
 import com.creneaulibre.backend.notification.NotificationProperties.Resend;
 import com.creneaulibre.backend.notification.NotificationProperties.Twilio;
 import java.time.Duration;
@@ -53,7 +53,7 @@ class NotificationConfigTest {
                     .setConversionService(ApplicationConversionService.getSharedInstance()))
             .withConfiguration(AutoConfigurations.of(RestClientAutoConfiguration.class))
             .withUserConfiguration(NotificationConfig.class)
-            .withBean(ContactOptOuts.class, () -> mock(ContactOptOuts.class));
+            .withBean(InboundOptOuts.class, () -> mock(InboundOptOuts.class));
 
     private final ApplicationContextRunner application =
             bare.withInitializer(new ConfigDataApplicationContextInitializer());
@@ -210,8 +210,8 @@ class NotificationConfigTest {
     }
 
     /**
-     * A STOP waits for the call to the provider. Twilio gives up on its webhook after 15 seconds, like the frontend on
-     * the unsubscribe link, and MySQL on a lock after 50 seconds.
+     * A STOP is only applied to the entries after the call to the provider, and the next messages to the contact wait as
+     * well. 15 seconds is the timeout of Twilio on its webhook, and MySQL gives up on a lock after 50.
      */
     @ParameterizedTest
     @CsvSource({"10, 5, webhook", "2, 13, webhook", "0, 49, webhook", "45, 5, innodb_lock_wait_timeout",

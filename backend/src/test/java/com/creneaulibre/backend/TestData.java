@@ -56,6 +56,7 @@ public class TestData {
      * leave some of them behind (docs/decisions.md).
      */
     public void clear() {
+        jdbc.update("DELETE FROM inbound_opt_outs");
         jdbc.update("DELETE FROM slot_offers");
         jdbc.update("DELETE FROM slots");
         jdbc.update("DELETE FROM waitlist_entries");

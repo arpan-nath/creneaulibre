@@ -5,8 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
-import com.creneaulibre.backend.consent.ContactOptOuts;
-import com.creneaulibre.backend.consent.OptOutSource;
+import com.creneaulibre.backend.consent.InboundOptOut.Type;
+import com.creneaulibre.backend.consent.InboundOptOuts;
 import com.creneaulibre.backend.notification.DeliveryResult.Outcome;
 import com.creneaulibre.backend.notification.HttpReply.State;
 import com.creneaulibre.backend.notification.NotificationProperties.Resend;
@@ -51,7 +51,7 @@ class DeliveryClassificationTest {
 
     private enum Provider { TWILIO, RESEND, WEBHOOK }
 
-    private final ContactOptOuts optOuts = mock();
+    private final InboundOptOuts optOuts = mock();
     private final List<String> idempotencyKeys = new CopyOnWriteArrayList<>();
     private volatile int status = 200;
     private volatile String body = "{}";
@@ -164,7 +164,7 @@ class DeliveryClassificationTest {
 
         send(Provider.TWILIO, url());
 
-        verify(optOuts).optOutSms("+15145550199", OptOutSource.TWILIO_21610, 7L);
+        verify(optOuts).recordSms(Type.CARRIER_21610, "+15145550199", 7L);
     }
 
     /** Nothing can have been received: worth another attempt, even for an SMS. */

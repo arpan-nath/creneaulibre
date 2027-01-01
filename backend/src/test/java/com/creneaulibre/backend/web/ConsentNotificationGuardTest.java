@@ -407,6 +407,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         long slot = bookedSlot();
         jdbc.update("DELETE FROM audit_logs");
         cancel(slot, 1);
+        applyOptOuts();
 
         assertThat(RECIPIENTS).containsExactly(phone(1));
         assertThat(jdbc.update("DELETE FROM audit_logs WHERE action = 'SLOT_CANCELLED'")).isEqualTo(1);
@@ -434,6 +435,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         reply(phone(1), "START");
         twilioError = "{\"code\": 21610}";
         cancel(slot, 1);
+        applyOptOuts();
         unsubscribeFrom(clinic, "marie");
 
         assertAuditLog(id, "WAITLIST_SMS_OPTED_OUT", "TWILIO_WEBHOOK", "SMS", token);
@@ -493,6 +495,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         if (origin.equals("STOP")) {
             stop(phone(1));
         }
+        applyOptOuts();
         RECIPIENTS.clear();
 
         String date = "2027-01-03T04:05:06Z";
@@ -660,7 +663,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         TwoClinics clinics = twoClinicsOfMarie();
         gate.send(notification(Channel.SMS, clinics.betaEntry(), phone(1)), Optional::empty);
         List<Exception> errors = new CopyOnWriteArrayList<>();
-        // A request of its own, as in production: it waits for the end of the call, which must not wait for it.
+        // A request of its own, as in production: it is answered during the call, and applied once the call is over.
         Thread patient = new Thread(() -> {
             try {
                 stop(phone(1));
@@ -674,6 +677,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
 
         assertThat(patient.isAlive()).isFalse();
         assertThat(errors).isEmpty();
+        applyOptOuts();
         assertSmsStatuses(clinics, "OPTED_OUT", "UNAVAILABLE");
     }
 
@@ -750,6 +754,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
                 .param("From", phone).param("Body", keyword)
                 .header("X-Twilio-Signature", TwilioSignatures.sign("twilio-secret", "http://localhost" + path,
                         Map.of("From", phone, "Body", keyword)))).andExpect(status().isOk());
+        applyOptOuts();
     }
 
     /** The link in the emails that this clinic sends to a patient. */
@@ -757,6 +762,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         String token = jdbc.queryForList("SELECT unsubscribe_token FROM waitlist_entries WHERE clinic_id = ? "
                 + "AND patient_name = ? ORDER BY id", String.class, session.clinicId(), patientName).getFirst();
         postAs(null, "/api/public/unsubscribe/" + token, null).andExpect(status().isOk());
+        applyOptOuts();
     }
 
     private static String phone(int patient) {

@@ -21,7 +21,8 @@ import org.springframework.stereotype.Component;
  * <p><b>Order of the locks</b>, which makes a deadlock impossible (ContactLockTest, ContactSendLocksTest):
  * <ul>
  * <li>a sending only takes the lock of its contact;
- * <li>an opt-out or an opt-in takes the lock of the contact, then waitlist_entries by increasing id;
+ * <li>applying an opt-out or an opt-in takes the lock of the contact, then waitlist_entries by increasing id;
+ * <li>receiving one only adds a row to inbound_opt_outs, and takes none of them;
  * <li>a claim, a cancellation or the expiration takes slots, slot_offers, then waitlist_entries, never a contact.
  * </ul>
  * Several stripes are taken in a single call of {@link #acquire}, by increasing number, and never after anything else.

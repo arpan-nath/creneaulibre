@@ -29,16 +29,22 @@ public final class ConnectionFailures {
     }
 
     /**
-     * The pool had no connection to give in time (spring.datasource.hikari.connection-timeout): the service is overloaded,
-     * or its database is down. Never for an Error, which is not about the load.
+     * All the connections of the pool were in use for too long (spring.datasource.hikari.connection-timeout): the service
+     * is overloaded, and the same request can work in a moment. Not when the database refuses or loses the connections.
+     *
+     * <p>HikariCP has no exception of its own: only its message tells it from an error of the driver of the same type
+     * (HikariPoolTimeoutTest). If it timed out because it could not connect, it gives the last failure as the cause.
+     *
+     * <p>Never for an Error, which is not about the load.
      */
     public static boolean isPoolTimeout(Throwable error) {
         boolean timeout = false;
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof Error) {
+            if (cause instanceof Error || timeout) {
                 return false;
             }
-            timeout |= cause instanceof SQLTransientConnectionException;
+            timeout = cause instanceof SQLTransientConnectionException && cause.getMessage() != null
+                    && cause.getMessage().contains("request timed out after");
         }
         return timeout;
     }

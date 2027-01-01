@@ -57,6 +57,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -306,7 +307,17 @@ class NotificationDispatchTest {
             await().until(() -> pool.getHikariPoolMXBean().getThreadsAwaitingConnection() == 1);
             return new DeliveryResult(outcome, code, null);
         };
-        CompletableFuture<Void> sending = CompletableFuture.runAsync(() -> dispatcher.dispatch(id));
+        NotificationOutbox afterThePoolIsExhausted = spy(AopTestUtils.<NotificationOutbox>getTargetObject(outbox));
+        Answer<?> onceAllAreTaken = call -> {
+            // Otherwise, the thread of the call could take its own connection back before the one that waits for it.
+            await().atMost(Duration.ofSeconds(10)).until(() -> taken.size() >= pool.getMaximumPoolSize());
+            return call.callRealMethod();
+        };
+        doAnswer(onceAllAreTaken).when(afterThePoolIsExhausted).sent(any(), anyInt(), any());
+        doAnswer(onceAllAreTaken).when(afterThePoolIsExhausted).failed(any(), anyInt(), any(), any());
+        doAnswer(onceAllAreTaken).when(afterThePoolIsExhausted).retryAt(any(), anyInt(), any(), any(), any());
+        CompletableFuture<Void> sending = CompletableFuture.runAsync(
+                () -> dispatcher(afterThePoolIsExhausted).dispatch(id));
         try {
             await().atMost(Duration.ofSeconds(10)).until(() -> taken.size() == pool.getMaximumPoolSize());
             Thread.sleep(pool.getConnectionTimeout() + 1_000);
