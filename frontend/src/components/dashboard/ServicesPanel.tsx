@@ -200,7 +200,11 @@ function ServiceForm({
           ? await updateService(session.clinicId, service.id, body)
           : await createService(session.clinicId, body),
       ),
-    onError,
+    onError: (error) => {
+      const message = onError(error);
+      // Sending an edit twice cannot create a duplicate.
+      return service && message === "errorBusyUncertain" ? "editBusy" : message;
+    },
   });
 
   return (

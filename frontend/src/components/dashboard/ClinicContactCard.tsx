@@ -127,7 +127,11 @@ function ContactForm({ session, onError }: ContactProps) {
         if (isForbidden(error)) setFormError("contactForbidden");
         else {
           setFormError(
-            message === "errorUncertain" ? "contactUncertain" : message,
+            message === "errorUncertain"
+              ? "contactUncertain"
+              : message === "errorBusyUncertain"
+                ? "contactBusy"
+                : message,
           );
         }
       }

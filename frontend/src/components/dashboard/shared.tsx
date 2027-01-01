@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Dictionary } from "@/i18n/dictionaries";
 import { useLanguage } from "@/i18n/LanguageProvider";
-import { ApiError, isRateLimited } from "@/lib/api";
+import { ApiError, isRateLimited, isServiceBusy } from "@/lib/api";
 import { formatCadCents } from "@/lib/currency";
 import type { Session } from "@/lib/session";
 import type { NotifyChannel, ServiceDto } from "@/types/api";
@@ -47,6 +47,7 @@ export function isUncertain(error: unknown): boolean {
   );
 }
 
+/** For an action. Reads, which change nothing, use toLoadErrorKey. */
 export function toMessageKey(error: unknown): MessageKey {
   if (!(error instanceof ApiError)) return "errorGeneric";
   if (isAuthError(error)) return "errorSession";
@@ -55,10 +56,17 @@ export function toMessageKey(error: unknown): MessageKey {
   if (isRateLimited(error)) return "errorRateLimited";
   if (error.code === "WAITLIST_ENTRY_INELIGIBLE") return "errorIneligible";
   if (error.code === "CONSENT_REQUIRED") return "errorConsentRequired";
+  // Still uncertain (see isUncertain): the action may have been processed.
+  if (isServiceBusy(error)) return "errorBusyUncertain";
   if (isUncertain(error)) return "errorUncertain";
   if (error.status === 400 || error.status === 422) return "errorInvalid";
   if (error.status === 409) return "errorConflict";
   return "errorGeneric";
+}
+
+/** For a read: nothing was changed, so a busy service needs no warning. */
+export function toLoadErrorKey(error: unknown): MessageKey {
+  return isServiceBusy(error) ? "errorBusy" : toMessageKey(error);
 }
 
 /** Remplace les repères {nom} d'un texte du dictionnaire. */

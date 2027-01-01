@@ -492,7 +492,8 @@ export type KnownApiErrorCode =
   // 502
   | "BILLING_PROVIDER_ERROR"
   // 503
-  | "BILLING_NOT_CONFIGURED";
+  | "BILLING_NOT_CONFIGURED"
+  | "SERVICE_BUSY";
 
 /** `string & {}` accepte tout code tout en gardant l'autocomplétion. */
 export type ApiErrorCode = KnownApiErrorCode | (string & {});

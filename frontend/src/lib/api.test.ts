@@ -1,14 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SERVICE_BUSY_BODY } from "@/test/serviceBusy";
 import type { WaitlistEntryDto } from "@/types/api";
 import {
   ApiError,
   attestWaitlistConsent,
+  busyDelayMs,
   channelConsent,
+  DEFAULT_BUSY_DELAY_MS,
   getAdminStats,
   getAuditLogs,
   getCancelPreview,
   getMe,
   getUnsubscribe,
+  isServiceBusy,
   rejectedContact,
   unsubscribeEmail,
   updateClinicContact,
@@ -21,6 +25,88 @@ function stubFetch(body: unknown) {
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
+
+describe("errors", () => {
+  async function failure(
+    status: number,
+    body: string,
+    headers: Record<string, string> = {},
+  ): Promise<ApiError> {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(body, { status, headers })),
+    );
+    const error: unknown = await getMe().catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(ApiError);
+    return error as ApiError;
+  }
+  const BUSY = JSON.stringify(SERVICE_BUSY_BODY);
+
+  it("recognizes an overloaded API", async () => {
+    const error = await failure(503, BUSY, { "Retry-After": "2" });
+    expect(isServiceBusy(error)).toBe(true);
+    expect(error).toMatchObject({ ...SERVICE_BUSY_BODY, retryAfterSeconds: 2 });
+  });
+
+  it("goes by the code, not by the status", () => {
+    for (const error of [
+      new ApiError(503, "BILLING_NOT_CONFIGURED", "No"),
+      new ApiError(503, null, "Down"),
+      new ApiError(500, "INTERNAL_ERROR", "Oops"),
+      new ApiError(429, "TOO_MANY_REQUESTS", "Slow down"),
+      new ApiError(0, "TIMEOUT", "Timeout"),
+      new Error("SERVICE_BUSY"),
+      { status: 503, code: "SERVICE_BUSY" },
+      null,
+    ]) {
+      expect(isServiceBusy(error)).toBe(false);
+    }
+  });
+
+  it.each([
+    ["2", 2],
+    ["0", 0],
+    [" 12 ", 12],
+    ["30", 30],
+    ["31", 30],
+    [" 120 ", 30],
+    ["99999999999999999999", 30],
+    ["", null],
+    ["-1", null],
+    ["1.5", null],
+    ["1e3", null],
+    ["soon", null],
+    ["Fri, 01 Jan 2027 00:00:00 GMT", null],
+  ])("reads Retry-After: %j as %j", async (header, expected) => {
+    const error = await failure(503, BUSY, { "Retry-After": header });
+    expect(error.retryAfterSeconds).toBe(expected);
+  });
+
+  it("reads Retry-After whatever the body", async () => {
+    const error = await failure(429, "<html>", { "Retry-After": "30" });
+    expect(error).toMatchObject({ status: 429, code: null });
+    expect(error.retryAfterSeconds).toBe(30);
+  });
+
+  it("gives the delay before reading again from a busy API", async () => {
+    const delay = async (headers?: Record<string, string>) =>
+      busyDelayMs(await failure(503, BUSY, headers));
+    expect(await delay({ "Retry-After": "2" })).toBe(2_000);
+    expect(await delay({ "Retry-After": "0" })).toBe(0);
+    expect(await delay({ "Retry-After": "600" })).toBe(30_000);
+    expect(await delay({ "Retry-After": "soon" })).toBe(DEFAULT_BUSY_DELAY_MS);
+    expect(await delay()).toBe(DEFAULT_BUSY_DELAY_MS);
+  });
+
+  it("has no delay without the header, nor by default", async () => {
+    expect((await failure(503, BUSY)).retryAfterSeconds).toBeNull();
+    expect(new ApiError(0, null, "Down").retryAfterSeconds).toBeNull();
+    const cause = new Error("cause");
+    const error = new ApiError(0, null, "Down", { cause });
+    expect(error.cause).toBe(cause);
+    expect(error.retryAfterSeconds).toBeNull();
+  });
+});
 
 it("reads the audit log under /api/v1, without doubling /api", async () => {
   const fetchMock = stubFetch({ items: [] });

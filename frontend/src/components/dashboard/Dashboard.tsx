@@ -8,12 +8,19 @@ import {
   useState,
 } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
-import { getServices, listSlots, listWaitlist } from "@/lib/api";
+import {
+  busyDelayMs,
+  getServices,
+  isServiceBusy,
+  listSlots,
+  listWaitlist,
+} from "@/lib/api";
 import {
   expireSession,
   refreshSession,
   type AuthenticatedState,
 } from "@/lib/session";
+import { useDelayedCall } from "@/lib/useDelayedCall";
 import { useOfferPolling } from "@/lib/useOfferPolling";
 import type { ServiceDto, SlotDto, WaitlistEntryDto } from "@/types/api";
 import { FormAlert } from "../fields";
@@ -23,6 +30,7 @@ import { PageHeader } from "./DashboardNav";
 import { GettingStarted } from "./GettingStarted";
 import { RoiBanner } from "./KpiCards";
 import { useDashboardView } from "./navigation";
+import { RefreshNotice } from "./RefreshNotice";
 import { CounterPoster, PublicWaitlistLink } from "./PublicWaitlistLink";
 import { ServicesPanel } from "./ServicesPanel";
 import {
@@ -30,6 +38,7 @@ import {
   isAuthError,
   isSubscriptionRequired,
   isUncertain,
+  toLoadErrorKey,
   toMessageKey,
   type MessageKey,
 } from "./shared";
@@ -80,6 +89,7 @@ const countClaimed = (slots: SlotDto[]) =>
 const LOAD_ERRORS: readonly MessageKey[] = [
   "errorForbidden",
   "errorRateLimited",
+  "errorBusy",
 ];
 
 function ClinicDashboard({
@@ -94,6 +104,8 @@ function ClinicDashboard({
   const [status, setStatus] = useState<"loading" | "idle" | "failed">(
     "loading",
   );
+  /** The read under way follows a SERVICE_BUSY: the lists may be outdated. */
+  const [readOutdated, setReadOutdated] = useState(false);
   /** Specific cause of the last read failure, if known. */
   const [loadError, setLoadError] = useState<MessageKey | null>(null);
   /** The last read got a 401 or 403: no polling until one succeeds. */
@@ -110,9 +122,32 @@ function ClinicDashboard({
   const controllerRef = useRef<AbortController | null>(null);
   /** Nombre d'écritures réussies, pour écarter une lecture devenue ancienne. */
   const writesRef = useRef(0);
+  /** No automatic read before this time, asked by a busy API. */
+  const busyUntilRef = useRef(0);
+  /** Returns the time left to wait, which an earlier answer may have set. */
+  const holdReads = useCallback((error: unknown): number => {
+    const now = Date.now();
+    busyUntilRef.current = Math.max(
+      busyUntilRef.current,
+      now + busyDelayMs(error),
+    );
+    return busyUntilRef.current - now;
+  }, []);
+  /**
+   * The one automatic read that follows a SERVICE_BUSY. If it gets the same
+   * answer, it is not repeated: the retry button is left.
+   */
+  const {
+    pending: refreshPending,
+    schedule: scheduleRefresh,
+    cancel: cancelRefresh,
+  } = useDelayedCall(() => startRefresh(false));
 
-  /** Lit les trois listes. Une nouvelle lecture annule la précédente. */
-  const load = useCallback(() => {
+  /**
+   * Reads the three lists. A new read cancels the previous one.
+   * retryIfBusy: read once more, later, if the API is overloaded.
+   */
+  const load = useCallback((retryIfBusy: boolean) => {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -135,23 +170,29 @@ function ClinicDashboard({
         if (signal.aborted) return;
         setData(next);
         setAccessDenied(false);
+        setReadOutdated(false);
         setStatus("idle");
       },
       (error: unknown) => {
         if (signal.aborted) return;
+        setReadOutdated(false);
         if (isAccessDenied(error)) setAccessDenied(true);
         if (isAuthError(error)) expireSession(epoch);
         else {
-          const key = toMessageKey(error);
+          const key = toLoadErrorKey(error);
           setLoadError(LOAD_ERRORS.includes(key) ? key : null);
           setStatus("failed");
+          if (isServiceBusy(error)) {
+            const delay = holdReads(error);
+            if (retryIfBusy) scheduleRefresh(delay);
+          }
         }
       },
     );
-  }, [clinicId, epoch]);
+  }, [clinicId, epoch, holdReads, scheduleRefresh]);
 
   useEffect(() => {
-    load();
+    load(true);
     return () => controllerRef.current?.abort();
   }, [load]);
 
@@ -161,7 +202,8 @@ function ClinicDashboard({
       (data?.slots.some(({ status }) => status === "OPEN") ?? false),
     async (signal) => {
       // A full read is on its way.
-      if (!data || status === "loading") return;
+      if (!data || status === "loading" || refreshPending) return;
+      if (Date.now() < busyUntilRef.current) return;
       const read = controllerRef.current;
       const writes = writesRef.current;
       try {
@@ -181,7 +223,9 @@ function ClinicDashboard({
         if (countClaimed(slots) !== countClaimed(data.slots)) reloadResults();
       } catch (error) {
         // Otherwise silent: the next poll is a new attempt.
-        if (signal.aborted || !isAccessDenied(error)) return;
+        if (signal.aborted) return;
+        if (isServiceBusy(error)) holdReads(error);
+        if (!isAccessDenied(error)) return;
         // A full read started since then decides by itself.
         if (read === controllerRef.current) setAccessDenied(true);
         if (isAuthError(error)) expireSession(epoch);
@@ -190,8 +234,14 @@ function ClinicDashboard({
   );
 
   // Next keeps the page mounted when leaving it, possibly to pay: rely on the
-  // session again when coming back.
-  useLayoutEffect(() => () => setPaymentRequired(false), []);
+  // session again when coming back. The lists are then read again anyway.
+  useLayoutEffect(
+    () => () => {
+      setPaymentRequired(false);
+      cancelRefresh();
+    },
+    [cancelRefresh],
+  );
 
   function reloadOffers() {
     setOffersVersion((current) => current + 1);
@@ -201,13 +251,35 @@ function ClinicDashboard({
     setResultsVersion((current) => current + 1);
   }
 
-  function refresh() {
+  /** Reads everything now, instead of any delayed read. */
+  function startRefresh(retryIfBusy: boolean) {
+    cancelRefresh();
+    if (refreshPending) setReadOutdated(true);
     setStatus("loading");
-    setPaymentRequired(false);
     reloadOffers();
     reloadResults();
-    load();
+    load(retryIfBusy);
     void refreshSession();
+  }
+
+  /** After an action. Keeps the subscription alert, which it cannot disprove. */
+  function refreshAfterAction() {
+    startRefresh(true);
+  }
+
+  /** From the page itself: the only refresh that clears the subscription alert. */
+  function refresh() {
+    setPaymentRequired(false);
+    startRefresh(true);
+  }
+
+  /**
+   * From a drawer, which hides the page's own button and its progress. Keeps
+   * the subscription alert, hidden too: the user may not have seen it.
+   */
+  function retryInDrawer() {
+    setReadOutdated(true);
+    startRefresh(true);
   }
 
   function handleError(error: unknown): MessageKey {
@@ -215,7 +287,16 @@ function ClinicDashboard({
     else if (isSubscriptionRequired(error)) {
       setPaymentRequired(true);
       void refreshSession();
-    } else if (isUncertain(error)) refresh();
+    } else if (isServiceBusy(error)) {
+      // The action may have been processed: the lists will tell. They are read
+      // again, but not at once. The action itself is never repeated.
+      scheduleRefresh(holdReads(error));
+    } else if (isUncertain(error)) {
+      // An earlier answer may still ask to leave the API alone.
+      const wait = busyUntilRef.current - Date.now();
+      if (wait > 0) scheduleRefresh(wait);
+      else refreshAfterAction();
+    }
     return toMessageKey(error);
   }
 
@@ -230,6 +311,9 @@ function ClinicDashboard({
   }
 
   const loading = status === "loading";
+  /** Until the delayed read has answered, not only until it starts. */
+  const listRefreshing =
+    data !== null && (refreshPending || (loading && readOutdated));
   const shared = { session, onError: handleError };
 
   return (
@@ -252,6 +336,7 @@ function ClinicDashboard({
         <SubscriptionAlert session={session} paymentRequired={paymentRequired} />
 
         <div hidden={view === "qr"}>
+          <RefreshNotice active={listRefreshing} />
           {!data && loading && view !== "schedule" && (
             <LoadingCard label={d.loading} />
           )}
@@ -296,12 +381,18 @@ function ClinicDashboard({
                 services={data.services}
                 slots={data.slots}
                 offersVersion={offersVersion}
+                pollingPaused={refreshPending}
+                refreshing={listRefreshing}
+                refreshError={
+                  status === "failed" ? (loadError ?? "refreshFailed") : null
+                }
+                onRetryRefresh={retryInDrawer}
                 onSaved={(slot) => {
                   save("slots", (items) => upsert(items, slot));
                   // A cancellation went through: the subscription is valid.
                   if (slot.status === "OPEN") setPaymentRequired(false);
                 }}
-                onRefresh={refresh}
+                onRefresh={refreshAfterAction}
               />
             )}
             <RoiBanner
@@ -323,7 +414,7 @@ function ClinicDashboard({
                     // Un retrait fait aussi expirer les offres du patient.
                     if (entry.status === "CANCELLED") reloadOffers();
                   }}
-                  onRefresh={refresh}
+                  onRefresh={refreshAfterAction}
                 />
               </div>
               <div hidden={view !== "services"}>

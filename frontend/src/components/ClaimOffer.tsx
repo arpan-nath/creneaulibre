@@ -8,6 +8,7 @@ import {
   getOfferCalendarIcsUrl,
   getPublicOffer,
   isRateLimited,
+  isServiceBusy,
 } from "@/lib/api";
 import { googleCalendarUrl } from "@/lib/calendar";
 import { formatCadCents } from "@/lib/currency";
@@ -32,6 +33,9 @@ import {
   textLink,
 } from "./styles";
 
+/** Failures with a message of their own, whatever the request. */
+type KnownCause = "errorRateLimited" | "errorBusy";
+
 type ClaimState =
   | { kind: "loading" }
   | {
@@ -40,8 +44,10 @@ type ClaimState =
       /**
        * Why the last attempt did not go through. unconfirmed: its outcome was
        * unclear. errorRateLimited: refused before being processed (429).
+       * errorBusy: the API was overloaded. After a claim, the offer was read
+       * again since.
        */
-      notice?: "unconfirmed" | "errorRateLimited";
+      notice?: "unconfirmed" | KnownCause;
     }
   | { kind: "claiming"; offer: PublicOfferResponse }
   | {
@@ -55,9 +61,9 @@ type ClaimState =
   /** L'inscription du patient est annulée ou a déjà servi : refus définitif. */
   | { kind: "ineligible" }
   | { kind: "notFound" }
-  | { kind: "loadError"; rateLimited?: boolean }
+  | { kind: "loadError"; cause?: KnownCause }
   /** Unknown outcome: retrying reads the offer before claiming again. */
-  | { kind: "claimError"; offer: PublicOfferResponse; rateLimited?: boolean };
+  | { kind: "claimError"; offer: PublicOfferResponse; cause?: KnownCause };
 
 /**
  * Le token est propre à un patient : CLAIMED signifie que ce patient a obtenu
@@ -76,6 +82,12 @@ function fromOffer(offer: PublicOfferResponse): ClaimState {
     default:
       return { kind: "loadError" };
   }
+}
+
+function toKnownCause(error: unknown): KnownCause | undefined {
+  if (isRateLimited(error)) return "errorRateLimited";
+  if (isServiceBusy(error)) return "errorBusy";
+  return undefined;
 }
 
 function fromError(error: unknown, fallback: ClaimState): ClaimState {
@@ -137,13 +149,13 @@ export function ClaimOffer({ token }: { token: string }) {
       },
       (error: unknown) => {
         if (isStale()) return;
-        const rateLimited = isRateLimited(error);
+        const cause = toKnownCause(error);
         setState((current) =>
-          // Next reruns effects when showing the page again: a rate limit must
-          // not hide an offer that is already displayed.
-          rateLimited && current.kind === "ready"
-            ? { ...current, notice: "errorRateLimited" }
-            : fromError(error, { kind: "loadError", rateLimited }),
+          // Next reruns effects when showing the page again: a rate limit or an
+          // overload must not hide an offer that is already displayed.
+          cause && current.kind === "ready"
+            ? { ...current, notice: cause }
+            : fromError(error, { kind: "loadError", cause }),
         );
       },
     );
@@ -161,6 +173,7 @@ export function ClaimOffer({ token }: { token: string }) {
     if (claimStartedRef.current) return;
     claimStartedRef.current = true;
     setState({ kind: "claiming", offer });
+    let busy = false;
     try {
       const result = await claimOffer(token);
       if (result?.status === "CLAIMED") {
@@ -183,20 +196,28 @@ export function ClaimOffer({ token }: { token: string }) {
         setState({ kind: "ineligible" });
         return;
       }
+      // Does not prove that nothing was claimed: the offer is read again.
+      busy = isServiceBusy(error);
     }
-    await reconcile(offer);
+    await reconcile(offer, busy);
   }
 
-  /** Relit l'offre pour connaître l'issue réelle. Le verrou doit être pris. */
-  async function reconcile(offer: PublicOfferResponse) {
-    let next: ClaimState = { kind: "claimError", offer };
+  /**
+   * Relit l'offre pour connaître l'issue réelle. Le verrou doit être pris.
+   * busy: the claim was answered SERVICE_BUSY, which explains any failure left.
+   */
+  async function reconcile(offer: PublicOfferResponse, busy = false) {
+    const claimCause = busy ? "errorBusy" : undefined;
+    let next: ClaimState = { kind: "claimError", offer, cause: claimCause };
     try {
       const current = fromOffer(await getPublicOffer(token));
-      if (current.kind === "ready") next = { ...current, notice: "unconfirmed" };
-      else if (current.kind !== "loadError") next = current;
+      if (current.kind === "ready") {
+        next = { ...current, notice: claimCause ?? "unconfirmed" };
+      } else if (current.kind !== "loadError") next = current;
     } catch (error) {
       // Outcome still unknown: claim nothing, offer to try again.
-      next = { kind: "claimError", offer, rateLimited: isRateLimited(error) };
+      const cause = claimCause ?? toKnownCause(error);
+      next = { kind: "claimError", offer, cause };
     }
     if (next.kind === "ready" || next.kind === "claimError") {
       claimStartedRef.current = false;
@@ -344,8 +365,8 @@ export function ClaimOffer({ token }: { token: string }) {
             tone="error"
             title={t.claim.errorTitle}
             text={
-              view.rateLimited
-                ? t.claim.errorRateLimited
+              view.cause
+                ? t.claim[view.cause]
                 : view.kind === "loadError"
                   ? t.claim.errorLoadText
                   : t.claim.errorClaimText

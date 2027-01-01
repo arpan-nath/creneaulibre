@@ -52,27 +52,55 @@ const BASE_URL = (
 /** Délai maximal d'une requête, lecture du corps comprise. */
 const TIMEOUT_MS = 15_000;
 
+/** Longest wait accepted from Retry-After. */
+const MAX_RETRY_AFTER_SECONDS = 30;
+
+/** Wait before reading again when a busy API gives no delay. */
+export const DEFAULT_BUSY_DELAY_MS = 2_500;
+
+interface ApiErrorOptions extends ErrorOptions {
+  retryAfterSeconds?: number | null;
+}
+
 export class ApiError extends Error {
   /** Statut HTTP, ou 0 sans réponse complète (réseau, annulation, délai). */
   readonly status: number;
   readonly code: ApiErrorCode | null;
+  /** Delay asked by the API (Retry-After, 30 s at most), or null without a valid one. */
+  readonly retryAfterSeconds: number | null;
 
   constructor(
     status: number,
     code: ApiErrorCode | null,
     message: string,
-    options?: ErrorOptions,
+    options?: ApiErrorOptions,
   ) {
     super(message, options);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.retryAfterSeconds = options?.retryAfterSeconds ?? null;
   }
 }
 
 /** The request was refused before being processed: it is safe to retry. */
 export function isRateLimited(error: unknown): boolean {
   return error instanceof ApiError && error.status === 429;
+}
+
+/**
+ * The API is overloaded. Told by the code: billing answers 503 too. Unlike a
+ * rate limit, the request may have been processed: read the current state
+ * before repeating one that creates or claims something.
+ */
+export function isServiceBusy(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "SERVICE_BUSY";
+}
+
+/** How long to leave a busy API alone before reading from it again. */
+export function busyDelayMs(error: unknown): number {
+  const seconds = error instanceof ApiError ? error.retryAfterSeconds : null;
+  return seconds === null ? DEFAULT_BUSY_DELAY_MS : seconds * 1000;
 }
 
 /**
@@ -125,6 +153,13 @@ function anySignal(signals: AbortSignal[]): AbortSignal {
   return controller.signal;
 }
 
+/** Seconds only, the form that the API sends: an HTTP date gives null. */
+function parseRetryAfter(header: string | null): number | null {
+  const value = header?.trim() ?? "";
+  if (!/^\d+$/.test(value)) return null;
+  return Math.min(Number(value), MAX_RETRY_AFTER_SECONDS);
+}
+
 async function toApiError(
   response: Response,
   signal: AbortSignal,
@@ -144,7 +179,9 @@ async function toApiError(
     if (signal.aborted) throw cause;
     // Corps absent ou non JSON : on garde le message générique.
   }
-  return new ApiError(response.status, code, message);
+  return new ApiError(response.status, code, message, {
+    retryAfterSeconds: parseRetryAfter(response.headers.get("Retry-After")),
+  });
 }
 
 async function request<T>(

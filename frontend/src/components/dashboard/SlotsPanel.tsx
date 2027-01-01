@@ -85,6 +85,13 @@ interface SlotsPanelProps extends PanelProps {
   slots: SlotDto[];
   /** Change quand les offres affichées doivent être relues. */
   offersVersion: number;
+  /** A delayed read of the dashboard is coming: no polling until then. */
+  pollingPaused: boolean;
+  /** The slots shown are about to be replaced, see RefreshNotice. */
+  refreshing: boolean;
+  /** Why the slots shown may be outdated: their last read failed. */
+  refreshError: MessageKey | null;
+  onRetryRefresh: () => void;
   onSaved: (slot: SlotDto) => void;
   /** Relit les listes, dont le statut a changé côté serveur. */
   onRefresh: () => void;
@@ -96,6 +103,10 @@ export function SlotsPanel({
   services,
   slots,
   offersVersion,
+  pollingPaused,
+  refreshing,
+  refreshError,
+  onRetryRefresh,
   onError,
   onSaved,
   onRefresh,
@@ -222,7 +233,11 @@ export function SlotsPanel({
           onRefresh();
         } else {
           setCancelError(
-            message === "errorUncertain" ? "cancelUncertain" : message,
+            message === "errorUncertain"
+              ? "cancelUncertain"
+              : message === "errorBusyUncertain"
+                ? "cancelBusy"
+                : message,
           );
         }
       }
@@ -423,6 +438,9 @@ export function SlotsPanel({
                 : `${active.kind}-${active.slotId}`
           }
           busy={cancelling}
+          refreshing={refreshing}
+          refreshError={refreshError}
+          onRetryRefresh={onRetryRefresh}
           onClose={closePanel}
         >
           {active.kind === "add" && (
@@ -469,6 +487,7 @@ export function SlotsPanel({
                 slot={panelSlot}
                 serviceName={serviceName(panelSlot.serviceId)}
                 version={offersVersion}
+                paused={pollingPaused}
                 onError={onError}
               />
             </div>

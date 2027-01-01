@@ -17,6 +17,7 @@ import {
   ApiError,
   getPublicInvitation,
   isRateLimited,
+  isServiceBusy,
 } from "@/lib/api";
 import { formatDateTime } from "@/lib/datetime";
 import { signIn } from "@/lib/session";
@@ -47,7 +48,7 @@ type InvitationState =
   /** The account exists: the session is being opened. */
   | { kind: "opening" }
   /** The account exists, but its session could not be read. */
-  | { kind: "sessionError"; rateLimited: boolean };
+  | { kind: "sessionError"; message: MessageKey };
 
 const CLOSED: Record<
   ClosedKind,
@@ -95,8 +96,16 @@ function toSubmitError(error: unknown): MessageKey {
   if (error.code === "EMAIL_ALREADY_EXISTS") return "errorEmailTaken";
   if (error.status === 400) return "errorInvalid";
   // The account may exist: trying again then answers INVITATION_ALREADY_USED.
+  if (isServiceBusy(error)) return "errorBusy";
   if (isUncertain(error)) return "errorUncertain";
   return "errorGeneric";
+}
+
+/** For a read, which changes nothing. */
+function toReadError(error: unknown, fallback: MessageKey): MessageKey {
+  if (isRateLimited(error)) return "errorRateLimited";
+  if (isServiceBusy(error)) return "errorBusy";
+  return fallback;
 }
 
 export function AcceptInvitation({ token }: { token: string }) {
@@ -132,7 +141,7 @@ export function AcceptInvitation({ token }: { token: string }) {
         setState(
           toClosedState(error) ?? {
             kind: "loadError",
-            message: isRateLimited(error) ? "errorRateLimited" : "errorLoad",
+            message: toReadError(error, "errorLoad"),
           },
         );
       },
@@ -152,7 +161,10 @@ export function AcceptInvitation({ token }: { token: string }) {
       await signIn();
       if (shownRef.current) router.replace("/dashboard");
     } catch (error) {
-      setState({ kind: "sessionError", rateLimited: isRateLimited(error) });
+      setState({
+        kind: "sessionError",
+        message: toReadError(error, "sessionText"),
+      });
     }
   }
 
@@ -229,7 +241,7 @@ export function AcceptInvitation({ token }: { token: string }) {
           <StatusPanel
             tone="success"
             title={i.sessionTitle}
-            text={state.rateLimited ? i.errorRateLimited : i.sessionText}
+            text={i[state.message]}
           >
             <div className="mt-6 flex flex-col gap-3">
               <button
