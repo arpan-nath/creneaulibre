@@ -17,6 +17,40 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 
 ## Entries
 
+## 2026-12-31 — An opt-out and a message to the same contact go one after the other
+
+- Question: the gate read the consent, ended its transaction, then recorded the SMS dispatch in another one. A `STOP` committed in between was missed, and the SMS left after it. How to close that window?
+- Options:
+  - A / read the consent again after the dispatch, without a lock. A `STOP` in progress, written but not committed, is still missed.
+  - B / check the consent and record the dispatch in one transaction, under the locks that the `STOP` takes. They are released just before the call to the provider: a `STOP` committed in between is still followed by the SMS.
+  - C / keep these locks until the provider has answered.
+- Choice: C (`ContactOptOuts#withoutConcurrentOptOut`). B was written first, and refused: no message may leave after an opt-out that is committed.
+- **Why no window is left**, as long as the connection that holds the locks is alive: the sending and the opt-out lock the same rows, the entries of the contact, with `SELECT ... FOR UPDATE`. The sending holds them from before the check until the provider has answered, or the call has failed. Only two orders are possible:
+  - the opt-out first: the sending waits for its commit, then reads it (`READ COMMITTED`, after the lock), and nothing is sent;
+  - the sending first: the opt-out can only be committed once the call is over. It comes after the message.
+  - An entry of the same contact created meanwhile changes nothing: both still need the earlier entries, and the check looks at all the entries of the contact.
+- **Emails had the same window**. Same fix, with the entries of the email in the clinic.
+- **What this does not cover**:
+  - The locks live as long as their database connection. If it is lost between the check and the call (restart or failover of MySQL, network cut), MySQL releases them without the application knowing. An opt-out could then be committed just before the message leaves. No lock of the database can exclude it.
+  - "Leaves" means handed over to the provider. An SMS that Twilio accepted before the `STOP`, or may have received before a timeout, can reach the phone after it. For the keywords that Twilio handles itself, its own block also applies (`21610`).
+- **The cost: an opt-out waits for the call**, and so at most for its timeouts, `connect-timeout` and `read-timeout` (2 s and 5 s by default; the second one also cuts an answer that never ends). The same goes for the other transactions that lock these entries: a claim, a cancellation, the expiration. Messages to the same contact go one after the other, including the SMS and the email of one offer. If several are ahead, the opt-out waits for each of them. MySQL gives up after 50 s (`innodb_lock_wait_timeout`), and the opt-out is then tried again, 5 times in all.
+- **The dispatch in two steps**: its `INSERT` checks a foreign key, which needs a lock on the entry. Made from another connection while the entry is locked, it waits for its own sending, until the lock wait timeout. Measured on MySQL 9.7.4; H2 does not wait, and hides it. So:
+  - before the locks, the row is inserted with `sent_at` in the year 9999: a `STOP` ignores it;
+  - under the locks, after the check, `sent_at` takes its real value, committed before the call: a restart during the call does not lose it. This `UPDATE` checks no foreign key. Right after the call, still under the locks, the row is deleted if the SMS certainly did not leave.
+  - A `STOP` that arrives while an SMS waits for its turn is therefore not attributed to its clinic. A restart before the second step leaves a row that nobody reads, deleted with its entry.
+  - The last SMS is now the one with the latest `sent_at`, then the highest id. If two clinics write to the same phone within the same second, in the reverse order of their ids, the `STOP` is attributed to the first one.
+- **`21610` is recorded after the release** (`NotificationSender#send` with `afterRelease`): during the call, it would wait for its own caller. It was the only access to these entries from a sender.
+- **No deadlock between the locks**: the common order is slots, offers, entries by increasing id. The sending only locks entries, by increasing id, in a single query, and holds nothing before them. If the database gives up anyway, nothing is sent and the outbox tries again (`CONSENT_NOT_READ`).
+- **No deadlock between the locks and the connections**: opt-outs and claims that wait for a sending can hold the whole pool. The sending must therefore not need a connection of this pool once it has its locks.
+  - The consent is read in the transaction that holds the locks.
+  - The dispatch is updated through a small pool of its own (`DispatchConnections`, 2 connections), which only runs short statements that wait for nobody.
+- **Connections**: each of the 8 threads of the executor keeps one during its call. The pool goes from 10 (default of HikariCP) to 18, so that a slow provider still leaves 10 to the requests. With `DispatchConnections`, an instance uses 20 at most. MySQL accepts 151 by default.
+- **Dispatches**: a new one no longer deletes the older ones. With two SMS for the same entry that overlapped, both failing, the SMS that the patient had received was forgotten, and the `STOP` attributed to nobody. A failure now deletes its own dispatch only, by id. The older ones are deleted once an SMS has left, or may have.
+- **Code of the refusal**: an opt-out found through another entry gives `OPTED_OUT` only if the clinic may know it, otherwise `SMS_UNAVAILABLE`.
+- **Consent before expiration**: an expired offer of a patient who opted out, or without consent, is `CANCELLED`, without the alert `OFFER_EXPIRED`.
+- **Retry job**: a message that waits in the queue of the executor has no claim yet, so each run submitted it again. The job now skips the ids found in that queue, and reads more rows so that they do not hide the next ones. The claims already hide the messages being sent. A set of ids kept aside was tried first: `NotificationRetryTest#aMessageThatNeverLeftIsSentByTheJob` failed, because a lost task left its id there forever.
+- Proof: `OptOutRaceTest` (among others `#anOptOutCannotBeCommittedBetweenTheCheckAndTheEndOfTheCall`, `#optOutsThatTakeAllTheConnectionsDoNotBlockTheMessageTheyWaitFor`), `DeliveryClassificationTest#anAnswerThatNeverEndsIsCutAtTheTimeout`, `NotificationDispatchTest#anOptOutOfAnotherEntryIsOnlyNamedInItsClinic`, `#anExpiredOfferOfAnUnsubscribedPatientIsCancelled`, `NotificationRetryJobTest`; whole suite: 1800 tests, 0 failures, 0 skipped, on H2 and on MySQL 9.7.4 (not run locally on MySQL 8). Bugs planted on purpose, all caught: locks removed, locks released just before the call, `21610` recorded during the call, dispatches updated through the pool of the application, reserved dispatch counted by a `STOP`.
+
 ## 2026-12-31 — Loop 2: send retries and ops alerts
 
 - Question: a message was attempted once, from memory. A failure of a provider, or a restart, lost it, and only a log said so. How to send it again without sending it twice?
@@ -59,7 +93,7 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 
 No attempt is planned at or after the end of the offer or the start of the slot: the message is then `FAILED`. These values come from reasoning, not from a measurement of real failures.
 
-**What the lease covers.** At startup, it is only compared with the connect and read timeouts. Waiting for a database connection, reading the offer and the consent, recording the SMS, or a pause of the JVM can also take time, without a limit that could be added up. A longer lease would delay the recovery after a restart, and would still prove nothing. What prevents a duplicate is not the lease, but the state of the row:
+**What the lease covers.** At startup, it is only compared with the connect and read timeouts. Waiting for a database connection or for another message to the same patient, reading the offer and the consent, recording the SMS, or a pause of the JVM can also take time, without a limit that could be added up. A longer lease would delay the recovery after a restart, and would still prove nothing. What prevents a duplicate is not the lease, but the state of the row:
 
 - taken over before the message is handed over: the first worker no longer owns the claim (`claimed_until` changed), and sends nothing;
 - taken over after it (`SEND_STARTED`): the second worker gives up (`SEND_INTERRUPTED_AMBIGUOUS`), or sends again only what the provider deduplicates;
@@ -70,7 +104,7 @@ The price of a lease that ends too early is therefore a failure reported for a m
 ### When it fails for good
 
 - The row becomes `FAILED`, and an ERROR `NOTIFICATION_DELIVERY_FAILED` gives the ids, the channel, the number of attempts and a code of the application. Never a text of the provider.
-- **An offer that expires before its message left** is a failure too (`OFFER_EXPIRED`), whether an attempt was made or not: nobody told the patient. It applies to each channel, even if the other one was sent. It stays `CANCELLED`, without an alert, if the message had become useless: the slot is claimed, has started or is no longer open, or the patient left the waitlist. If the next attempt would come after the end of the offer, the message fails at once, with the code of its last answer.
+- **An offer that expires before its message left** is a failure too (`OFFER_EXPIRED`), whether an attempt was made or not: nobody told the patient. It applies to each channel, even if the other one was sent. It stays `CANCELLED`, without an alert, if the message had become useless: the slot is claimed, has started or is no longer open, the patient left the waitlist, or opted out. If the next attempt would come after the end of the offer, the message fails at once, with the code of its last answer.
 - With `OPS_ALERT_EMAIL_ENABLED=true` (off by default), each of the `ADMIN_EMAILS` receives one email per 15 minutes at most, through Resend, with counts by channel and code. They are separate emails: nobody sees the addresses of the others.
 - A failed alert is logged (`OPS_ALERT_NOT_SENT`) and never causes another one. Its counts are kept for that administrator, and added to those of the next window. If Resend had accepted it without answering, the same failures are reported twice: better than never.
 - 21610 is logged as a failure but not alerted: the patient chose it, and there is nothing to repair.
@@ -81,9 +115,10 @@ The price of a lease that ends too early is therefore a failure reported for a m
 - Question: `sms_dispatches` tells which clinic sent the last SMS before a `STOP`. Written before each attempt, it also counted the SMS that never left: a clinic could be told that a patient opted out, although the patient was answering another one.
 - Options: A / record after the provider accepted. B / record before, and undo if the SMS did not leave.
 - Choice: B. With A, a `STOP` received before the answer of Twilio, or a restart in between, would be attributed to an earlier clinic, or to none.
-- Undone after a failure that is certain: no connection, 429, refusal, no provider. The previous SMS of the same patient is kept meanwhile, and counts again.
+- Undone after a failure that is certain: no connection, 429, refusal, no provider. The earlier SMS of the same patient are kept meanwhile, and count again.
 - Kept after an ambiguous answer: the SMS may have been delivered, and is then the most likely origin of the `STOP`.
-- Limits: a `STOP` that answers an earlier SMS, received during the few seconds of a call that then fails, is attributed to the clinic of that call. If the database refuses to undo, the error is logged, and the record stays until the next SMS.
+- A `STOP` received during a call waits for its end (see "An opt-out and a message to the same contact go one after the other"): if the call fails, it is attributed to the clinic of the earlier SMS.
+- Limits: a `STOP` that answers an earlier SMS, received during a call that succeeds, is attributed to the clinic of that call. If the database refuses to undo, the error is logged, and the record stays until the next SMS.
 - Without any provider (log fallback), no SMS leaves: a `STOP` is attributed to nobody, and every clinic sees `UNAVAILABLE`.
 - Tests: `ConsentNotificationGuardTest#aStopIsNotAttributedToAClinicWhoseSmsFailed`, `#aStopIsAttributedToTheClinicWhoseSmsMayHaveBeenDelivered`, `#aFailedSmsLeavesTheEarlierOneOfTheSameClinic`, `#aStopReceivedDuringTheCallIsAttributedToItsClinic`.
 
@@ -226,7 +261,7 @@ This procedure requires Arpan's approval. Nothing in it is executed by the pull 
 
 ## 2026-12-31 — An SMS opt-out is not revealed to another clinic: `UNAVAILABLE`
 - The Twilio number is shared, so an incoming reply does not tell which clinic the patient answers. The opt-out is attributed deterministically:
-  - **`STOP`** (and the other opt-out keywords, and `OptOutType=STOP`): to the clinic that handed the most recent SMS to that number to a provider before the `STOP`. `ConsentGatedNotificationSender` records each such SMS in `sms_dispatches`, except those that certainly did not leave (see "Which clinic a STOP answers"), whose auto-increment id orders them even within the same second. V8 backfills earlier offers of real clinics to patients who chose SMS. Demo clinics never send SMS and are ignored.
+  - **`STOP`** (and the other opt-out keywords, and `OptOutType=STOP`): to the clinic that handed the most recent SMS to that number to a provider before the `STOP`. `ConsentGatedNotificationSender` records each such SMS in `sms_dispatches`, except those that certainly did not leave (see "Which clinic a STOP answers"), ordered by the time they were handed over, then by id. V8 backfills earlier offers of real clinics to patients who chose SMS. Demo clinics never send SMS and are ignored.
   - **`21610`**: to the clinic whose SMS Twilio refused.
   - **No clinic can be determined**: every clinic sees `UNAVAILABLE`. This is the most protective choice for the patient: no clinic is told that the patient opted out, and no SMS is sent.
   - A repeated `STOP` or `21610` while the number is already opted out keeps the original attribution.

@@ -1,6 +1,7 @@
 package com.creneaulibre.backend.notification;
 
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
+import java.util.function.Consumer;
 
 /** Choisit l'expéditeur selon le canal. */
 class RoutingNotificationSender implements NotificationSender {
@@ -16,6 +17,11 @@ class RoutingNotificationSender implements NotificationSender {
     @Override
     public DeliveryResult send(OfferNotification notification) {
         return senderOf(notification.channel()).send(notification);
+    }
+
+    @Override
+    public DeliveryResult send(OfferNotification notification, Consumer<Runnable> afterRelease) {
+        return senderOf(notification.channel()).send(notification, afterRelease);
     }
 
     @Override

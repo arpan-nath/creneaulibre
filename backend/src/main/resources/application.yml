@@ -11,6 +11,10 @@ spring:
     url: ${DB_URL:jdbc:mysql://localhost:3306/creneaulibre?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
     username: ${DB_USERNAME:creneaulibre}
     password: ${DB_PASSWORD:creneaulibre}
+    hikari:
+      # The 10 of HikariCP by default for the requests, and one for each of the 8 threads that send the notifications:
+      # each keeps its own during the call to the provider (docs/decisions.md). DispatchConnections adds 2 more.
+      maximum-pool-size: 18
   jpa:
     open-in-view: false
     hibernate:

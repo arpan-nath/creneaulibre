@@ -659,15 +659,19 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         TwoClinics clinics = twoClinicsOfMarie();
         gate.send(notification(Channel.SMS, clinics.betaEntry(), phone(1)));
         List<Exception> errors = new CopyOnWriteArrayList<>();
-        duringTheSms = () -> {
+        // A request of its own, as in production: it waits for the end of the call, which must not wait for it.
+        Thread patient = new Thread(() -> {
             try {
                 stop(phone(1));
             } catch (Exception e) {
                 errors.add(e);
             }
-        };
+        });
+        duringTheSms = patient::start;
         gate.send(notification(Channel.SMS, clinics.alphaEntry(), phone(1)));
+        patient.join(20_000);
 
+        assertThat(patient.isAlive()).isFalse();
         assertThat(errors).isEmpty();
         assertSmsStatuses(clinics, "OPTED_OUT", "UNAVAILABLE");
     }

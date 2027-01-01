@@ -19,9 +19,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationContext;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.task.SyncTaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.util.StringUtils;
@@ -51,6 +53,18 @@ class NotificationExecutorTest {
 
         assertThat(output).contains("Envoi SMS abandonné", "IllegalStateException", "Caused by: ", "\tat ")
                 .doesNotContain("Marie", "+15145550199", "/claim/abc");
+    }
+
+    /**
+     * Each thread keeps a connection during the call to the provider: with a slow one, the requests must still have the
+     * 10 that HikariCP gives by default.
+     */
+    @Test
+    void theSendingsLeaveEnoughConnectionsToTheRequests() throws Exception {
+        Object size = new YamlPropertySourceLoader().load("application", new ClassPathResource("application.yml"))
+                .getFirst().getProperty("spring.datasource.hikari.maximum-pool-size");
+
+        assertThat((Integer) size).isGreaterThanOrEqualTo(NotificationConfig.MAX_POOL_SIZE + 10);
     }
 
     @Test

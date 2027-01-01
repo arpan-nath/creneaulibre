@@ -2,6 +2,7 @@ package com.creneaulibre.backend.notification;
 
 import static com.creneaulibre.backend.FixedClockConfig.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -10,14 +11,19 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import com.creneaulibre.backend.IntegrationTest;
 import com.creneaulibre.backend.MutableClock;
 import com.creneaulibre.backend.TestData;
+import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.NotifyChannel;
 import com.creneaulibre.backend.domain.OfferStatus;
+import com.creneaulibre.backend.domain.Service;
 import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.SlotStatus;
+import com.creneaulibre.backend.domain.WaitlistEntry;
 import com.creneaulibre.backend.notification.DeliveryResult.Outcome;
 import com.creneaulibre.backend.notification.NotificationOutbox.Claim;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
+import com.creneaulibre.backend.repository.ClinicRepository;
+import com.creneaulibre.backend.repository.ServiceRepository;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import com.creneaulibre.backend.service.PublicLinks;
@@ -27,7 +33,9 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -108,6 +116,12 @@ class NotificationDispatchTest {
 
     @Autowired
     private WaitlistEntryRepository entries;
+
+    @Autowired
+    private ClinicRepository clinics;
+
+    @Autowired
+    private ServiceRepository services;
 
     @Autowired
     private SlotOfferRepository offers;
@@ -193,18 +207,24 @@ class NotificationDispatchTest {
      */
     @ParameterizedTest
     @CsvSource({"false, 1, FAILED, SEND_INTERRUPTED_AMBIGUOUS", "true, 2, SENT,"})
-    void aLeaseThatEndsTooEarlyCausesNoDuplicate(boolean deduplicates, int requests, String status, String code) {
+    void aLeaseThatEndsTooEarlyCausesNoDuplicate(boolean deduplicates, int requests, String status, String code)
+            throws Exception {
         NotificationDispatchTest.deduplicates = deduplicates;
         long id = message(Channel.SMS);
+        AtomicReference<CompletableFuture<Void>> secondWorker = new AtomicReference<>();
         provider = notification -> {
             if (RECEIVED.size() == 1) {
                 CLOCK.advance(LEASE.plusSeconds(1));
-                dispatcher.dispatch(id);
+                // In its own thread, as in the application: to send again, it waits for the end of this call.
+                secondWorker.set(CompletableFuture.runAsync(() -> dispatcher.dispatch(id)));
+                await().atMost(Duration.ofSeconds(20)).until(() -> (int) row(id).get("attempt_count") == 2
+                        || secondWorker.get().isDone());
             }
             return DeliveryResult.sent();
         };
 
         dispatcher.dispatch(id);
+        secondWorker.get().get(20, TimeUnit.SECONDS);
 
         assertThat(RECEIVED).hasSize(requests).extracting(OfferNotification::idempotencyKey)
                 .containsOnly(RECEIVED.getFirst().idempotencyKey()).doesNotContainNull();
@@ -366,6 +386,54 @@ class NotificationDispatchTest {
     void anOptOutFromAnotherClinicHasItsOwnCode(boolean hidden, String code, CapturedOutput output) {
         long id = message(Channel.SMS);
         jdbc.update("UPDATE waitlist_entries SET sms_opted_out_at = created_at, sms_opt_out_hidden = ?", hidden);
+
+        dispatcher.dispatch(id);
+
+        assertThat(RECEIVED).isEmpty();
+        assertRow(id, "CANCELLED", 0, code);
+        assertThat(output).contains("NOTIFICATION_CANCELLED").doesNotContain("NOTIFICATION_DELIVERY_FAILED");
+        verify(alerts, never()).recordFailure(any(), any());
+    }
+
+    /** The entry of the message has no opt-out of its own: it comes from another entry of the same phone. */
+    @ParameterizedTest
+    @CsvSource({"true, false, SMS_UNAVAILABLE", "true, true, SMS_UNAVAILABLE", "false, true, SMS_UNAVAILABLE",
+            "false, false, OPTED_OUT"})
+    void anOptOutOfAnotherEntryIsOnlyNamedInItsClinic(boolean otherClinic, boolean hidden, String code) {
+        long id = message(Channel.SMS);
+        WaitlistEntry own = entries.findAll().getFirst();
+        Clinic clinic = own.getClinic();
+        Service service = own.getService();
+        if (otherClinic) {
+            clinic = clinics.save(new Clinic("Clinique Laurier", "laurier", "admin@laurier.ca"));
+            service = services.save(new Service(clinic, "Nettoyage dentaire", 30));
+        }
+        WaitlistEntry other = TestData.consentingEntry(
+                clinic, service, "Marie", "marie@example.com", "(514) 555-0101", NotifyChannel.BOTH, NOW);
+        other.optOutSms(NOW, hidden);
+        entries.save(other);
+
+        dispatcher.dispatch(id);
+
+        assertThat(RECEIVED).isEmpty();
+        assertRow(id, "CANCELLED", 0, code);
+        verify(alerts, never()).recordFailure(any(), any());
+    }
+
+    /** Nobody was to tell this patient anything any more: the end of the offer is not a failure. */
+    @ParameterizedTest
+    @CsvSource({"SMS, PENDING, sms_opted_out_at = created_at, OPTED_OUT",
+            "SMS, EXPIRED, sms_opted_out_at = created_at, OPTED_OUT",
+            "SMS, PENDING, sms_consent_at = NULL, CONSENT_MISSING",
+            "EMAIL, PENDING, email_unsubscribed_at = created_at, OPTED_OUT",
+            "EMAIL, EXPIRED, email_unsubscribed_at = created_at, OPTED_OUT",
+            "EMAIL, PENDING, email_consent_at = NULL, CONSENT_MISSING"})
+    void anExpiredOfferOfAnUnsubscribedPatientIsCancelled(Channel channel, OfferStatus offer, String change,
+            String code, CapturedOutput output) {
+        long id = message(channel);
+        jdbc.update("UPDATE waitlist_entries SET " + change);
+        jdbc.update("UPDATE slot_offers SET status = ?", offer.name());
+        CLOCK.set(OFFER_END);
 
         dispatcher.dispatch(id);
 

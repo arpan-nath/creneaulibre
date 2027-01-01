@@ -25,7 +25,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -33,6 +36,7 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -50,17 +54,25 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 public class ContactOptOuts {
 
+    private static final Logger log = LoggerFactory.getLogger(ContactOptOuts.class);
+
     private static final int MAX_ATTEMPTS = 5;
+
+    /** sent_at of an SMS that was not handed to the provider yet: after any STOP, which therefore cannot answer it. */
+    private static final LocalDateTime NOT_SENT = LocalDateTime.of(9999, 1, 1, 0, 0);
 
     private final WaitlistEntryRepository entries;
     private final AuditService audit;
     private final Clock clock;
     private final TransactionTemplate newTransaction;
+    private final PlatformTransactionManager transactionManager;
+    private final DispatchConnections dispatchConnections;
     private final JdbcTemplate jdbc;
     private final NamedParameterJdbcTemplate namedJdbc;
 
     public ContactOptOuts(WaitlistEntryRepository entries, AuditService audit, Clock clock,
-            PlatformTransactionManager transactionManager, JdbcTemplate jdbc) {
+            PlatformTransactionManager transactionManager, JdbcTemplate jdbc,
+            DispatchConnections dispatchConnections) {
         this.jdbc = jdbc;
         this.namedJdbc = new NamedParameterJdbcTemplate(jdbc);
         this.entries = entries;
@@ -69,6 +81,49 @@ public class ContactOptOuts {
         this.newTransaction = new TransactionTemplate(transactionManager);
         this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.newTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.transactionManager = transactionManager;
+        this.dispatchConnections = dispatchConnections;
+    }
+
+    /**
+     * Runs a sending, from the check of the consent to the answer of the provider, while no opt-out of this contact can
+     * be committed. Either the opt-out is committed before, and the check sees it, or it waits for the end of the work.
+     *
+     * <p>Both lock the same rows, in the same order: the entries of the contact, by increasing id, like the claims and
+     * the cancellations. Nothing else is locked before them here, neither a slot nor an offer, so no deadlock is added. An
+     * entry created meanwhile is not locked, but the earlier ones are, and the opt-out needs them too.
+     *
+     * <p>The locks belong to a transaction that only reads, and is always rolled back. The work reads in it, and so needs
+     * no other connection of the pool: the transactions that wait for these locks could hold them all. For the same
+     * reason, what the work commits goes through {@link DispatchConnections}. The work must never lock these entries from
+     * another connection, for example by opting out: it would wait for itself, which no database detects.
+     *
+     * @param entryId always locked, even if the contact is not the one of the entry
+     */
+    public <T> T withoutConcurrentOptOut(ContactChannel channel, Long entryId, String contact, Supplier<T> work) {
+        // Before the transaction, and without loading any entry: their state must only be read once they are locked.
+        Set<Long> ids = new TreeSet<>(Set.of(entryId));
+        switch (channel) {
+            case SMS -> ids.addAll(idsOfPhone(contact));
+            case EMAIL -> entries.findClinicId(entryId).ifPresent(
+                    clinicId -> ids.addAll(idsOfEmail(clinicId, contact)));
+        }
+        TransactionStatus locks = transactionManager.getTransaction(newTransaction);
+        try {
+            entries.findAllByIdForUpdate(ids);
+            return work.get();
+        } finally {
+            release(locks);
+        }
+    }
+
+    private void release(TransactionStatus locks) {
+        try {
+            transactionManager.rollback(locks);
+        } catch (RuntimeException e) {
+            // The connection is lost, and its locks with it. What became of the message matters more.
+            log.warn("Transaction of a sending not rolled back: {}", e.getClass().getSimpleName());
+        }
     }
 
     /**
@@ -177,35 +232,57 @@ public class ContactOptOuts {
     }
 
     /**
-     * Remembers an SMS that the gate lets through, right before it is handed to the provider. The previous one of the
-     * entry is kept, since {@link #undoSmsDispatch} may be called; the older ones are useless.
+     * Prepares the record of an SMS, before {@link #withoutConcurrentOptOut}: because of its foreign key, an INSERT needs
+     * a lock on the entry, and MySQL would make it wait for the locks of the sending itself. A STOP ignores the row until
+     * {@link #recordSmsDispatch}.
      *
-     * @return the id of the dispatch
+     * @return the id of the dispatch; null if the entry does not exist
      */
-    public long recordSmsDispatch(Long entryId) {
-        return newTransaction.execute(status -> {
-            Long previous = jdbc.queryForObject(
-                    "SELECT MAX(id) FROM sms_dispatches WHERE waitlist_entry_id = ?", Long.class, entryId);
-            if (previous != null) {
-                jdbc.update("DELETE FROM sms_dispatches WHERE waitlist_entry_id = ? AND id < ?", entryId, previous);
-            }
-            GeneratedKeyHolder key = new GeneratedKeyHolder();
-            LocalDateTime now = LocalDateTime.ofInstant(clock.instant().truncatedTo(ChronoUnit.SECONDS), ZoneOffset.UTC);
-            jdbc.update(connection -> {
-                PreparedStatement insert = connection.prepareStatement(
-                        "INSERT INTO sms_dispatches (waitlist_entry_id, sent_at) VALUES (?, ?)", new String[] {"id"});
-                insert.setLong(1, entryId);
-                insert.setObject(2, now);
-                return insert;
-            }, key);
-            return key.getKey().longValue();
-        });
+    public Long reserveSmsDispatch(Long entryId) {
+        GeneratedKeyHolder key = new GeneratedKeyHolder();
+        jdbc.update(connection -> {
+            PreparedStatement insert = connection.prepareStatement("INSERT INTO sms_dispatches "
+                    + "(waitlist_entry_id, sent_at) SELECT id, ? FROM waitlist_entries WHERE id = ?", new String[] {"id"});
+            insert.setObject(1, NOT_SENT);
+            insert.setLong(2, entryId);
+            return insert;
+        }, key);
+        return key.getKeyList().isEmpty() ? null : key.getKey().longValue();
     }
 
-    /** Forgets an SMS that certainly did not leave: a STOP then answers the one before it. */
+    /**
+     * Records an SMS that the gate lets through, right before it is handed to the provider. To be called in
+     * {@link #withoutConcurrentOptOut}. Committed on return: the application may stop during the call. The earlier ones
+     * are kept, since nobody knows yet whether this one will leave.
+     */
+    public void recordSmsDispatch(Long dispatchId) {
+        int recorded = changeDispatches("UPDATE sms_dispatches SET sent_at = ? WHERE id = ?",
+                inSeconds(clock.instant()), dispatchId);
+        if (recorded != 1) {
+            throw new IllegalStateException("No dispatch to record");
+        }
+    }
+
+    /** Forgets an SMS that certainly did not leave, and no other: a STOP then answers the one before it. */
     public void undoSmsDispatch(long dispatchId) {
-        newTransaction.executeWithoutResult(
-                status -> jdbc.update("DELETE FROM sms_dispatches WHERE id = ?", dispatchId));
+        changeDispatches("DELETE FROM sms_dispatches WHERE id = ?", dispatchId);
+    }
+
+    /**
+     * Forgets the other SMS sent to this entry, once one left or may have: a STOP can no longer answer them. To be called
+     * in {@link #withoutConcurrentOptOut}, so that they are all earlier. Those not sent yet are kept.
+     */
+    public void forgetEarlierSmsDispatches(Long entryId, long dispatchId) {
+        changeDispatches("DELETE FROM sms_dispatches WHERE waitlist_entry_id = ? AND id <> ? AND sent_at < ?",
+                entryId, dispatchId, NOT_SENT);
+    }
+
+    private int changeDispatches(String sql, Object... values) {
+        return retried(() -> dispatchConnections.update(sql, values));
+    }
+
+    private static LocalDateTime inSeconds(Instant instant) {
+        return LocalDateTime.ofInstant(instant.truncatedTo(ChronoUnit.SECONDS), ZoneOffset.UTC);
     }
 
     /**
@@ -248,9 +325,8 @@ public class ContactOptOuts {
                         JOIN waitlist_entries e ON e.id = d.waitlist_entry_id
                         JOIN clinics c ON c.id = e.clinic_id
                         WHERE e.id IN (:ids) AND c.is_demo = FALSE AND d.sent_at <= :now
-                        ORDER BY d.id DESC
-                        """, Map.of("ids", ids,
-                        "now", LocalDateTime.ofInstant(now.truncatedTo(ChronoUnit.SECONDS), ZoneOffset.UTC)));
+                        ORDER BY d.sent_at DESC, d.id DESC
+                        """, Map.of("ids", ids, "now", inSeconds(now)));
                 if (!last.isEmpty()) {
                     attributed.add(((Number) last.get(0).get("clinic_id")).longValue());
                 }
@@ -303,10 +379,14 @@ public class ContactOptOuts {
                 Map.of("source", source, "channel", channel));
     }
 
-    private int inNewTransaction(java.util.function.Supplier<Integer> work) {
+    private int inNewTransaction(Supplier<Integer> work) {
+        return retried(() -> newTransaction.execute(status -> work.get()));
+    }
+
+    private static int retried(Supplier<Integer> work) {
         for (int attempt = 1; ; attempt++) {
             try {
-                return newTransaction.execute(status -> work.get());
+                return work.get();
             } catch (ConcurrencyFailureException e) {
                 if (attempt == MAX_ATTEMPTS) {
                     throw e;
@@ -319,11 +399,7 @@ public class ContactOptOuts {
     public void unsubscribeEmailOf(Long entryId, Long clinicId, String email) {
         Instant now = clock.instant();
         Set<Long> ids = new TreeSet<>(Set.of(entryId));
-        String normalized = ContactNormalizer.email(email);
-        if (normalized != null) {
-            matching(ContactChannel.EMAIL, normalized, entries.findEmails(clinicId, normalized))
-                    .forEach(found -> ids.add(found.id()));
-        }
+        ids.addAll(idsOfEmail(clinicId, email));
         update(ids, entry -> entry.optOut(ContactChannel.EMAIL, now),
                 AuditAction.WAITLIST_EMAIL_UNSUBSCRIBED, ContactChannel.EMAIL, OptOutSource.PUBLIC_UNSUBSCRIBE);
     }
@@ -341,6 +417,16 @@ public class ContactOptOuts {
         String normalized = ContactNormalizer.phone(phone);
         if (normalized != null) {
             matching(ContactChannel.SMS, normalized, entries.findPhones(digitsOf(normalized)))
+                    .forEach(found -> ids.add(found.id()));
+        }
+        return ids;
+    }
+
+    private Set<Long> idsOfEmail(Long clinicId, String email) {
+        Set<Long> ids = new TreeSet<>();
+        String normalized = ContactNormalizer.email(email);
+        if (normalized != null) {
+            matching(ContactChannel.EMAIL, normalized, entries.findEmails(clinicId, normalized))
                     .forEach(found -> ids.add(found.id()));
         }
         return ids;

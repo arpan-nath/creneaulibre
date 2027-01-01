@@ -34,7 +34,7 @@ public class NotificationDispatcher {
     private static final String TWILIO_OPTED_OUT = "TWILIO_21610";
 
     /**
-     * @param notification null if it must not be sent
+     * @param notification null if it is no longer wanted
      * @param refusal why it is no longer wanted, as a code; otherwise null
      * @param expired still wanted, but the offer ended before the message could leave
      * @param deadline the message is useless from then on
@@ -43,10 +43,6 @@ public class NotificationDispatcher {
 
         static Plan refused(String code) {
             return new Plan(null, code, false, null);
-        }
-
-        static Plan tooLate() {
-            return new Plan(null, null, true, null);
         }
     }
 
@@ -63,8 +59,8 @@ public class NotificationDispatcher {
     NotificationDispatcher(NotificationOutbox outbox, SlotOfferRepository offers, PublicLinks links,
             ConsentGatedNotificationSender gate, RetryProperties retry, NotificationProperties notifications,
             RetryBackoff backoff, OpsAlertService alerts, Clock clock, PlatformTransactionManager transactionManager) {
-        // Nothing else is covered: waiting for a database connection, reading the offer and the consent, recording the
-        // SMS, or a pause of the JVM. If the lease ends because of them, no message is received twice. Before start(),
+        // Nothing else is covered: waiting for a database connection or for another message to the same patient, reading
+        // the offer and the consent, recording the SMS, or a pause of the JVM. If the lease ends because of them, no message is received twice. Before start(),
         // the claim is lost and nothing is sent. After it, the next worker finds SEND_STARTED: it gives up, or sends
         // again only what the provider deduplicates. The price is a false AMBIGUOUS failure (docs/decisions.md).
         if (retry.claimLease().compareTo(notifications.connectTimeout().plus(notifications.readTimeout())) <= 0) {
@@ -105,13 +101,16 @@ public class NotificationDispatcher {
             return;
         }
         Plan plan = freshRead.execute(status -> plan(claim));
-        if (plan.expired()) {
-            // Nobody told the patient in time, whatever the reason: not a silent cancellation.
-            fail(claim, claim.attempts(), DeliveryResult.permanent("OFFER_EXPIRED"));
-            return;
-        }
         if (plan.refusal() != null) {
             cancel(claim, plan.refusal());
+            return;
+        }
+        if (plan.expired()) {
+            // First the consent: nobody was to tell anything to a patient who opted out.
+            gate.refusalOf(plan.notification()).ifPresentOrElse(
+                    refusal -> cancel(claim, refusal),
+                    // Nobody told the patient in time, whatever the reason: not a silent cancellation.
+                    () -> fail(claim, claim.attempts(), DeliveryResult.permanent("OFFER_EXPIRED")));
             return;
         }
         if (!outbox.start(claim, clock.instant())) {
@@ -146,14 +145,11 @@ public class NotificationDispatcher {
         if (slot.hasStartedAt(now)) {
             return Plan.refused("SLOT_STARTED");
         }
-        if (expired) {
-            return Plan.tooLate();
-        }
         // The creation date as well, in case the ids start again from 1 in a new database with the same Resend account.
         String key = "outbox-" + claim.id() + "-" + claim.createdAt().getEpochSecond();
         Instant deadline = slot.getStartsAt().isBefore(offer.getExpiresAt())
                 ? slot.getStartsAt() : offer.getExpiresAt();
-        return new Plan(OfferNotification.of(claim.channel(), offer, links, key), null, false, deadline);
+        return new Plan(OfferNotification.of(claim.channel(), offer, links, key), null, expired, deadline);
     }
 
     private DeliveryResult send(Claim claim, OfferNotification notification) {

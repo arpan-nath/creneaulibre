@@ -35,7 +35,7 @@ MySQL 8, required for anything that touches locks, transactions, queries or migr
 
 Without a local MySQL 8, rely on the CI job `backend-mysql` and say so in the PR.
 
-Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports of the **whole suite**. The script fails if they are missing or empty, if a test was skipped, or if there are fewer than 1600 tests:
+Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports of the **whole suite**. The script fails if they are missing or empty, if a test was skipped, or if there are fewer than 1750 tests:
 
 ```bash
 ./scripts/check-no-skipped-tests.sh surefire
@@ -59,9 +59,9 @@ Defined in `.github/workflows/ci.yml`:
 | Job | Name in GitHub | Proves |
 | --- | --- | --- |
 | `guards` | Guards (No Disabled Tests) | no test is disabled, skipped or focused; no build skips them |
-| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 1600 tests |
-| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 1600 tests |
-| `backend-mysql-97` | Backend (Spring Boot — MySQL 9.7.4) | same suite on the version of production, 0 skipped, at least 1600 tests |
+| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 1750 tests |
+| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 1750 tests |
+| `backend-mysql-97` | Backend (Spring Boot — MySQL 9.7.4) | same suite on the version of production, 0 skipped, at least 1750 tests |
 | `frontend` | Frontend (Next.js) | tests, 0 skipped or todo, at least 550 tests, lint, types and build |
 
 GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31. Check the five jobs before merging.
@@ -84,8 +84,9 @@ GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31.
 - `NotificationRetryTest`: a message could be lost, sent twice, or sent after a claim, an opt-out or the end of the offer. Look at `NotificationOutbox` (claim) and `NotificationDispatcher` (checks).
 - `NotificationDispatchTest`: a worker whose lease is over changes a row taken over by another one, a message is sent again although its provider does not deduplicate (`NotificationSender#deduplicatesRetries`), or an offer expires without any message nor alert.
 - `WebhookRetryTest`: a message that the webhook may have sent is sent again. The webhook is not idempotent, for SMS and email alike.
-- `NotificationRetryJobTest`: the retry job can fill the queue of the notification executor, which the new offers need.
-- `ConsentNotificationGuardTest#aStop...`: a `STOP` is attributed to a clinic whose SMS did not leave, or no longer to the one whose SMS the patient received. Look at `ConsentGatedNotificationSender#sendSms`.
+- `NotificationRetryJobTest`: the retry job can fill the queue of the notification executor, which the new offers need, or submits again the messages that wait in it.
+- `ConsentNotificationGuardTest#aStop...`: a `STOP` is attributed to a clinic whose SMS did not leave, or no longer to the one whose SMS the patient received. Look at `ConsentGatedNotificationSender#settle`.
+- `OptOutRaceTest`: a message can leave after an opt-out is committed (the locks must be held until the provider has answered), a sending can wait for itself, for a `STOP` or for a connection, or a failed SMS erases the dispatch of another one. Also run it on MySQL: H2 does not lock the entry for the foreign key of `sms_dispatches`. Look at `ContactOptOuts#withoutConcurrentOptOut` and `#recordSmsDispatch`.
 - `DeliveryClassificationTest`: an answer of Twilio, Resend or the webhook is classified differently. Never make an SMS without an answer, or after a 408 or a 5xx, retryable: the patient could receive it twice ([20500](https://www.twilio.com/docs/api/errors/20500)). Change a rule only with the official documentation, in `docs/decisions.md`.
 - `RetryBackoffTest`: the delays, the limit of `Retry-After` or the deadline changed.
 - `OpsAlertServiceTest`: the alert contains more than counts and codes, is sent too often, shows an administrator to another, loses the counts of an alert that failed, or reports its own failures.

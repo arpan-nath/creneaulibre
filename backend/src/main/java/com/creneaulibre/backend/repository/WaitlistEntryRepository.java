@@ -15,6 +15,9 @@ public interface WaitlistEntryRepository extends JpaRepository<WaitlistEntry, Lo
 
     boolean existsByIdAndClinicId(Long id, Long clinicId);
 
+    @Query("select e.clinic.id from WaitlistEntry e where e.id = :id")
+    Optional<Long> findClinicId(Long id);
+
     record Contact(String email, String phone) {
     }
 

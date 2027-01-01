@@ -1,6 +1,7 @@
 package com.creneaulibre.backend.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
@@ -241,6 +242,38 @@ class DeliveryClassificationTest {
             assertThat(result.outcome()).isEqualTo(outcome);
             assertThat(result.errorCode()).isEqualTo(code);
             assertThat(accepted).as("a single request, even from the HTTP client itself").hasSize(1);
+        } finally {
+            for (Socket socket : accepted) {
+                socket.close();
+            }
+        }
+    }
+
+    /** The gate holds the locks of the patient during the call: an answer that never ends must not hold them forever. */
+    @ParameterizedTest
+    @CsvSource({"TWILIO, 201", "TWILIO, 400", "RESEND, 200", "RESEND, 400", "WEBHOOK, 200", "WEBHOOK, 400"})
+    void anAnswerThatNeverEndsIsCutAtTheTimeout(Provider provider, int status) throws Exception {
+        List<Socket> accepted = new CopyOnWriteArrayList<>();
+        try (ServerSocket endless = new ServerSocket(0, 10, InetAddress.getLoopbackAddress())) {
+            Thread.ofVirtual().start(() -> {
+                try {
+                    Socket socket = endless.accept();
+                    accepted.add(socket);
+                    socket.getInputStream().read(new byte[1024]);
+                    socket.getOutputStream().write(("HTTP/1.1 " + status + " X\r\nContent-Length: 100000\r\n\r\n{")
+                            .getBytes(StandardCharsets.US_ASCII));
+                    while (true) {
+                        // Each byte arrives before any timeout on the next one.
+                        socket.getOutputStream().write(' ');
+                        Thread.sleep(50);
+                    }
+                } catch (IOException | InterruptedException e) {
+                    // Cut by the client, or the test is over.
+                }
+            });
+
+            assertTimeoutPreemptively(Duration.ofSeconds(4),
+                    () -> send(provider, "http://localhost:" + endless.getLocalPort()));
         } finally {
             for (Socket socket : accepted) {
                 socket.close();

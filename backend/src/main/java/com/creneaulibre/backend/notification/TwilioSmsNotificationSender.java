@@ -6,6 +6,7 @@ import com.creneaulibre.backend.domain.ConsentTexts;
 import com.creneaulibre.backend.notification.NotificationProperties.Twilio;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -42,6 +43,11 @@ class TwilioSmsNotificationSender implements NotificationSender {
 
     @Override
     public DeliveryResult send(OfferNotification notification) {
+        return send(notification, Runnable::run);
+    }
+
+    @Override
+    public DeliveryResult send(OfferNotification notification, Consumer<Runnable> afterRelease) {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("To", notification.recipient());
         form.add("From", from);
@@ -53,7 +59,7 @@ class TwilioSmsNotificationSender implements NotificationSender {
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .body(form), notification.channel(), "Twilio");
         if (reply.code() == UNSUBSCRIBED_RECIPIENT) {
-            recordOptOut(notification);
+            afterRelease.accept(() -> recordOptOut(notification));
         }
         return DeliveryClassifier.twilio(reply);
     }
