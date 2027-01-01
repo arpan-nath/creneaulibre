@@ -454,7 +454,7 @@ This procedure requires Arpan's approval. Nothing in it is executed by the pull 
 ## 2026-12-31 — SMS opt-out with Twilio
 - The inbound webhook answers with an empty TwiML, `<Response></Response>`: Twilio already sends the confirmation, and advises against sending another one. See [Advanced Opt-Out](https://www.twilio.com/docs/messaging/tutorials/advanced-opt-out).
 - `ARRET` is not one of the default keywords of Twilio. The application honours it, but the patient only gets a confirmation if the keyword is added to Advanced Opt-Out, in French.
-- [Error 21610](https://www.twilio.com/docs/api/errors/21610) (unsubscribed recipient) records the opt-out, in case the webhook was missed. Only the direct response of the API is read. Twilio documents that this error can also be reported asynchronously, on the status of the message; that would need a status callback, which is not implemented.
+- [Error 21610](https://www.twilio.com/docs/api/errors/21610) (unsubscribed recipient) records the opt-out, in case the webhook was missed. Only the direct response of the API is read. Twilio documents that this error can also be reported asynchronously, on the status of the message; that would need a status callback, which is not implemented. *(Superseded by "Delivery status: lost callbacks, reconciliation, and latency (QA of PR #23)" below: a 21610 reported on the status callback, or found by the reconciliation, is now recorded through `inbound_opt_outs`, like the one from the direct API response.)*
 - The webhook is authenticated by its [signature](https://www.twilio.com/docs/usage/webhooks/webhooks-security), compared in constant time. Without `TWILIO_AUTH_TOKEN`, everything is refused.
 
 ## 2026-12-31 — Unsubscribing from emails
