@@ -21,10 +21,14 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Single way to the providers: every message goes through here, right before it is sent. The consent is read again from
  * the database, since it may have been withdrawn after the message was built. When in doubt, nothing is sent.
  *
- * <p>No opt-out of the same contact can be committed from the check until the provider has answered (see
- * {@link ContactOptOuts#withoutConcurrentOptOut}): once an opt-out is committed, no message is handed over. The opt-out
- * waits for the call, and so at most for its timeouts. A claim does not wait: the offer is only read again right before the
- * call.
+ * <p>An opt-out is first received, without waiting for anything, then applied to the entries. Both are checked:
+ * <ul>
+ * <li>what is applied cannot change from the check until the provider has answered (see
+ * {@link ContactOptOuts#withoutConcurrentOptOut});
+ * <li>what is only received is read under the same lock, and once more as the last thing before the call. An opt-out
+ * received after that instant crosses the message, as if the patient had replied during the call.
+ * </ul>
+ * A claim does not wait either: the offer is only read again right before the call.
  *
  * <p>Deliberately not a {@link NotificationSender}, so that neither can be injected instead of the other.
  */
@@ -90,7 +94,7 @@ public class ConsentGatedNotificationSender {
         if (!attempt.handedOver && dispatch != null) {
             undoDispatch(dispatch, notification);
         }
-        // The lock is released: an opt-out reported by the provider can take it.
+        // The lock is released: recording an opt-out needs a connection, for which nobody else may wait.
         attempt.afterRelease.forEach(Runnable::run);
         return result;
     }
@@ -125,6 +129,15 @@ public class ConsentGatedNotificationSender {
             checked = true;
             if (notification.channel() == OfferNotification.Channel.SMS) {
                 optOuts.recordSmsDispatch(dispatch);
+            }
+            // Again, as the last thing before the call: an opt-out is received without waiting for the lock.
+            if (pendingRefusal(notification).isPresent()) {
+                if (dispatch != null) {
+                    // Still under the lock, and before the code is chosen: this SMS, which does not leave, must not be
+                    // the one that the STOP answers.
+                    undoDispatch(dispatch, notification);
+                }
+                return refused(notification, pendingRefusal(notification).orElse(SMS_UNAVAILABLE));
             }
             handedOver = true;
             DeliveryResult result = provider.send(notification, afterRelease::add);
@@ -224,12 +237,23 @@ public class ConsentGatedNotificationSender {
                 }
                 Long clinicId = entry.getClinic().getId();
                 if (!optOuts.isOptedOut(channel, clinicId, notification.recipient())) {
-                    yield Optional.empty();
+                    yield pendingRefusal(notification);
                 }
                 // Through another entry, maybe of another clinic.
                 yield Optional.of(optOuts.isOptedOutInClinic(channel, clinicId, notification.recipient())
                         ? OPTED_OUT : SMS_UNAVAILABLE);
             }
+        };
+    }
+
+    /** Because of an opt-out received and not applied yet. To be called in a transaction. */
+    private Optional<String> pendingRefusal(OfferNotification notification) {
+        Long clinicId = entries.findClinicId(notification.waitlistEntryId()).orElse(null);
+        return switch (optOuts.pendingStatus(
+                notification.channel().contact(), clinicId, notification.recipient())) {
+            case OPTED_OUT -> Optional.of(OPTED_OUT);
+            case UNAVAILABLE -> Optional.of(SMS_UNAVAILABLE);
+            case OK, NO_CONSENT, NOT_PROVIDED -> Optional.empty();
         };
     }
 

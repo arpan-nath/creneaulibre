@@ -37,8 +37,8 @@ public class NotificationDispatcher {
     private static final String OFFER_EXPIRED = "OFFER_EXPIRED";
 
     /**
-     * Of Twilio for its webhook, and of the frontend for the unsubscribe link: an opt-out waits for the message being sent
-     * to the same contact.
+     * Of Twilio for its webhook, and of the frontend for the unsubscribe link. Receiving an opt-out no longer waits for a
+     * message, but applying it still does: until then, the clinic does not see it.
      */
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
 
@@ -91,8 +91,8 @@ public class NotificationDispatcher {
         Duration call = notifications.connectTimeout().plus(notifications.readTimeout());
         requireShorter(call, LOCK_WAIT_TIMEOUT, "50 seconds, the innodb_lock_wait_timeout of MySQL: another message "
                 + "to the same contact would fail");
-        requireShorter(call, REQUEST_TIMEOUT, "15 seconds, after which Twilio gives up on its webhook: a STOP waits for "
-                + "the message being sent to the same phone");
+        requireShorter(call, REQUEST_TIMEOUT, "15 seconds, the timeout of Twilio on its webhook: a STOP is only "
+                + "applied once the message being sent to the same phone is over");
         // Nothing else is covered: waiting for a database connection or for another message to the same patient, reading
         // the offer and the consent, recording the SMS, or a pause of the JVM. If the lease ends because of them, no
         // message is received twice. Before start(), the claim is lost and nothing is sent. After it, the next worker

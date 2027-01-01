@@ -3,16 +3,16 @@ package com.creneaulibre.backend.consent;
 import java.time.Duration;
 
 /**
- * When an opt-out must be over, whatever it waited for: connections, the lock of the contact, the entries, and all its
- * attempts. A single one is passed to all its steps. Twilio, for a STOP, and the frontend, for the unsubscribe link, give
- * up after 15 seconds, and only the caller can then tell that something went wrong.
+ * When the recording of an opt-out must be over, whatever it waited for: connections, and all its attempts. A single one is
+ * passed to all its steps. Twilio, for a STOP, and the frontend, for the unsubscribe link, give up after 15 seconds, and
+ * only the caller can then tell that something went wrong.
  *
- * <p>The worst case is {@link #TOTAL}, and 1 second for the statements of an attempt that got its connection at the last
- * moment: 13 seconds.
+ * <p>The worst case is 13 seconds: {@link #TOTAL}; 1 second more if the pool gives a connection at the last moment, and
+ * finds out that it is dead (spring.datasource.hikari.validation-timeout); and 1 second for the statement.
  */
 public final class OptOutDeadline {
 
-    public static final Duration TOTAL = Duration.ofSeconds(12);
+    public static final Duration TOTAL = Duration.ofSeconds(11);
 
     /**
      * The longest wait for a connection (spring.datasource.hikari.connection-timeout, checked by ApplicationSettingsTest).
@@ -38,10 +38,6 @@ public final class OptOutDeadline {
     /** Whether another attempt would still have the time to wait for a connection, after this pause. */
     boolean allowsAnAttemptAfter(Duration pause) {
         return remaining().minus(pause).compareTo(connectionWait) >= 0;
-    }
-
-    boolean isOver() {
-        return !remaining().isPositive();
     }
 
     /**

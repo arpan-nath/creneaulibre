@@ -19,7 +19,7 @@ final class StatusErrors {
     private StatusErrors() {
     }
 
-    /** No database connection in time, or an opt-out that waited for too long: the same request can work in a moment. */
+    /** No database connection in time, or an opt-out that could not be recorded in time: the same request can work in a moment. */
     static boolean isBusy(Throwable error) {
         return error instanceof OptOutTimeoutException || ConnectionFailures.isPoolTimeout(error);
     }

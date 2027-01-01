@@ -189,3 +189,26 @@ CREATE TABLE notification_outbox (
 CREATE TABLE contact_send_locks (
   stripe INT NOT NULL PRIMARY KEY
 );
+
+-- Opt-outs and opt-ins received and not applied yet (V9): the request only adds a row, which blocks the messages at once;
+-- a scheduled task applies it to the entries, then deletes it. Personal data: contact_key is never logged, and no row
+-- outlives its processing. No foreign key, on purpose: see V9.
+CREATE TABLE inbound_opt_outs (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  -- STOP, START, CARRIER_21610 or UNSUBSCRIBE.
+  type VARCHAR(16) NOT NULL,
+  -- E.164 phone or normalized email. NULL: UNSUBSCRIBE of an entry without a valid email, which entry_id gives.
+  contact_key VARCHAR(255) NULL,
+  -- Only for UNSUBSCRIBE: an SMS opt-out is about all the clinics.
+  clinic_id BIGINT NULL,
+  -- The entry of the unsubscribe link, or the one whose SMS got the error 21610.
+  entry_id BIGINT NULL,
+  -- The requests of a contact are applied in the order (received_at, id).
+  received_at DATETIME(6) NOT NULL,
+  -- Set with the change of the entries, right before the row is deleted.
+  processed_at DATETIME(6) NULL,
+  -- While it is in the future, one instance is applying the row.
+  claimed_until DATETIME(6) NULL,
+  INDEX idx_inbound_contact (contact_key, received_at, id),
+  INDEX idx_inbound_due (processed_at, received_at, id)
+);

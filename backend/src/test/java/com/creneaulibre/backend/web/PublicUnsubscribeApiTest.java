@@ -51,6 +51,10 @@ class PublicUnsubscribeApiTest extends ApiTestSupport {
         add(rosemont, "Marie again", "\" MARIE@example.com \"", "EMAIL");
 
         assertAnswer(postAs(null, path(token), null), true);
+        // The page opened again at once, before the opt-out is applied.
+        assertThat(unsubscribed()).isEmpty();
+        assertAnswer(getAs(null, path(token)), true);
+        applyOptOuts();
 
         assertThat(unsubscribed()).containsExactly("Marie", "Marie again");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries WHERE email_unsubscribed_at IS NOT NULL "
@@ -64,6 +68,7 @@ class PublicUnsubscribeApiTest extends ApiTestSupport {
     @Test
     void laterEntriesInheritTheUnsubscriptionInTheSameClinicOnly() throws Exception {
         postAs(null, path(tokenOf("clinique-rosemont")), null).andExpect(status().isOk());
+        applyOptOuts();
         jdbc.update("UPDATE waitlist_entries SET status = 'CANCELLED'");
 
         add(rosemont, "by-clinic-a", "\"Marie@example.com\"", "EMAIL");
@@ -84,6 +89,7 @@ class PublicUnsubscribeApiTest extends ApiTestSupport {
         // Even from the browser of a signed-in user, the author is the patient, who has no account.
         postAs(laurier.token(), path(token), null).andExpect(status().isOk());
         postAs(null, path(token), null).andExpect(status().isOk());
+        applyOptOuts();
 
         // The second request changed nothing.
         assertOptOutAudit(jdbc, "WAITLIST_EMAIL_UNSUBSCRIBED", "PUBLIC_UNSUBSCRIBE", "EMAIL",
@@ -103,6 +109,7 @@ class PublicUnsubscribeApiTest extends ApiTestSupport {
         assertAnswer(mockMvc.perform(post(path).contentType(MediaType.MULTIPART_FORM_DATA)), true);
         assertAnswer(postAs(null, path, "{}"), true);
         assertAnswer(postAs(null, path, null), true);
+        applyOptOuts();
 
         assertThat(jdbc.queryForObject("SELECT CAST(MIN(email_unsubscribed_at) AS CHAR(19)) FROM waitlist_entries",
                 String.class)).isEqualTo("2027-01-01 00:00:00");
@@ -114,9 +121,15 @@ class PublicUnsubscribeApiTest extends ApiTestSupport {
         String token = jdbc.queryForObject(
                 "SELECT unsubscribe_token FROM waitlist_entries WHERE patient_name = 'Luc'", String.class);
 
+        assertAnswer(getAs(null, path(token)), false);
         assertAnswer(postAs(null, path(token), null), true);
+        assertAnswer(getAs(null, path(token)), true);
+        // Another patient of the clinic.
+        assertAnswer(getAs(null, path(tokenOfMarie())), false);
+        applyOptOuts();
 
         assertThat(unsubscribed()).containsExactly("Luc");
+        assertAnswer(getAs(null, path(token)), true);
     }
 
     @Test
@@ -141,6 +154,27 @@ class PublicUnsubscribeApiTest extends ApiTestSupport {
         return jdbc.queryForObject("""
                 SELECT e.unsubscribe_token FROM waitlist_entries e JOIN clinics c ON c.id = e.clinic_id WHERE c.slug = ?
                 """, String.class, clinicSlug);
+    }
+
+    private String tokenOfMarie() {
+        return jdbc.queryForObject("SELECT unsubscribe_token FROM waitlist_entries WHERE patient_name = 'Marie' "
+                + "AND clinic_id = ?", String.class, rosemont.clinicId());
+    }
+
+    /** Before it is applied, like after: the other entries of the email in the clinic, and no other clinic. */
+    @Test
+    void anUnsubscriptionNotAppliedYetIsShownForItsClinicOnly() throws Exception {
+        add(rosemont, "Marie again", "\" MARIE@example.com \"", "EMAIL");
+        String again = jdbc.queryForObject(
+                "SELECT unsubscribe_token FROM waitlist_entries WHERE patient_name = 'Marie again'", String.class);
+
+        postAs(null, path(tokenOfMarie()), null).andExpect(status().isOk());
+
+        assertAnswer(getAs(null, path(again)), true);
+        getAs(null, path(jdbc.queryForObject("SELECT unsubscribe_token FROM waitlist_entries "
+                + "WHERE patient_name = 'Marie' AND clinic_id = ?", String.class, laurier.clinicId())))
+                .andExpect(content().json("{\"clinicName\": \"Clinique Laurier\", \"emailUnsubscribed\": false}",
+                        JsonCompareMode.STRICT));
     }
 
     private List<String> unsubscribed() {

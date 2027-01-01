@@ -1,7 +1,7 @@
 package com.creneaulibre.backend.notification;
 
-import com.creneaulibre.backend.consent.ContactOptOuts;
-import com.creneaulibre.backend.consent.OptOutSource;
+import com.creneaulibre.backend.consent.InboundOptOut;
+import com.creneaulibre.backend.consent.InboundOptOuts;
 import com.creneaulibre.backend.domain.ConsentTexts;
 import com.creneaulibre.backend.notification.NotificationProperties.Twilio;
 import java.net.URI;
@@ -28,9 +28,9 @@ class TwilioSmsNotificationSender implements NotificationSender {
     private final URI url;
     private final String credentials;
     private final String from;
-    private final ContactOptOuts optOuts;
+    private final InboundOptOuts optOuts;
 
-    TwilioSmsNotificationSender(RestClient client, URI baseUrl, Twilio twilio, ContactOptOuts optOuts) {
+    TwilioSmsNotificationSender(RestClient client, URI baseUrl, Twilio twilio, InboundOptOuts optOuts) {
         this.client = client;
         this.url = UriComponentsBuilder.fromUri(baseUrl)
                 .pathSegment("2010-04-01", "Accounts", twilio.accountSid(), "Messages.json")
@@ -68,7 +68,8 @@ class TwilioSmsNotificationSender implements NotificationSender {
         log.warn("Twilio error {}, recording the opt-out: entry {}",
                 UNSUBSCRIBED_RECIPIENT, notification.waitlistEntryId());
         try {
-            optOuts.optOutSms(notification.recipient(), OptOutSource.TWILIO_21610, notification.waitlistEntryId());
+            optOuts.recordSms(InboundOptOut.Type.CARRIER_21610, notification.recipient(),
+                    notification.waitlistEntryId());
         } catch (RuntimeException e) {
             // Not the message, which could contain the phone number. Twilio will report it again next time.
             log.error("Opt-out of entry {} not recorded: {}",

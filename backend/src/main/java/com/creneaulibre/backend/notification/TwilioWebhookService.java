@@ -1,7 +1,7 @@
 package com.creneaulibre.backend.notification;
 
-import com.creneaulibre.backend.consent.ContactOptOuts;
-import com.creneaulibre.backend.consent.OptOutSource;
+import com.creneaulibre.backend.consent.InboundOptOut.Type;
+import com.creneaulibre.backend.consent.InboundOptOuts;
 import com.creneaulibre.backend.service.ApiException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
@@ -53,14 +53,14 @@ public class TwilioWebhookService {
             List.of("Forwarded", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Forwarded-For");
 
     private final TwilioSignatureVerifier signatures;
-    private final ContactOptOuts optOuts;
+    private final InboundOptOuts optOuts;
     private final OpsAlertService alerts;
     private final String authToken;
     private final String webhookUrl;
     private final String apiBaseUrl;
 
     TwilioWebhookService(NotificationProperties properties, TwilioSignatureVerifier signatures,
-            ContactOptOuts optOuts, OpsAlertService alerts,
+            InboundOptOuts optOuts, OpsAlertService alerts,
             @Value("${app.api-public-base-url:}") String apiBaseUrl) {
         this.signatures = signatures;
         this.optOuts = optOuts;
@@ -71,8 +71,9 @@ public class TwilioWebhookService {
     }
 
     /**
-     * Applies an opt-out or opt-in keyword to the number of the sender; any other message is ignored. Nothing is logged
-     * unless an entry changes.
+     * Records an opt-out or opt-in keyword of the sender; any other message is ignored. It blocks the messages at once, and
+     * OptOutInboxJob applies it to the entries: Twilio never waits for a message being sent. Nothing is logged here, since
+     * the number may be on no list.
      *
      * @throws ApiException 403 INVALID_SIGNATURE if the request does not come from Twilio
      */
@@ -83,30 +84,25 @@ public class TwilioWebhookService {
         }
         String from = first(form, "From");
         switch (requestOf(form)) {
-            case OPT_OUT -> logIfAny("SMS opt-out received", optOut(from));
-            case OPT_IN -> logIfAny("SMS opt-in received", optOuts.optInSms(from, OptOutSource.TWILIO_WEBHOOK));
+            case OPT_OUT -> optOut(from);
+            // If it fails, the patient only keeps receiving nothing.
+            case OPT_IN -> optOuts.recordSms(Type.START, from, null);
             case NONE -> { }
         }
     }
 
     /**
-     * {@link ContactOptOuts} has already tried again. Twilio does not: somebody has to know that the patient could still
+     * {@link InboundOptOuts} has already tried again. Twilio does not: somebody has to know that the patient could still
      * receive messages.
      */
-    private int optOut(String from) {
+    private void optOut(String from) {
         try {
-            return optOuts.optOutSms(from, OptOutSource.TWILIO_WEBHOOK);
+            optOuts.recordSms(Type.STOP, from, null);
         } catch (RuntimeException e) {
             // Neither the number, the text nor the message of the exception, which could quote them.
             log.error("{} {}", STOP_NOT_RECORDED, e.getClass().getSimpleName());
             alerts.recordFailure(OfferNotification.Channel.SMS, STOP_NOT_RECORDED);
             throw e;
-        }
-    }
-
-    private static void logIfAny(String event, int entries) {
-        if (entries > 0) {
-            log.info("{}: {} waitlist entries updated", event, entries);
         }
     }
 

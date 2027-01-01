@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.creneaulibre.backend.IntegrationTest;
 import com.creneaulibre.backend.TestData;
+import com.creneaulibre.backend.notification.OptOutInboxJob;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -50,6 +51,14 @@ abstract class ApiTestSupport {
 
     @Autowired
     ObjectMapper json;
+
+    @Autowired
+    private OptOutInboxJob optOutInbox;
+
+    /** As the scheduler does, after a STOP, a START, an unsubscription or a 21610. */
+    void applyOptOuts() {
+        optOutInbox.applyDue();
+    }
 
     @BeforeEach
     @AfterEach

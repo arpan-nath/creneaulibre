@@ -7,7 +7,9 @@ import static org.awaitility.Awaitility.await;
 import com.creneaulibre.backend.IntegrationTest;
 import com.creneaulibre.backend.TestData;
 import com.creneaulibre.backend.consent.ContactOptOuts;
-import com.creneaulibre.backend.consent.OptOutSource;
+import com.creneaulibre.backend.consent.InboundOptOut.Type;
+import com.creneaulibre.backend.consent.InboundOptOuts;
+import com.creneaulibre.backend.consent.OptOutDeadline;
 import com.creneaulibre.backend.domain.NotifyChannel;
 import com.creneaulibre.backend.domain.OfferStatus;
 import com.creneaulibre.backend.domain.Slot;
@@ -52,7 +54,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Guard of the order of the locks, observed from the outside in the real database. No deadlock is possible as long as:
  * <ul>
  * <li>a sending only holds the lock of its contact (its stripe in contact_send_locks);
- * <li>an opt-out takes the lock of the contact, then the entries by increasing id;
+ * <li>applying an opt-out takes the lock of the contact, then the entries by increasing id; receiving it takes none;
  * <li>a claim takes the slot, the offers, then the entries, and never the lock of a contact.
  * </ul>
  */
@@ -80,6 +82,12 @@ class ContactLockTest {
 
     @Autowired
     private ContactOptOuts optOuts;
+
+    @Autowired
+    private InboundOptOuts inbox;
+
+    @Autowired
+    private OptOutInboxJob inboxJob;
 
     @Autowired
     private NotificationDispatcher dispatcher;
@@ -265,13 +273,16 @@ class ContactLockTest {
         Future<?> sending = threads.submit(() -> dispatcher.dispatch(id));
         assertThat(called.await(10, TimeUnit.SECONDS)).isTrue();
 
-        Future<Integer> stop = threads.submit(() -> optOuts.optOutSms(otherPhone, OptOutSource.TWILIO_WEBHOOK));
+        Future<?> stop = threads.submit(() -> {
+            inbox.recordSms(Type.STOP, otherPhone, null);
+            return applyAll();
+        });
         Thread.sleep(700);
         assertThat(stop).isNotDone();
         assertThat(freeEntries()).hasSize(4);
         answer.countDown();
 
-        assertThat(stop.get(20, TimeUnit.SECONDS)).isEqualTo(1);
+        stop.get(20, TimeUnit.SECONDS);
         sending.get(20, TimeUnit.SECONDS);
         assertThat(jdbc.queryForObject("SELECT status FROM notification_outbox", String.class)).isEqualTo("SENT");
         assertThat(jdbc.queryForList("SELECT id FROM waitlist_entries WHERE sms_opted_out_at IS NOT NULL", Long.class))
@@ -280,7 +291,7 @@ class ContactLockTest {
 
     /** The table holds the same rows for ever, and so nothing about the patients, not even how many they are. */
     @Test
-    void neitherTheMessagesNorTheOptOutsChangeTheRows() {
+    void neitherTheMessagesNorTheOptOutsChangeTheRows() throws Exception {
         SlotOffer offer = data.offer(slot, sameContact.get(0), OfferStatus.PENDING, NOW.plusSeconds(900));
         for (Channel channel : Channel.values()) {
             long id = new TransactionTemplate(transactions).execute(status -> outbox.add(offer, channel, NOW)).outboxId();
@@ -292,30 +303,61 @@ class ContactLockTest {
             apply(change);
         }
         apply(Change.STOP);
-        assertThat(optOuts.optOutSms("+15145559999", OptOutSource.TWILIO_WEBHOOK)).isZero();
+        inbox.recordSms(Type.STOP, "+15145559999", null);
+        applyAll();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries WHERE sms_opted_out_at IS NOT NULL "
                 + "AND email_unsubscribed_at IS NOT NULL", Integer.class)).isEqualTo(3);
 
         assertThat(stripes()).isEqualTo(IntStream.range(0, STRIPES).boxed().toList());
     }
 
-    /** Anybody can write to the number: a stranger does not wait for the messages of the patients. */
+    /**
+     * The request needs none of the locks, whoever sends it, so a patient whose messages follow each other cannot be kept
+     * waiting. The task that applies it does not wait for the contact either: it goes on with the others.
+     */
     @Test
-    void aStopFromAnUnknownNumberWaitsForNobody() throws Exception {
-        try (Held all = hold("SELECT stripe FROM contact_send_locks FOR UPDATE")) {
-            assertThat(threads.submit(() -> optOuts.optOutSms("+15145559999", OptOutSource.TWILIO_WEBHOOK))
-                    .get(5, TimeUnit.SECONDS)).isZero();
+    void receivingAnOptOutWaitsForNobody() throws Exception {
+        try (Held stripes = hold("SELECT stripe FROM contact_send_locks FOR UPDATE");
+                Held rows = hold("SELECT id FROM waitlist_entries FOR UPDATE");
+                Held clinics = hold("SELECT id FROM clinics FOR UPDATE")) {
+            for (Change change : Change.values()) {
+                threads.submit(() -> receive(change)).get(1, TimeUnit.SECONDS);
+            }
+            threads.submit(() -> inbox.recordSms(Type.STOP, "+15145559999", null)).get(1, TimeUnit.SECONDS);
+            threads.submit(() -> inboxJob.applyDue()).get(1, TimeUnit.SECONDS);
+            assertThat(inboxSize()).isEqualTo(4);
+        }
+        applyAll();
+    }
+
+    /** From the request to the entries. */
+    private Void apply(Change change) throws InterruptedException {
+        receive(change);
+        return applyAll();
+    }
+
+    private void receive(Change change) {
+        switch (change) {
+            case STOP -> inbox.recordSms(Type.STOP, PHONE_AS_TYPED, null);
+            case START -> inbox.recordSms(Type.START, PHONE_AS_TYPED, null);
+            case UNSUBSCRIBE -> inbox.recordUnsubscription(sameContact.get(0).getId(), slot.getClinic().getId(),
+                    EMAIL_AS_TYPED, OptOutDeadline.start());
         }
     }
 
-    private int apply(Change change) {
-        switch (change) {
-            case STOP -> optOuts.optOutSms(PHONE_AS_TYPED, OptOutSource.TWILIO_WEBHOOK);
-            case START -> optOuts.optInSms(PHONE_AS_TYPED, OptOutSource.TWILIO_WEBHOOK);
-            case UNSUBSCRIBE -> optOuts.unsubscribeEmailOf(sameContact.get(0).getId(), slot.getClinic().getId(),
-                    EMAIL_AS_TYPED);
+    /** As the scheduler does, until nothing is left. */
+    private Void applyAll() throws InterruptedException {
+        long start = System.nanoTime();
+        while (inboxSize() > 0) {
+            assertThat(System.nanoTime() - start).as("nanoseconds to apply the opt-outs").isLessThan(10_000_000_000L);
+            inboxJob.applyDue();
+            Thread.sleep(20);
         }
-        return 0;
+        return null;
+    }
+
+    private int inboxSize() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM inbound_opt_outs", Integer.class);
     }
 
     private int stripeOf(Change change) {

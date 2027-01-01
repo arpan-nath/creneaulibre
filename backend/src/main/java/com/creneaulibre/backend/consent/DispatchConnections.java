@@ -27,7 +27,7 @@ class DispatchConnections {
 
     private static final int SIZE = 2;
 
-    /** Shorter than by default: the patient's STOP waits meanwhile. */
+    /** Shorter than by default: the lock of the contact is held meanwhile. */
     private static final long CONNECTION_TIMEOUT_MS = 5_000;
 
     private final HikariDataSource pool;

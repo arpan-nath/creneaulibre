@@ -60,8 +60,9 @@ class ApplicationSettingsTest {
     }
 
     /**
-     * The last attempt of a STOP starts early enough to wait for a connection as long as the pool lets it, then its
-     * statements have one more second (OptOutDeadlineTest, StopUnderSaturationTest).
+     * The last attempt of a STOP starts early enough to wait for a connection as long as the pool lets it. Then, at worst,
+     * the pool checks that the connection is alive, and the INSERT has one more second (OptOutDeadlineTest,
+     * StopUnderSaturationTest). The default of HikariCP for that check, 5 seconds, would exceed what Twilio accepts.
      */
     @Test
     void aStopWithoutAConnectionGivesUpBeforeTwilioDoes() {
@@ -71,7 +72,11 @@ class ApplicationSettingsTest {
         assertThat(connection).isLessThanOrEqualTo(OptOutDeadline.CONNECTION_WAIT);
         assertThat(OptOutDeadline.TOTAL.minus(OptOutDeadline.CONNECTION_WAIT)).as("leaves time for other attempts")
                 .isGreaterThan(connection.multipliedBy(2));
-        assertThat(OptOutDeadline.TOTAL.plusSeconds(1)).isLessThan(REQUEST_TIMEOUT);
+        Duration validation = Duration.ofMillis(pool.getValidationTimeout());
+        assertThat(validation).isEqualTo(Duration.ofSeconds(1)).isLessThan(connection);
+        assertThat(OptOutDeadline.TOTAL).isEqualTo(Duration.ofSeconds(11));
+        assertThat(OptOutDeadline.TOTAL.plus(validation).plusSeconds(1)).as("documented worst case")
+                .isEqualTo(Duration.ofSeconds(13)).isLessThan(REQUEST_TIMEOUT);
     }
 
     /** What became of a message is written again once at least, and never at the end of its lease. */

@@ -46,3 +46,29 @@ CROSS JOIN (SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT
 CROSS JOIN (SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5
     UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9 UNION ALL SELECT 10 UNION ALL SELECT 11
     UNION ALL SELECT 12 UNION ALL SELECT 13 UNION ALL SELECT 14 UNION ALL SELECT 15) c;
+
+-- Opt-outs and opt-ins received and not applied to the waitlist entries yet. The request that receives one only adds a
+-- row, and waits for no message; a scheduled task applies it, then deletes the row. Until then, the row alone already
+-- blocks the messages (ConsentGatedNotificationSender). See docs/decisions.md.
+-- The only table of V9 with personal data: contact_key must never be logged, and no row outlives its processing.
+-- No foreign key: deleting a clinic or an entry must neither fail nor lose an opt-out, and MySQL 9.7.4 does not handle
+-- the cascades well (see above).
+CREATE TABLE inbound_opt_outs (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  -- STOP, START, CARRIER_21610 or UNSUBSCRIBE.
+  type VARCHAR(16) NOT NULL,
+  -- E.164 phone or normalized email. NULL: UNSUBSCRIBE of an entry without a valid email, which entry_id gives.
+  contact_key VARCHAR(255) NULL,
+  -- Only for UNSUBSCRIBE: an SMS opt-out is about all the clinics.
+  clinic_id BIGINT NULL,
+  -- The entry of the unsubscribe link, or the one whose SMS got the error 21610.
+  entry_id BIGINT NULL,
+  -- The requests of a contact are applied in the order (received_at, id).
+  received_at DATETIME(6) NOT NULL,
+  -- Set with the change of the entries, right before the row is deleted.
+  processed_at DATETIME(6) NULL,
+  -- While it is in the future, one instance is applying the row.
+  claimed_until DATETIME(6) NULL,
+  INDEX idx_inbound_contact (contact_key, received_at, id),
+  INDEX idx_inbound_due (processed_at, received_at, id)
+);

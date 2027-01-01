@@ -25,6 +25,8 @@ import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 import com.creneaulibre.backend.config.FatalErrorShutdown;
 import com.creneaulibre.backend.consent.ContactOptOuts;
+import com.creneaulibre.backend.consent.InboundOptOut.Type;
+import com.creneaulibre.backend.consent.InboundOptOuts;
 import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.NotifyChannel;
 import com.creneaulibre.backend.domain.User;
@@ -39,6 +41,7 @@ import com.creneaulibre.backend.notification.NotificationSender;
 import com.creneaulibre.backend.notification.OfferNotification;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import com.creneaulibre.backend.notification.OpsAlertService;
+import com.creneaulibre.backend.notification.OptOutInboxJob;
 import com.creneaulibre.backend.notification.TwilioSignatures;
 import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.ServiceRepository;
@@ -152,6 +155,14 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
     /** Same. */
     @MockitoSpyBean
     private ContactOptOuts optOuts;
+
+    /** Same. */
+    @MockitoSpyBean
+    private InboundOptOuts inbox;
+
+    /** Same. */
+    @MockitoSpyBean
+    private OptOutInboxJob optOutJob;
 
     /** Same as in production, except that the JVM does not end (RecordingExit). */
     @MockitoSpyBean
@@ -356,6 +367,11 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
                 postAs(null, "/api/public/unsubscribe/" + wrong, null).andExpect(error(404, "NOT_FOUND"));
             }
 
+            // Shown, then blocked, before it is applied.
+            getAs(null, link).andExpect(jsonPath("$.emailUnsubscribed").value(true));
+            gate.send(message(Channel.EMAIL, email, EMAIL_PATIENT), Optional::empty);
+            applyOptOuts();
+
             // Messages that were already queued.
             gate.send(message(Channel.SMS, sms, SMS_PATIENT), Optional::empty);
             gate.send(message(Channel.EMAIL, email, EMAIL_PATIENT), Optional::empty);
@@ -363,6 +379,7 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
 
         assertThat(logs).anyMatch(log -> log.contains("SMS opt-out received"))
                 .anyMatch(log -> log.contains("SMS opt-in received"))
+                .anyMatch(log -> log.contains("Email unsubscription received"))
                 .anyMatch(log -> log.contains("Message not sent") && log.contains("channel SMS"))
                 .anyMatch(log -> log.contains("Message not sent") && log.contains("channel EMAIL"));
         assertNoneIn(logs, secrets);
@@ -384,13 +401,13 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
             String token = unsubscribeTokenOf(email);
 
             doThrow(new IllegalStateException(quoting(SMS_PATIENT, token), cause(SMS_PATIENT)))
-                    .when(optOuts).optOutSms(anyString(), any());
+                    .when(inbox).recordSms(eq(Type.STOP), anyString(), any());
             receive(SMS_PATIENT.phone(), "STOP").andExpect(error(500, "INTERNAL_ERROR"));
             doThrow(new DataIntegrityViolationException(quoting(SMS_PATIENT, token), cause(SMS_PATIENT)))
-                    .when(optOuts).optInSms(anyString(), any());
+                    .when(inbox).recordSms(eq(Type.START), anyString(), any());
             receive(SMS_PATIENT.phone(), "START").andExpect(error(409, "CONFLICT"));
             doThrow(new IllegalStateException(quoting(EMAIL_PATIENT, token), cause(EMAIL_PATIENT)))
-                    .when(optOuts).unsubscribeEmailOf(any(), any(), anyString(), any());
+                    .when(inbox).recordUnsubscription(any(), any(), anyString(), any());
             postAs(null, "/api/public/unsubscribe/" + token, null).andExpect(error(500, "INTERNAL_ERROR"));
 
             // The SMS fails after the check of the consent, then both channels fail during it.
@@ -462,11 +479,11 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
                 errors.add(new LinkageError(quoting(patient, token), cause(patient)));
             }
 
-            doThrow(errors.get(0)).when(optOuts).optOutSms(anyString(), any());
+            doThrow(errors.get(0)).when(inbox).recordSms(eq(Type.STOP), anyString(), any());
             receive(SMS_PATIENT.phone(), "STOP").andExpect(error(500, "INTERNAL_ERROR"));
-            doThrow(errors.get(1)).when(optOuts).optInSms(anyString(), any());
+            doThrow(errors.get(1)).when(inbox).recordSms(eq(Type.START), anyString(), any());
             receive(SMS_PATIENT.phone(), "START").andExpect(error(500, "INTERNAL_ERROR"));
-            doThrow(errors.get(2)).when(optOuts).unsubscribeEmailOf(any(), any(), anyString(), any());
+            doThrow(errors.get(2)).when(inbox).recordUnsubscription(any(), any(), anyString(), any());
             postAs(null, "/api/public/unsubscribe/" + token, null).andExpect(error(500, "INTERNAL_ERROR"));
         });
 
@@ -609,6 +626,40 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
         });
     }
 
+    /** The query that lists the opt-outs; for what happens next, see aRequestThatCannotBeAppliedLogsNoPatientData. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aFailedOptOutTaskLogsNoPatientData(boolean virtualThreads) throws Exception {
+        aFailedScheduledTaskLogsNoPatientData("app.opt-out-inbox", virtualThreads, () -> {
+            doThrow(quoting(SMS_PATIENT)).when(optOutJob).applyDue();
+            return () -> verify(optOutJob, timeout(10_000).atLeast(2)).applyDue();
+        });
+    }
+
+    /** The phone and the email are in the inbox, and in the exceptions of what applies them. */
+    @Test
+    void aRequestThatCannotBeAppliedLogsNoPatientData() throws Exception {
+        List<String> secrets = new ArrayList<>(allSecrets());
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            add(clinic, SMS_PATIENT);
+            String token = unsubscribeTokenOf(add(clinic, EMAIL_PATIENT));
+            secrets.addAll(unsubscribeTokens());
+            doThrow(new IllegalStateException(quoting(SMS_PATIENT, token), cause(SMS_PATIENT)))
+                    .when(optOuts).tryApply(any());
+            receive(SMS_PATIENT.phone(), "STOP").andExpect(status().isOk());
+            postAs(null, "/api/public/unsubscribe/" + token, null).andExpect(status().isOk());
+            applyOptOuts();
+        });
+
+        assertThat(jdbc.queryForList("SELECT contact_key FROM inbound_opt_outs ORDER BY id", String.class))
+                .containsExactly("+1" + SMS_PATIENT.digits(), EMAIL_PATIENT.email());
+        assertThat(logs).anyMatch(log -> log.contains("OPT_OUT_NOT_APPLIED") && log.contains("type=STOP"))
+                .anyMatch(log -> log.contains("OPT_OUT_NOT_APPLIED") && log.contains("type=UNSUBSCRIBE"));
+        assertNoneIn(logs, secrets);
+    }
+
     private interface FailingTask {
         /** @return waits for the second run: the failure of the first one is then logged, and did not stop the task */
         Runnable prepare();
@@ -628,10 +679,12 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
                 // Not visible from here; the one whose property is not enabled is ignored.
                 .withUserConfiguration(Class.forName(configs + "ExpirationSchedulingConfig"),
                         Class.forName(configs + "DemoCleanupSchedulingConfig"),
-                        Class.forName(configs + "NotificationRetrySchedulingConfig"))
+                        Class.forName(configs + "NotificationRetrySchedulingConfig"),
+                        Class.forName(configs + "OptOutInboxSchedulingConfig"))
                 // Only the one of this test, whatever the default.
                 .withPropertyValues("app.expiration.enabled=false", "app.demo-cleanup.enabled=false",
-                        "app.notification.retry.enabled=false")
+                        "app.notification.retry.enabled=false", "app.opt-out-inbox.enabled=false",
+                        "app.opt-out-inbox.purge-interval=1h")
                 .withPropertyValues(properties + ".enabled=true", properties + ".interval=20ms",
                         properties + ".poll-interval=20ms",
                         "spring.threads.virtual.enabled=" + virtualThreads);
@@ -877,8 +930,10 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
     }
 
     private ResultActions receive(String from, String text) throws Exception {
-        return mockMvc.perform(reply(from, text).header("X-Twilio-Signature", TwilioSignatures.sign(
+        ResultActions answer = mockMvc.perform(reply(from, text).header("X-Twilio-Signature", TwilioSignatures.sign(
                 TWILIO_TOKEN, "http://localhost" + TWILIO_WEBHOOK, Map.of("From", from, "Body", text))));
+        applyOptOuts();
+        return answer;
     }
 
     private OfferNotification message(Channel channel, long entryId, Patient patient) {

@@ -281,6 +281,29 @@ class SchemaMigrationTest {
                     AND constraint_type = 'FOREIGN KEY'""", Integer.class)).isZero();
     }
 
+    /**
+     * The only table of V9 with a contact, kept until the opt-out is applied. No foreign key: the cascades of MySQL 9.7.4
+     * (see V9) and the deletion of a clinic must not make an opt-out disappear or fail.
+     */
+    @Test
+    void v9AddsTheInboxOfTheOptOuts() {
+        assertThat(columnsOf("inbound_opt_outs")).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "id", "NO", "type", "NO", "contact_key", "YES", "clinic_id", "YES", "entry_id", "YES",
+                "received_at", "NO", "processed_at", "YES", "claimed_until", "YES"));
+        assertThat(indexColumnsOf("inbound_opt_outs"))
+                .containsEntry("idx_inbound_contact", List.of("contact_key", "received_at", "id"))
+                .containsEntry("idx_inbound_due", List.of("processed_at", "received_at", "id"));
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.table_constraints
+                WHERE table_schema = SCHEMA() AND table_name = 'inbound_opt_outs'
+                    AND constraint_type = 'FOREIGN KEY'""", Integer.class)).isZero();
+        // Two requests within the same second keep their order.
+        assertThat(jdbc.queryForObject("""
+                SELECT MIN(datetime_precision) FROM information_schema.columns WHERE table_schema = SCHEMA()
+                    AND table_name = 'inbound_opt_outs' AND column_name IN ('received_at', 'processed_at', 'claimed_until')
+                """, Integer.class)).isEqualTo(6);
+    }
+
     /** In the shared database, so after whatever the other tests did: nothing adds nor deletes a row. */
     @Test
     void v9CreatesAllTheStripes() {
@@ -442,6 +465,6 @@ class SchemaMigrationTest {
                 String.class))
                 .contains("clinics", "users", "services", "waitlist_entries", "slots", "slot_offers",
                         "staff_invitations", "audit_logs", "demo_session_daily", "sms_dispatches",
-                        "notification_outbox", "contact_send_locks");
+                        "notification_outbox", "contact_send_locks", "inbound_opt_outs");
     }
 }
