@@ -98,6 +98,31 @@ app:
       # Adresse d'un domaine vérifié chez Resend, ex. « CréneauLibre <offres@example.com> ».
       from-email: ${RESEND_FROM_EMAIL:}
       base-url: ${RESEND_BASE_URL:https://api.resend.com}
+  notification:
+    # Retries of the offers sent by SMS and email; the values are justified in docs/decisions.md.
+    retry:
+      # NOTIFICATION_RETRY_ENABLED: task that sends the messages left in the outbox, and the alerts below. false: only
+      # the first attempt is made, and the messages that fail stay PENDING unless another instance runs the task.
+      enabled: ${NOTIFICATION_RETRY_ENABLED:true}
+      # Including the first attempt.
+      max-attempts: ${NOTIFICATION_RETRY_MAX_ATTEMPTS:5}
+      # Delay after the first attempt; it doubles after each one, up to max-delay, then varies by jitter-factor.
+      initial-delay: ${NOTIFICATION_RETRY_INITIAL_DELAY:30s}
+      max-delay: ${NOTIFICATION_RETRY_MAX_DELAY:5m}
+      jitter-factor: ${NOTIFICATION_RETRY_JITTER_FACTOR:0.25}
+      # Delay between two runs of the task.
+      poll-interval: ${NOTIFICATION_RETRY_POLL_INTERVAL:15s}
+      # After this time, an attempt that never ended is taken over. Must be longer than the connect and read timeouts
+      # together: the application refuses to start otherwise.
+      claim-lease: ${NOTIFICATION_RETRY_CLAIM_LEASE:60s}
+      # Longest delay accepted from the Retry-After header of a provider.
+      max-retry-after: ${NOTIFICATION_RETRY_MAX_RETRY_AFTER:5m}
+  ops-alert:
+    # OPS_ALERT_EMAIL_ENABLED: email to ADMIN_EMAILS, through Resend, when messages could not be delivered. Counts and
+    # error codes only.
+    email-enabled: ${OPS_ALERT_EMAIL_ENABLED:false}
+    # OPS_ALERT_WINDOW: at most one email per window, for all the failures meanwhile.
+    window: ${OPS_ALERT_WINDOW:15m}
   expiration:
     # EXPIRATION_ENABLED / EXPIRATION_INTERVAL : tâche qui expire offres et créneaux (délai entre deux passages).
     enabled: ${EXPIRATION_ENABLED:true}

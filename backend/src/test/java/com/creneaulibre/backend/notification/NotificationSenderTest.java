@@ -85,8 +85,10 @@ class NotificationSenderTest {
 
     @Test
     void theLogSenderLogsTheChannelWithoutAnyPatientData(CapturedOutput output) {
-        new LogNotificationSender().send(NOTIFICATION);
+        DeliveryResult result = new LogNotificationSender().send(NOTIFICATION);
 
+        // The outbox must not say that the patient received something.
+        assertThat(result).isEqualTo(DeliveryResult.refused("NO_PROVIDER"));
         assertThat(output).contains("Notification SMS not sent")
                 .doesNotContain("+15145550199", "/claim/abc", "Marie");
     }

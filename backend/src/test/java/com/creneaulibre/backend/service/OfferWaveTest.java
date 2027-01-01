@@ -15,6 +15,7 @@ import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.SlotStatus;
 import com.creneaulibre.backend.domain.WaitlistEntry;
 import com.creneaulibre.backend.domain.WaitlistStatus;
+import com.creneaulibre.backend.notification.DeliveryResult;
 import com.creneaulibre.backend.notification.NotificationSender;
 import com.creneaulibre.backend.notification.OfferNotification;
 import com.creneaulibre.backend.repository.ClinicRepository;
@@ -63,7 +64,10 @@ class OfferWaveTest {
     private TaskExecutor executor;
 
     static NotificationSender sender() {
-        return SENT::add;
+        return notification -> {
+            SENT.add(notification);
+            return DeliveryResult.sent();
+        };
     }
 
     static TaskExecutor executor() {

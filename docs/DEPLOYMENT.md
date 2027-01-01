@@ -60,6 +60,12 @@ TWILIO_FROM_NUMBER=<+1514xxxxxxx>
 # TWILIO_SMS_WEBHOOK_URL=https://api.creneaulibre.ca/api/webhooks/twilio/sms
 RESEND_API_KEY=<re_...>
 RESEND_FROM_EMAIL=CréneauLibre <offres@creneaulibre.ca>
+# Optional: email to ADMIN_EMAILS when messages could not be delivered, at most one per window (off by default).
+# OPS_ALERT_EMAIL_ENABLED=true
+# ADMIN_EMAILS also gives access to the usage statistics: see the README before adding an address.
+# ADMIN_EMAILS=<admin@...>
+# OPS_ALERT_WINDOW=15m
+# Retries: the defaults are justified in docs/decisions.md. NOTIFICATION_RETRY_ENABLED=false stops them, and the alerts.
 
 # Stripe Billing (optional at first; required to enable Checkout/Portal/Webhooks)
 STRIPE_SECRET_KEY=<sk_live_... or sk_test_...>
@@ -140,3 +146,20 @@ This procedure requires Arpan's approval. Nothing in it is executed by the pull 
 3. **Deployment without overlapping instances.** Confirm that the production `APP_API_PUBLIC_BASE_URL` is an `https://` URL, because the new version refuses to start otherwise. Stop all old backend instances before starting the new one, so that no old instance runs during or after the migration: an old instance would write entries without the new consent data. Then start the new backend, which runs `V8` at startup.
 4. **Verification.** Check that `flyway_schema_history` has version `8` with `success = 1`, that `GET /api/health` returns `200`, and that the logs show no startup error. Run `SELECT COUNT(*) FROM waitlist_entries WHERE unsubscribe_token IS NULL;` (expected: `0`) and compare `SELECT COUNT(*), COUNT(DISTINCT unsubscribe_token) FROM waitlist_entries;` (both values must be equal). Check the waitlist statuses with fictitious or internal data, without sending real messages unless approved. Configure the Twilio inbound webhook only after approval.
 5. **Rollback.** MySQL DDL cannot be rolled back as a whole; do not drop columns while the service is running. Stop the new backend. If the service was not yet reopened and no new data was written, restore the snapshot from step 2 and deploy the previous backend. If new data was written, first save the current database: restoring the snapshot loses every change since then, including opt-outs, which must be reapplied before any message is sent. Prefer fixing forward in that case.
+
+---
+
+## 7. Migration `V9`: Notification Outbox
+
+`V9` only adds the empty table `notification_outbox`: no existing row changes, and no earlier offer is sent again. This procedure requires Arpan's approval. Nothing in it is executed by the pull request itself.
+
+1. **Rehearsal from `V8` to `V9` on a MySQL 8 copy with fictitious data.** Create a disposable MySQL 8.0 database, apply `V1`–`V8` with Flyway (`target=8`), and add fictitious data: a real clinic and a demo, entries, slots, `PENDING` and `EXPIRED` offers, and a row in `sms_dispatches`. Note `CHECKSUM TABLE` for each table, then apply `V9__notification_outbox.sql` with Flyway. Check that:
+   - the checksums are the same, and `notification_outbox` is empty;
+   - a second row for the same `offer_id` and `channel` is refused (error `1062`);
+   - deleting an offer deletes its rows in `notification_outbox`.
+2. **Backup.** Take a full MySQL snapshot or backup of production.
+3. **Deployment.** The new backend runs `V9` at startup. An old instance that still runs ignores the table: its messages are attempted once, as before.
+4. **Verification.** Check that `flyway_schema_history` has version `9` with `success = 1`, and that `GET /api/health` returns `200`. Later, `SELECT status, last_error_code, COUNT(*) FROM notification_outbox GROUP BY status, last_error_code;` shows the deliveries without any patient data. Search the logs for `NOTIFICATION_DELIVERY_FAILED`.
+5. **Rollback.** Deploy the previous backend and keep the table: the previous version starts with it. The messages still `PENDING` are not sent meanwhile. If the new version is deployed again, those whose offer has expired are cancelled, not sent.
+
+> **Deleting a clinic by hand**: delete its offers, slots and waitlist entries first, in the order of `DemoClinicCleanupService`. On MySQL 9.7.4, `DELETE FROM clinics` alone can leave patient data behind (see `docs/decisions.md`). MySQL 8.0 is not affected.

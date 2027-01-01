@@ -8,6 +8,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -20,14 +21,17 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.web.client.RestClient;
 
 @Configuration
-@EnableConfigurationProperties(NotificationProperties.class)
+@EnableConfigurationProperties({NotificationProperties.class, RetryProperties.class, OpsAlertProperties.class})
 class NotificationConfig {
 
     private static final Logger log = LoggerFactory.getLogger(NotificationConfig.class);
 
     static final int CORE_POOL_SIZE = 4;
     static final int MAX_POOL_SIZE = 8;
-    /** Quelques centaines de patients par annulation ; au-delà, mieux vaut un rejet tracé qu'une mémoire saturée. */
+    /**
+     * Quelques centaines de patients par annulation ; au-delà, mieux vaut un rejet tracé qu'une mémoire saturée. The
+     * outbox still holds the rejected messages: NotificationRetryJob submits them again.
+     */
     static final int QUEUE_CAPACITY = 1000;
 
     /**
@@ -122,6 +126,11 @@ class NotificationConfig {
             throw new IllegalArgumentException(variable + " doit contenir un nom d'hôte valide");
         }
         return url;
+    }
+
+    @Bean
+    RetryBackoff retryBackoff(RetryProperties retry) {
+        return new RetryBackoff(retry, () -> ThreadLocalRandom.current().nextDouble());
     }
 
     /**

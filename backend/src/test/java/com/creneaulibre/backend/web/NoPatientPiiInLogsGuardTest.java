@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -29,15 +30,21 @@ import com.creneaulibre.backend.domain.User;
 import com.creneaulibre.backend.domain.UserRole;
 import com.creneaulibre.backend.domain.WaitlistEntry;
 import com.creneaulibre.backend.notification.ConsentGatedNotificationSender;
+import com.creneaulibre.backend.notification.DeliveryResult;
+import com.creneaulibre.backend.notification.NotificationDispatcher;
+import com.creneaulibre.backend.notification.NotificationOutbox;
+import com.creneaulibre.backend.notification.NotificationRetryJob;
 import com.creneaulibre.backend.notification.NotificationSender;
 import com.creneaulibre.backend.notification.OfferNotification;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
+import com.creneaulibre.backend.notification.OpsAlertService;
 import com.creneaulibre.backend.notification.TwilioSignatures;
 import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.ServiceRepository;
 import com.creneaulibre.backend.repository.SlotRepository;
 import com.creneaulibre.backend.repository.UserRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
+import com.creneaulibre.backend.security.AdminProperties;
 import com.creneaulibre.backend.service.DemoClinicCleanupService;
 import com.creneaulibre.backend.service.OfferExpirationService;
 import com.creneaulibre.backend.service.SlotClaimService;
@@ -64,6 +71,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration;
+import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.task.SyncTaskExecutor;
@@ -74,6 +82,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -161,6 +170,9 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
 
     @MockitoSpyBean
     private DemoClinicCleanupService demoCleanup;
+
+    @MockitoSpyBean
+    private NotificationRetryJob retries;
 
     @Autowired
     private ApplicationContext context;
@@ -557,6 +569,16 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
         });
     }
 
+    /** The query that lists the messages to retry; what happens next is covered by theRetriesLogNoPatientData. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aFailedRetryTaskLogsNoPatientData(boolean virtualThreads) throws Exception {
+        aFailedScheduledTaskLogsNoPatientData("app.notification.retry", virtualThreads, () -> {
+            doThrow(quoting(SMS_PATIENT)).when(retries).dispatchDue();
+            return () -> verify(retries, timeout(10_000).atLeast(2)).dispatchDue();
+        });
+    }
+
     private interface FailingTask {
         /** @return waits for the second run: the failure of the first one is then logged, and did not stop the task */
         Runnable prepare();
@@ -575,8 +597,13 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
                 .withConfiguration(AutoConfigurations.of(TaskSchedulingAutoConfiguration.class))
                 // Not visible from here; the one whose property is not enabled is ignored.
                 .withUserConfiguration(Class.forName(configs + "ExpirationSchedulingConfig"),
-                        Class.forName(configs + "DemoCleanupSchedulingConfig"))
+                        Class.forName(configs + "DemoCleanupSchedulingConfig"),
+                        Class.forName(configs + "NotificationRetrySchedulingConfig"))
+                // Only the one of this test, whatever the default.
+                .withPropertyValues("app.expiration.enabled=false", "app.demo-cleanup.enabled=false",
+                        "app.notification.retry.enabled=false")
                 .withPropertyValues(properties + ".enabled=true", properties + ".interval=20ms",
+                        properties + ".poll-interval=20ms",
                         "spring.threads.virtual.enabled=" + virtualThreads);
         Runnable secondRun = task.prepare();
 
@@ -672,6 +699,85 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
 
         assertLoggedWithoutMessages(logs, "OfferNotificationListener", "Échec d'envoi SMS");
         assertNoneIn(logs, SMS_PATIENT.secrets());
+    }
+
+    /** A retry, a last failure, an ambiguous one, a cancellation and an unexpected exception, then the alert. */
+    @Test
+    void theRetriesLogNoPatientData() throws Exception {
+        List<String> secrets = new ArrayList<>(allSecrets());
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            for (Patient patient : List.of(SMS_PATIENT, EMAIL_PATIENT, CLINIC_PATIENT)) {
+                add(clinic, patient);
+            }
+            doReturn(DeliveryResult.retryable("TWILIO_HTTP_503", SMS_PATIENT.email())).when(sender).send(any());
+            postAs(clinic.token(), clinic.path("/slots/" + bookedSlot(clinic) + "/cancel"), null)
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.offersSent").value(3));
+            secrets.addAll(tokens());
+            secrets.addAll(unsubscribeTokens());
+            List<Long> ids = jdbc.queryForList("SELECT id FROM notification_outbox ORDER BY id", Long.class);
+            assertThat(ids).hasSize(4);
+            // The clock does not move in this test.
+            jdbc.update("UPDATE notification_outbox SET next_attempt_at = '2027-01-15 12:00:00'");
+
+            doReturn(DeliveryResult.permanent("TWILIO_21211"))
+                    .doReturn(DeliveryResult.ambiguous("TWILIO_READ_TIMEOUT_AMBIGUOUS"))
+                    .doReturn(DeliveryResult.refused("OPTED_OUT"))
+                    .doThrow(quoting(CLINIC_PATIENT)).when(sender).send(any());
+            retries.dispatchDue();
+            assertThat(jdbc.queryForList("SELECT status FROM notification_outbox ORDER BY id", String.class))
+                    .containsExactly("FAILED", "FAILED", "CANCELLED", "FAILED");
+        });
+
+        assertThat(logs).anyMatch(log -> log.contains("NOTIFICATION_RETRY_SCHEDULED"))
+                .anyMatch(log -> log.contains("NOTIFICATION_DELIVERY_FAILED") && log.contains("TWILIO_21211"))
+                .anyMatch(log -> log.contains("NOTIFICATION_DELIVERY_FAILED") && log.contains("AMBIGUOUS"))
+                .anyMatch(log -> log.contains("NOTIFICATION_CANCELLED"));
+        assertLoggedWithoutMessages(logs, "NotificationDispatcher", "Échec d'envoi SMS");
+        assertNoneIn(logs, secrets);
+    }
+
+    /** The real service, whose calls to Resend fail: nothing listens on the port. */
+    @Test
+    void aFailedOpsAlertLogsNoPatientDataNorAdministrator() throws Exception {
+        List<String> secrets = new ArrayList<>(allSecrets());
+        secrets.addAll(List.of("ops.zorblatt@example.test", "re_guard_secret"));
+
+        List<String> logs = capture(() -> new ApplicationContextRunner()
+                .withInitializer(child -> child.getBeanFactory()
+                        .setConversionService(ApplicationConversionService.getSharedInstance()))
+                .withParent(context)
+                .withUserConfiguration(
+                        Class.forName("com.creneaulibre.backend.notification.NotificationConfig"),
+                        NotificationOutbox.class, NotificationDispatcher.class, OpsAlertService.class)
+                // The name that Spring Boot gives it, to hide the one of the parent.
+                .withBean("app.admin-" + AdminProperties.class.getName(), AdminProperties.class,
+                        () -> new AdminProperties("ops.zorblatt@example.test", ""))
+                .withPropertyValues("spring.profiles.active=test", "app.ops-alert.email-enabled=true",
+                        "app.notifications.resend.api-key=re_guard_secret",
+                        "app.notifications.resend.from-email=offres@example.test",
+                        "app.notifications.resend.base-url=http://127.0.0.1:9")
+                .run(child -> {
+                    assertThat(child).hasNotFailed();
+                    Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+                    add(clinic, SMS_PATIENT);
+                    doReturn(DeliveryResult.retryable("TWILIO_HTTP_503")).when(sender).send(any());
+                    postAs(clinic.token(), clinic.path("/slots/" + bookedSlot(clinic) + "/cancel"), null)
+                            .andExpect(status().isOk());
+                    secrets.addAll(tokens());
+                    secrets.addAll(unsubscribeTokens());
+                    jdbc.update("UPDATE notification_outbox SET next_attempt_at = '2027-01-15 12:00:00'");
+                    doReturn(DeliveryResult.permanent("TWILIO_21211")).when(sender).send(any());
+                    // The dispatcher of the child, which reports to the alert service of the child.
+                    ReflectionTestUtils.invokeMethod(child.getBean(NotificationDispatcher.class), "dispatch",
+                            jdbc.queryForObject("SELECT id FROM notification_outbox", Long.class));
+                    child.getBean(OpsAlertService.class).sendIfDue();
+                }));
+
+        assertThat(logs).anyMatch(log -> log.contains("NOTIFICATION_DELIVERY_FAILED"))
+                .anyMatch(log -> log.contains("OPS_ALERT_NOT_SENT failures=1 errorCode=RESEND_CONNECTION_FAILED"));
+        assertNoneIn(logs, secrets);
     }
 
     /** Only the suppressed exceptions quote the patient, as when closing a resource fails too. */

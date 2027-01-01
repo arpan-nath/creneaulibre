@@ -17,6 +17,65 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 
 ## Entries
 
+## 2026-12-31 — Loop 2: send retries and ops alerts
+
+- Question: a message was attempted once, from memory. A failure of a provider, or a restart, lost it, and only a log said so. How to send it again without sending it twice?
+- Options: A / retry in memory. B / an outbox in the database, with a scheduled job. C / a message broker.
+- Choice: B. A loses everything on a restart. C adds a paid service. The migration `V9` only adds the table `notification_outbox`.
+- **Outbox**: one row per offer and channel, written in the transaction that creates the offer, never for a demo. The sending after the commit and the job (every 15 seconds) go through the same atomic claim, an `UPDATE` that only one thread of one instance can win. The claim expires after 60 seconds, so that a message survives a restart. The application refuses to start if this is not longer than the connect and read timeouts together.
+- **No patient data in the table**: the contact, the name and the link are read again for each attempt.
+- **Checked again before each attempt**: the offer is pending and not expired, the slot is open and has not started, the clinic is the same, then the consent and the opt-outs (`ConsentGatedNotificationSender`). Otherwise the message is `CANCELLED`.
+
+### Which failures are retried
+
+| Answer | Twilio (SMS) | Resend (email) |
+| --- | --- | --- |
+| 2xx | sent | sent |
+| Connection never established | retried | retried |
+| 408, 5xx | retried | retried |
+| 429 | retried ([20429](https://www.twilio.com/docs/api/errors/20429): not processed, safe to retry) | retried, except `daily_quota_exceeded` and `monthly_quota_exceeded` |
+| 409 | final | `concurrent_idempotent_requests` and `resource_locked` retried; `invalid_idempotent_request` final |
+| Other 3xx and 4xx | final, such as [21211](https://www.twilio.com/docs/api/errors/21211) (invalid number) and [21610](https://www.twilio.com/docs/api/errors/21610) (STOP, recorded as an opt-out) | final |
+| No answer after the request was sent | **ambiguous, never retried** | retried with the same key |
+
+- Sources: [Twilio best practices](https://www.twilio.com/docs/usage/rest-api-best-practices) (exponential backoff; a 429 was not processed), [Resend errors](https://resend.com/docs/api-reference/errors), [Resend rate limit](https://resend.com/docs/api-reference/rate-limit) (`retry-after` in seconds), [Resend idempotency keys](https://resend.com/docs/dashboard/emails/idempotency-keys) (kept 24 hours; the same key and content are not sent again).
+- **Not in those sources, chosen here**: the Twilio page says nothing about the 5xx, the timeouts or an idempotency key for a POST. A 5xx is taken for a message that was not created, which is not guaranteed. The webhook follows the rules of Twilio: the key is sent to it, but nothing proves that it uses it.
+- **Twilio without an answer**: the SMS may have left. Patients must not receive it twice, so it ends as `FAILED` with `TWILIO_READ_TIMEOUT_AMBIGUOUS`, and someone is alerted. The same goes for an SMS interrupted by a restart during the call (`SEND_INTERRUPTED_AMBIGUOUS`). The price: some of these patients receive nothing by SMS.
+- **Email**: the `Idempotency-Key` is the same for all the attempts of a row, and holds its id and creation time only. All the attempts fit well within the 24 hours.
+
+### When
+
+| Setting (`app.notification.retry.*`) | Value | Why |
+| --- | --- | --- |
+| `max-attempts` | 5 | four retries, over about 7.5 minutes: 30 s, 1, 2, then 4 minutes |
+| `initial-delay`, `max-delay` | 30 s, 5 min | an offer lasts 30 minutes by default: the last attempt must leave the patient time to answer |
+| `jitter-factor` | 0.25 | a cancellation notifies everyone at once: the retries must not all come back together |
+| `max-retry-after` | 5 min | `Retry-After` can only lengthen the delay, up to this limit |
+| `poll-interval` | 15 s | small compared with the first delay |
+| `claim-lease` | 60 s | above the timeouts of a call |
+
+No attempt is planned at or after the end of the offer or the start of the slot: the message is then `FAILED`. These values come from reasoning, not from a measurement of real failures.
+
+### When it fails for good
+
+- The row becomes `FAILED`, and an ERROR `NOTIFICATION_DELIVERY_FAILED` gives the ids, the channel, the number of attempts and a code of the application. Never a text of the provider.
+- With `OPS_ALERT_EMAIL_ENABLED=true` (off by default), `ADMIN_EMAILS` receive one email per 15 minutes at most, through Resend, with counts by channel and code. A failed alert is logged (`OPS_ALERT_NOT_SENT`) and never causes another one.
+- 21610 is logged as a failure but not alerted: the patient chose it, and there is nothing to repair.
+
+### Limits
+
+- The counts of the alerts are in memory, for each instance: a restart loses them, not the logs. If Resend itself is down, the alert does not leave either.
+- `NOTIFICATION_RETRY_ENABLED=false` also stops the alerts, and the messages that fail stay `PENDING`.
+- A message whose offer expires while the application is stopped is `CANCELLED` with a warning, without an alert.
+- The slot is checked right before the call, without a lock: a claim in between can still cross a message.
+- The status is not visible to the clinic, and nothing alerts when the service itself stops: Loop 3.
+- "Sent" means accepted by the provider, not received by the patient.
+- **MySQL 9.7.4 can orphan rows when a clinic is deleted directly.** With `V9`, `DELETE FROM clinics` left offers or waitlist entries (patient data) without a clinic.
+  - Cause: the cascades that 9.7 runs outside InnoDB. Any table that refers to `slot_offers` with a foreign key triggers it, even an empty one; with `innodb_native_foreign_keys=ON`, nothing is left. MySQL 8.0.44 is not affected.
+  - The application never does this: `DemoClinicCleanupService` deletes the offers, slots and entries first, which is correct on both versions. Any manual deletion must do the same, or the server must use that setting.
+  - Dropping the foreign key on `offer_id` also avoids it. It was kept because it removes the message with its offer, and production uses MySQL 8.
+- Proof: `NotificationRetryTest`, `DeliveryClassificationTest`, `RetryBackoffTest`, `OpsAlertServiceTest`, `NotificationRetrySchedulingTest`, `SchemaMigrationTest`, `NoPatientPiiInLogsGuardTest`; `V8` to `V9` rehearsed with fake data on MySQL 8.0.44 and 9.7.4; whole suite: 1676 tests, 0 failures, 0 skipped, on H2, MySQL 8.0.44 and 9.7.4. Eight bugs planted on purpose, all caught: lease ignored, clinic not checked, interrupted SMS sent again, Twilio timeout retried, idempotency key removed, recipient logged, alert window removed, slot not checked again.
+
 ## 2026-12-31 — The halt waits for the graceful shutdown, and for no log
 
 - Question: after an `Error`, when to halt the JVM if the shutdown hangs? The halt came after 30 seconds, which could interrupt a shutdown that was going well. It was also scheduled after the log of the `Error`, so a log that blocked prevented it.
@@ -227,9 +286,9 @@ This procedure requires Arpan's approval. Nothing in it is executed by the pull 
   - 0 messages without consent or after an opt-out: a known gap when this entry was written, enforced since Loop 1 (PR #17) by `ConsentNotificationGuardTest`, `TwilioWebhookApiTest`, `PublicUnsubscribeApiTest`, `ContactNormalizerTest` and `ConsentTextsSyncTest`.
 - Enforced today, in CI job `guards` (new): no disabled, skipped or focused test, and no build that skips the tests, by `scripts/check-no-disabled-tests.sh`. One documented exception: `backend/Dockerfile`.
 - Known gaps, not enforced:
-  - Loops 2–3: delivery status visible to the clinic, retries, failure alerts.
+  - Loops 2–3: delivery status visible to the clinic, retries, failure alerts. Retries and alerts on failed messages exist since Loop 2 (see above).
   - SMS delivered in < 30 seconds: latency not instrumented yet.
-  - A message already queued when the slot is claimed can still leave: the slot is not checked again before sending. Not assigned to a loop.
+  - A message already queued when the slot is claimed can still leave: the slot is not checked again before sending. Fixed by Loop 2, which checks it before each attempt.
   - `main` has no branch protection: GitHub does not block a merge when a CI job is red.
 - Side effect: the new tests add Spring contexts, whose idle connection pools exceeded the 151 connections of MySQL. The test profile now releases idle connections (peak of 28 instead of 152); the maximum per pool is unchanged.
 - Proof: `./scripts/check-no-disabled-tests.sh`; `cd backend && mvn -B test`: 1117 tests, 0 failures, 0 skipped, on H2 and on MySQL 8.4.6; `cd frontend && npm test`: 386 tests passed.

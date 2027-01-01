@@ -6,7 +6,6 @@ import com.creneaulibre.backend.IntegrationTest;
 import com.creneaulibre.backend.config.FatalErrorShutdown;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -34,10 +33,7 @@ class UncaughtErrorLogTest {
 
     private static final String[] SECRETS = {"Marie", "+15145550199", "/claim/abc"};
 
-    private static final OfferNotification NOTIFICATION = new OfferNotification(
-            Channel.SMS, "+15145550199", "http://localhost:3000/claim/abc", "Marie", "Clinique Rosemont",
-            "Nettoyage dentaire", Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"),
-            7L, null, null);
+    private static final QueuedNotification NOTIFICATION = new QueuedNotification(5, Channel.SMS);
 
     /** The one of the application, with its real threads. */
     @Autowired
@@ -67,7 +63,7 @@ class UncaughtErrorLogTest {
         AtomicInteger calls = new AtomicInteger();
         List<Thread> threads = new CopyOnWriteArrayList<>();
         CountDownLatch sent = new CountDownLatch(1);
-        OfferNotificationListener listener = new OfferNotificationListener(OpenConsentGate.to(notification -> {
+        OfferNotificationListener listener = new OfferNotificationListener(StubDispatcher.to(notification -> {
             if (calls.incrementAndGet() == 1) {
                 threads.add(Thread.currentThread());
                 throw patientError();

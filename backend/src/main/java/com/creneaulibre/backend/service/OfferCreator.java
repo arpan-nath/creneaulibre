@@ -7,8 +7,11 @@ import com.creneaulibre.backend.domain.OfferStatus;
 import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.WaitlistEntry;
+import com.creneaulibre.backend.notification.NotificationOutbox;
 import com.creneaulibre.backend.notification.OfferNotification;
+import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import com.creneaulibre.backend.notification.OffersCreatedEvent;
+import com.creneaulibre.backend.notification.QueuedNotification;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -33,50 +36,45 @@ class OfferCreator {
     private static final Logger log = LoggerFactory.getLogger(OfferCreator.class);
 
     private final SlotOfferRepository offers;
-    private final PublicLinks links;
+    private final NotificationOutbox outbox;
     private final ApplicationEventPublisher events;
     private final ContactOptOuts optOuts;
 
-    OfferCreator(SlotOfferRepository offers, PublicLinks links, ApplicationEventPublisher events,
+    OfferCreator(SlotOfferRepository offers, NotificationOutbox outbox, ApplicationEventPublisher events,
             ContactOptOuts optOuts) {
         this.offers = offers;
-        this.links = links;
+        this.outbox = outbox;
         this.events = events;
         this.optOuts = optOuts;
     }
 
     /**
-     * Creates one PENDING offer per entry, which becomes NOTIFIED. The slot and the entries must be locked.
+     * Creates one PENDING offer per entry, which becomes NOTIFIED. The slot and the entries must be locked. The messages
+     * to send are stored in the same transaction: an offer never exists without them.
      *
      * @param now truncated to the second, like the columns
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void offer(Slot slot, List<WaitlistEntry> lockedEntries, Instant now) {
         Clinic clinic = slot.getClinic();
-        List<OfferNotification> notifications = new ArrayList<>();
+        List<QueuedNotification> notifications = new ArrayList<>();
         Map<Long, ChannelConsentStatus> sms = optOuts.smsStatuses(lockedEntries);
         for (WaitlistEntry entry : lockedEntries) {
             SlotOffer offer = offers.save(new SlotOffer(slot, entry, RandomTokens.next(), OfferStatus.PENDING,
                     now.plus(SlotService.OFFER_VALIDITY), now));
             entry.markNotified();
             if (clinic.isDemo()) {
-                // Anyone can open a demo and enter any contact details: no message is even built.
+                // Anyone can open a demo and enter any contact details: no message is even stored.
                 log.info("Demo clinic {}: skipping external notification for offer {}", clinic.getId(), offer.getId());
                 continue;
             }
-            List<OfferNotification> messages =
-                    OfferNotification.forOffer(offer, links.claimUrl(offer.getToken()),
-                            links.unsubscribeUrl(entry.getUnsubscribeToken()),
-                            links.oneClickUnsubscribeUrl(entry.getUnsubscribeToken()));
-            if (sms.get(entry.getId()) != ChannelConsentStatus.OK) {
-                messages = messages.stream()
-                        .filter(message -> message.channel() != OfferNotification.Channel.SMS)
-                        .toList();
-            }
-            if (messages.isEmpty()) {
+            List<Channel> channels = OfferNotification.channelsFor(entry).stream()
+                    .filter(channel -> channel != Channel.SMS || sms.get(entry.getId()) == ChannelConsentStatus.OK)
+                    .toList();
+            if (channels.isEmpty()) {
                 log.warn("Offre {} : aucune coordonnée pour le canal {}", offer.getId(), entry.getNotifyChannel());
             }
-            notifications.addAll(messages);
+            channels.forEach(channel -> notifications.add(outbox.add(offer, channel, now)));
         }
         // Les envois n'ont lieu qu'après le commit (voir OfferNotificationListener).
         events.publishEvent(new OffersCreatedEvent(notifications));

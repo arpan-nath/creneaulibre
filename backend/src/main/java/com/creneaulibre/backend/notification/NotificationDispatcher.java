@@ -1,0 +1,211 @@
+package com.creneaulibre.backend.notification;
+
+import com.creneaulibre.backend.config.StackTraces;
+import com.creneaulibre.backend.domain.OfferStatus;
+import com.creneaulibre.backend.domain.Slot;
+import com.creneaulibre.backend.domain.SlotOffer;
+import com.creneaulibre.backend.domain.SlotStatus;
+import com.creneaulibre.backend.notification.NotificationOutbox.Claim;
+import com.creneaulibre.backend.notification.OfferNotification.Channel;
+import com.creneaulibre.backend.repository.SlotOfferRepository;
+import com.creneaulibre.backend.service.PublicLinks;
+import java.time.Clock;
+import java.time.Instant;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Makes one attempt to send a message of the outbox, whether it is the first one or not: claims the row, checks again
+ * that the offer is still worth announcing, goes through the consent gate, then stores what became of it.
+ *
+ * <p>An Error is not caught: it shuts the application down, and the row stays claimed until its lease is over.
+ */
+@Component
+public class NotificationDispatcher {
+
+    private static final Logger log = LoggerFactory.getLogger(NotificationDispatcher.class);
+
+    private static final String CLINIC_MISMATCH = "CLINIC_MISMATCH";
+
+    /** The patient had replied STOP: recorded as an opt-out, and nothing for the administrators to fix. */
+    private static final String TWILIO_OPTED_OUT = "TWILIO_21610";
+
+    /**
+     * @param notification null if it must not be sent
+     * @param refusal why, as a code; otherwise null
+     * @param deadline the message is useless from then on
+     */
+    private record Plan(OfferNotification notification, String refusal, Instant deadline) {
+
+        static Plan refused(String code) {
+            return new Plan(null, code, null);
+        }
+    }
+
+    private final NotificationOutbox outbox;
+    private final SlotOfferRepository offers;
+    private final PublicLinks links;
+    private final ConsentGatedNotificationSender gate;
+    private final RetryProperties retry;
+    private final RetryBackoff backoff;
+    private final OpsAlertService alerts;
+    private final Clock clock;
+    private final TransactionTemplate freshRead;
+
+    NotificationDispatcher(NotificationOutbox outbox, SlotOfferRepository offers, PublicLinks links,
+            ConsentGatedNotificationSender gate, RetryProperties retry, NotificationProperties notifications,
+            RetryBackoff backoff, OpsAlertService alerts, Clock clock, PlatformTransactionManager transactionManager) {
+        if (retry.claimLease().compareTo(notifications.connectTimeout().plus(notifications.readTimeout())) <= 0) {
+            throw new IllegalArgumentException("app.notification.retry.claim-lease must be longer than "
+                    + "app.notifications.connect-timeout and read-timeout together: a message could be sent twice");
+        }
+        this.outbox = outbox;
+        this.offers = offers;
+        this.links = links;
+        this.gate = gate;
+        this.retry = retry;
+        this.backoff = backoff;
+        this.alerts = alerts;
+        this.clock = clock;
+        // Always a new one: its persistence context holds no entity read earlier.
+        this.freshRead = new TransactionTemplate(transactionManager);
+        this.freshRead.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.freshRead.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.freshRead.setReadOnly(true);
+    }
+
+    /** Does nothing if the message is not due, is over, or is being sent by another thread or instance. */
+    void dispatch(long outboxId) {
+        Instant now = clock.instant();
+        outbox.claim(outboxId, now, now.plus(retry.claimLease())).ifPresent(claim -> dispatch(claim, now));
+    }
+
+    private void dispatch(Claim claim, Instant now) {
+        if (claim.interrupted() && claim.channel() == Channel.SMS) {
+            // Same choice as for a provider that does not answer: nothing would recognize a second SMS.
+            fail(claim, claim.attempts(), DeliveryResult.ambiguous("SEND_INTERRUPTED_AMBIGUOUS"));
+            return;
+        }
+        if (claim.attempts() >= retry.maxAttempts()) {
+            // Only after interruptions: otherwise, the last attempt closes the row.
+            fail(claim, claim.attempts(), DeliveryResult.permanent("SEND_INTERRUPTED"));
+            return;
+        }
+        Plan plan = freshRead.execute(status -> plan(claim, now));
+        if (plan.refusal() != null) {
+            cancel(claim, plan.refusal());
+            return;
+        }
+        if (!outbox.start(claim, now)) {
+            logLostClaim(claim);
+            return;
+        }
+        finish(claim, send(claim, plan.notification()), plan.deadline());
+    }
+
+    /** The state of the offer may have changed since the message was created, or since the previous attempt. */
+    private Plan plan(Claim claim, Instant now) {
+        SlotOffer offer = offers.findForDelivery(claim.offerId()).orElse(null);
+        if (offer == null) {
+            return Plan.refused("OFFER_NOT_FOUND");
+        }
+        Slot slot = offer.getSlot();
+        Long clinicId = slot.getClinic().getId();
+        if (clinicId != claim.clinicId() || !clinicId.equals(offer.getWaitlistEntry().getClinic().getId())) {
+            return Plan.refused(CLINIC_MISMATCH);
+        }
+        if (offer.getStatus() != OfferStatus.PENDING) {
+            return Plan.refused("OFFER_NOT_PENDING");
+        }
+        if (slot.getStatus() != SlotStatus.OPEN) {
+            return Plan.refused("SLOT_NOT_OPEN");
+        }
+        if (slot.hasStartedAt(now)) {
+            return Plan.refused("SLOT_STARTED");
+        }
+        if (offer.isDueAt(now)) {
+            return Plan.refused("OFFER_EXPIRED");
+        }
+        // The creation date as well, in case the ids start again from 1 in a new database with the same Resend account.
+        String key = "outbox-" + claim.id() + "-" + claim.createdAt().getEpochSecond();
+        Instant deadline = slot.getStartsAt().isBefore(offer.getExpiresAt())
+                ? slot.getStartsAt() : offer.getExpiresAt();
+        return new Plan(OfferNotification.of(claim.channel(), offer, links, key), null, deadline);
+    }
+
+    private DeliveryResult send(Claim claim, OfferNotification notification) {
+        try {
+            return gate.send(notification);
+        } catch (Exception e) {
+            // Not a failure known to the senders: the message may have left. Only an email is recognized when sent again.
+            log.error("Échec d'envoi {}{}", claim.channel(), StackTraces.withoutMessages(e));
+            return claim.channel() == Channel.EMAIL
+                    ? DeliveryResult.retryable("UNEXPECTED_ERROR")
+                    : DeliveryResult.ambiguous("UNEXPECTED_ERROR_AMBIGUOUS");
+        }
+    }
+
+    private void finish(Claim claim, DeliveryResult result, Instant deadline) {
+        // Read again: the provider may have been slow.
+        Instant now = clock.instant();
+        int attempts = claim.attempts() + 1;
+        switch (result.outcome()) {
+            case SENT -> {
+                if (!outbox.sent(claim, attempts, now)) {
+                    logLostClaim(claim);
+                }
+            }
+            case REFUSED -> cancel(claim, result.errorCode());
+            case PERMANENT, AMBIGUOUS -> fail(claim, attempts, result);
+            case RETRYABLE -> backoff.nextAttempt(attempts, result.retryAfter(), now, deadline).ifPresentOrElse(
+                    next -> {
+                        if (outbox.retryAt(claim, attempts, next, result.errorCode(), now)) {
+                            log.warn("NOTIFICATION_RETRY_SCHEDULED {} nextAttemptAt={}",
+                                    describe(claim, attempts, result.errorCode()), next);
+                        } else {
+                            logLostClaim(claim);
+                        }
+                    },
+                    () -> fail(claim, attempts, result));
+        }
+    }
+
+    private void cancel(Claim claim, String reason) {
+        if (!outbox.cancelled(claim, reason, clock.instant())) {
+            logLostClaim(claim);
+        } else if (reason.equals(CLINIC_MISMATCH)) {
+            // Never expected, unlike the others.
+            log.error("NOTIFICATION_CANCELLED {}", describe(claim, claim.attempts(), reason));
+        } else {
+            log.warn("NOTIFICATION_CANCELLED {}", describe(claim, claim.attempts(), reason));
+        }
+    }
+
+    private void fail(Claim claim, int attempts, DeliveryResult result) {
+        if (!outbox.failed(claim, attempts, result.errorCode(), clock.instant())) {
+            logLostClaim(claim);
+            return;
+        }
+        log.error("NOTIFICATION_DELIVERY_FAILED {}{}", describe(claim, attempts, result.errorCode()),
+                result.outcome() == DeliveryResult.Outcome.AMBIGUOUS
+                        ? " : no answer, the message may have been delivered. Not sent again, to avoid a duplicate" : "");
+        if (!TWILIO_OPTED_OUT.equals(result.errorCode())) {
+            alerts.recordFailure(claim.channel(), result.errorCode());
+        }
+    }
+
+    /** Another thread took the row over after the end of the lease, or the offer was deleted. */
+    private static void logLostClaim(Claim claim) {
+        log.warn("NOTIFICATION_CLAIM_LOST {}", describe(claim, claim.attempts(), "CLAIM_LOST"));
+    }
+
+    /** Only ids and codes: nothing else may be logged about a message. */
+    private static String describe(Claim claim, int attempts, String errorCode) {
+        return "outboxId=" + claim.id() + " offerId=" + claim.offerId() + " clinicId=" + claim.clinicId()
+                + " channel=" + claim.channel() + " attemptCount=" + attempts + " errorCode=" + errorCode;
+    }
+}

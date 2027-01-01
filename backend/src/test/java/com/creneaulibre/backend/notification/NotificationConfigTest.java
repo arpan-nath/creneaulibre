@@ -1,9 +1,11 @@
 package com.creneaulibre.backend.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 import com.creneaulibre.backend.consent.ContactOptOuts;
+import java.time.Duration;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -180,6 +182,27 @@ class NotificationConfigTest {
             start(profile, "", started -> assertThat(started).getFailure().rootCause()
                     .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(variable), invalid);
         }
+    }
+
+    /** The values documented and justified in docs/decisions.md; no administrator is alerted unless asked for. */
+    @Test
+    void usesTheDocumentedRetriesAndNoAlertByDefault() {
+        start("prod", "https://hooks.example.com/x", started -> {
+            assertThat(started.getBean(RetryProperties.class)).isEqualTo(new RetryProperties(5, Duration.ofSeconds(30),
+                    Duration.ofMinutes(5), 0.25, Duration.ofSeconds(60), Duration.ofMinutes(5)));
+            assertThat(started.getBean(OpsAlertProperties.class))
+                    .isEqualTo(new OpsAlertProperties(false, Duration.ofMinutes(15)));
+        });
+    }
+
+    /** Otherwise, another thread could take a message over while it is being sent. */
+    @Test
+    void refusesALeaseThatCouldEndDuringACall() {
+        RetryProperties retry = new RetryProperties(5, Duration.ofSeconds(30), Duration.ofMinutes(5), 0.25,
+                Duration.ofSeconds(7), Duration.ofMinutes(5));
+        start("test", "", started -> assertThatThrownBy(() -> new NotificationDispatcher(null, null, null, null, retry,
+                started.getBean(NotificationProperties.class), null, null, null, null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("claim-lease"));
     }
 
     /** Les variables de l'hôte ne doivent provoquer aucun envoi réel pendant les tests. */

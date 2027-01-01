@@ -16,10 +16,11 @@ class WebhookNotificationSender implements NotificationSender {
     }
 
     @Override
-    public void send(OfferNotification notification) {
-        NotificationHttp.send(client.post()
+    public DeliveryResult send(OfferNotification notification) {
+        return DeliveryClassifier.webhook(NotificationHttp.send(client.post()
                 .uri(url)
+                .headers(headers -> NotificationHttp.setIdempotencyKey(headers, notification))
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(notification), notification.channel(), "webhook");
+                .body(notification), notification.channel(), "webhook"));
     }
 }

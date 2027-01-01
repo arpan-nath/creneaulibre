@@ -41,20 +41,21 @@ class TwilioSmsNotificationSender implements NotificationSender {
     }
 
     @Override
-    public void send(OfferNotification notification) {
+    public DeliveryResult send(OfferNotification notification) {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("To", notification.recipient());
         form.add("From", from);
         form.add("Body", ConsentTexts.offerSms(
                 notification.clinicName(), notification.serviceName(), notification.claimUrl()));
-        int error = NotificationHttp.send(client.post()
+        HttpReply reply = NotificationHttp.send(client.post()
                 .uri(url)
                 .headers(headers -> headers.setBasicAuth(credentials))
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .body(form), notification.channel(), "Twilio");
-        if (error == UNSUBSCRIBED_RECIPIENT) {
+        if (reply.code() == UNSUBSCRIBED_RECIPIENT) {
             recordOptOut(notification);
         }
+        return DeliveryClassifier.twilio(reply);
     }
 
     private void recordOptOut(OfferNotification notification) {

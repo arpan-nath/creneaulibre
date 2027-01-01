@@ -25,6 +25,13 @@ app:
   expiration:
     # Les tests appellent OfferExpirationService directement.
     enabled: false
+  notification:
+    retry:
+      # The tests call NotificationRetryJob directly.
+      enabled: false
+  ops-alert:
+    # Pinned: no test may alert the real administrators.
+    email-enabled: false
   demo-cleanup:
     # The tests call DemoClinicCleanupService directly.
     enabled: false

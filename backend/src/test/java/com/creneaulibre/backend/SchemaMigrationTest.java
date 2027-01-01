@@ -41,7 +41,7 @@ class SchemaMigrationTest {
         assertThat(flyway.info().applied())
                 .allSatisfy(migration -> assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS))
                 .extracting(migration -> migration.getVersion().getVersion()).containsExactly(
-                        "1", "2", "3", "4", "5", "6", "7", "8");
+                        "1", "2", "3", "4", "5", "6", "7", "8", "9");
     }
 
     @Test
@@ -178,7 +178,7 @@ class SchemaMigrationTest {
         String url = "jdbc:h2:mem:migration-demo-sessions;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
                 + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
         JdbcTemplate fresh = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
-        assertThat(Flyway.configure().dataSource(url, "sa", "").load().migrate().migrationsExecuted).isEqualTo(8);
+        assertThat(Flyway.configure().dataSource(url, "sa", "").load().migrate().migrationsExecuted).isEqualTo(9);
         String insert = "INSERT INTO demo_session_daily (`day`) VALUES ('2026-12-30')";
 
         fresh.update(insert);
@@ -240,6 +240,51 @@ class SchemaMigrationTest {
                 + "OR email_unsubscribed_at IS NOT NULL", Integer.class)).isZero();
         assertThat(old.queryForList("SELECT unsubscribe_token FROM waitlist_entries", String.class))
                 .hasSize(6).doesNotHaveDuplicates().allSatisfy(token -> assertThat(token).hasSizeGreaterThan(31));
+    }
+
+    /** The list of the columns is exact: no contact, name, link or token of a patient may be copied there. */
+    @Test
+    void v9AddsTheOutboxWithoutAnyPatientData() {
+        assertThat(columnsOf("notification_outbox")).containsExactlyInAnyOrderEntriesOf(Map.ofEntries(
+                Map.entry("id", "NO"),
+                Map.entry("offer_id", "NO"),
+                Map.entry("clinic_id", "NO"),
+                Map.entry("channel", "NO"),
+                Map.entry("status", "NO"),
+                Map.entry("attempt_count", "NO"),
+                Map.entry("next_attempt_at", "NO"),
+                Map.entry("claimed_until", "YES"),
+                Map.entry("last_error_code", "YES"),
+                Map.entry("created_at", "NO"),
+                Map.entry("updated_at", "NO")));
+        assertThat(indexColumnsOf("notification_outbox"))
+                .containsEntry("idx_outbox_due", List.of("status", "next_attempt_at", "claimed_until"))
+                .containsValue(List.of("offer_id", "channel"));
+    }
+
+    /** A message about an earlier offer already left, or is too late. */
+    @Test
+    void v9DoesNotSendTheEarlierOffersAgain() {
+        String url = "jdbc:h2:mem:migration-outbox;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
+                + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
+        JdbcTemplate old = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
+        Flyway.configure().dataSource(url, "sa", "").target("8").load().migrate();
+        old.update("INSERT INTO clinics (name, slug, contact_email) VALUES ('A', 'a', 'a@b.ca')");
+        old.update("INSERT INTO services (clinic_id, name) SELECT id, 'S' FROM clinics");
+        old.update("""
+                INSERT INTO waitlist_entries (clinic_id, service_id, patient_name, unsubscribe_token)
+                SELECT clinic_id, id, 'P', 'token' FROM services""");
+        old.update("""
+                INSERT INTO slots (clinic_id, service_id, practitioner_name, starts_at, ends_at, status)
+                SELECT clinic_id, id, 'D', '2027-01-15 14:00:00', '2027-01-15 15:00:00', 'OPEN' FROM services""");
+        old.update("""
+                INSERT INTO slot_offers (slot_id, waitlist_entry_id, token, expires_at)
+                SELECT s.id, e.id, 'x', '2027-01-15 12:30:00' FROM slots s, waitlist_entries e""");
+
+        Flyway.configure().dataSource(url, "sa", "").load().migrate();
+
+        assertThat(old.queryForObject("SELECT COUNT(*) FROM slot_offers", Integer.class)).isEqualTo(1);
+        assertThat(old.queryForObject("SELECT COUNT(*) FROM notification_outbox", Integer.class)).isZero();
     }
 
     private static String date(ResultSet rs, String column) throws SQLException {
@@ -316,11 +361,12 @@ class SchemaMigrationTest {
     }
 
     @Test
-    void createsTheNineTables() {
+    void createsTheTables() {
         assertThat(jdbc.queryForList(
                 "SELECT LOWER(table_name) FROM information_schema.tables WHERE table_schema = SCHEMA()",
                 String.class))
                 .contains("clinics", "users", "services", "waitlist_entries", "slots", "slot_offers",
-                        "staff_invitations", "audit_logs", "demo_session_daily");
+                        "staff_invitations", "audit_logs", "demo_session_daily", "sms_dispatches",
+                        "notification_outbox");
     }
 }

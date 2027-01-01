@@ -3,15 +3,12 @@ package com.creneaulibre.backend.notification;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 
 import com.creneaulibre.backend.config.FatalErrorShutdown;
 import com.creneaulibre.backend.config.RecordingExit;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -36,10 +33,7 @@ class NotificationExecutorTest {
     private static final int CAPACITY = NotificationConfig.MAX_POOL_SIZE + NotificationConfig.QUEUE_CAPACITY;
     private static final int EXCESS = 3;
 
-    private static final OfferNotification NOTIFICATION = new OfferNotification(
-            Channel.SMS, "+15145550199", "http://localhost:3000/claim/abc", "Marie", "Clinique Rosemont",
-            "Nettoyage dentaire", Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"),
-            7L, null, null);
+    private static final QueuedNotification NOTIFICATION = new QueuedNotification(5, Channel.SMS);
 
     private final RecordingExit exit = new RecordingExit(false);
     private final FatalErrorShutdown fatalErrors =
@@ -65,8 +59,7 @@ class NotificationExecutorTest {
         CountDownLatch release = new CountDownLatch(1);
         AtomicInteger sent = new AtomicInteger();
         Set<String> threads = ConcurrentHashMap.newKeySet();
-        ConsentGatedNotificationSender blocked = mock();
-        doAnswer(invocation -> {
+        NotificationDispatcher blocked = StubDispatcher.to(notification -> {
             threads.add(Thread.currentThread().getName());
             try {
                 release.await();
@@ -74,8 +67,7 @@ class NotificationExecutorTest {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            return null;
-        }).when(blocked).send(any());
+        });
         ThreadPoolTaskExecutor executor = new NotificationConfig().notificationExecutor();
         // Appelé par Spring dans l'application.
         executor.afterPropertiesSet();
@@ -120,7 +112,7 @@ class NotificationExecutorTest {
     @Test
     void anErrorOfTheSenderIsThrownAgain(CapturedOutput output) {
         Error error = new NoClassDefFoundError("Refused: Marie, +15145550199");
-        OfferNotificationListener listener = new OfferNotificationListener(OpenConsentGate.to(notification -> {
+        OfferNotificationListener listener = new OfferNotificationListener(StubDispatcher.to(notification -> {
             throw error;
         }), new SyncTaskExecutor(), fatalErrors);
 
@@ -158,7 +150,7 @@ class NotificationExecutorTest {
     void anExceptionOfTheSenderOrOfTheExecutorDoesNotStopTheOthers(CapturedOutput output) {
         AtomicInteger sent = new AtomicInteger();
         AtomicInteger submitted = new AtomicInteger();
-        OfferNotificationListener listener = new OfferNotificationListener(OpenConsentGate.to(notification -> {
+        OfferNotificationListener listener = new OfferNotificationListener(StubDispatcher.to(notification -> {
             if (sent.incrementAndGet() == 1) {
                 throw new IllegalStateException("Refused: Marie, +15145550199");
             }

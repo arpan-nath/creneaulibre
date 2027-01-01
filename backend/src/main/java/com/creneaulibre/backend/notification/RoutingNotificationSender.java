@@ -12,11 +12,11 @@ class RoutingNotificationSender implements NotificationSender {
     }
 
     @Override
-    public void send(OfferNotification notification) {
+    public DeliveryResult send(OfferNotification notification) {
         NotificationSender sender = switch (notification.channel()) {
             case SMS -> sms;
             case EMAIL -> email;
         };
-        sender.send(notification);
+        return sender.send(notification);
     }
 }

@@ -25,6 +25,15 @@ public interface SlotOfferRepository extends JpaRepository<SlotOffer, Long> {
             """)
     Optional<SlotOffer> findDetailsByToken(String token);
 
+    /** Without any lock, with everything needed to send its messages. */
+    @Query("""
+            select o from SlotOffer o
+            join fetch o.slot s join fetch s.clinic join fetch s.service
+            join fetch o.waitlistEntry e join fetch e.clinic
+            where o.id = :id
+            """)
+    Optional<SlotOffer> findForDelivery(Long id);
+
     /** SELECT ... FOR UPDATE. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from SlotOffer o where o.token = :token")

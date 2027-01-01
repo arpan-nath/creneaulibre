@@ -83,7 +83,7 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
   - Transitions the slot from `BOOKED` to `OPEN`, creates `PENDING` `slot_offers` (default 30 min TTL) for matching `WAITING` waitlist entries (`clinic_id` + `service_id`), and transitions those entries to `NOTIFIED`.
   - Patients who already received an offer for this slot, whatever the status of that offer, are excluded: same behaviour as `cancel-preview` below.
   - Only entries with at least one chosen channel whose consent status is `OK` are matched (see section 5); each is notified on those channels only.
-  - Dispatches SMS/email notifications **after transaction commit** (`AFTER_COMMIT`). The consent is checked again right before each message is sent.
+  - Dispatches SMS/email notifications **after transaction commit** (`AFTER_COMMIT`). The offer, the slot and the consent are checked again right before each message is sent.
   - `200 OK` -> `{ "slot": SlotDto, "offersSent": 5 }`
 - `GET /api/clinics/{clinicId}/slots/{slotId}/cancel-preview`
   - Tells who `POST .../cancel` would notify if it was called now. Read-only: nothing is created, changed, locked or sent.
@@ -152,6 +152,7 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
 
 ## 7. Scheduled Expiration (Backend)
 - Scheduled job marks expired `PENDING` offers and `OPEN` slots as `EXPIRED` and returns `NOTIFIED` entries with no remaining `PENDING` offer to `WAITING`.
+- Another scheduled job sends again the messages that failed temporarily (Loop 2, `docs/decisions.md`). It changes **no** route, field or status of this API: `offersSent` still counts the offers created, not the messages delivered, and the delivery status is not exposed to the clinics yet (Loop 3).
 
 ## 8. Public Patient Waitlist Self-Signup (unauthenticated, CASL / Law 25)
 - `GET /api/public/clinics/{slug}` -> `200 OK` or `404 NOT_FOUND`

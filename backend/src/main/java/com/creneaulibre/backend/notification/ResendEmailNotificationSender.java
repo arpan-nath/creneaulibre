@@ -29,7 +29,7 @@ class ResendEmailNotificationSender implements NotificationSender {
     }
 
     @Override
-    public void send(OfferNotification notification) {
+    public DeliveryResult send(OfferNotification notification) {
         String subject = ConsentTexts.offerEmailSubject(notification.clinicName());
         String text = ConsentTexts.offerEmail(notification.patientName(), notification.clinicName(),
                 notification.serviceName(), notification.claimUrl(), notification.unsubscribeUrl());
@@ -37,11 +37,15 @@ class ResendEmailNotificationSender implements NotificationSender {
         Map<String, String> unsubscribe = Map.of(
                 "List-Unsubscribe", "<" + notification.oneClickUnsubscribeUrl() + ">",
                 "List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
-        NotificationHttp.send(client.post()
+        return DeliveryClassifier.resend(NotificationHttp.send(client.post()
                 .uri(url)
-                .headers(headers -> headers.setBearerAuth(apiKey))
+                .headers(headers -> {
+                    headers.setBearerAuth(apiKey);
+                    // Resend sends only once the requests with the same key, for 24 hours.
+                    NotificationHttp.setIdempotencyKey(headers, notification);
+                })
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new Email(from, List.of(notification.recipient()), subject, text, unsubscribe)),
-                notification.channel(), "Resend");
+                notification.channel(), "Resend"));
     }
 }

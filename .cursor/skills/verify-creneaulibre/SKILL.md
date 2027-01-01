@@ -35,7 +35,7 @@ MySQL 8, required for anything that touches locks, transactions, queries or migr
 
 Without a local MySQL 8, rely on the CI job `backend-mysql` and say so in the PR.
 
-Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports of the **whole suite**. The script fails if they are missing or empty, if a test was skipped, or if there are fewer than 1300 tests:
+Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports of the **whole suite**. The script fails if they are missing or empty, if a test was skipped, or if there are fewer than 1450 tests:
 
 ```bash
 ./scripts/check-no-skipped-tests.sh surefire
@@ -59,8 +59,8 @@ Defined in `.github/workflows/ci.yml`:
 | Job | Name in GitHub | Proves |
 | --- | --- | --- |
 | `guards` | Guards (No Disabled Tests) | no test is disabled, skipped or focused; no build skips them |
-| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 1300 tests |
-| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 1300 tests |
+| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 1450 tests |
+| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 1450 tests |
 | `frontend` | Frontend (Next.js) | tests, 0 skipped or todo, at least 550 tests, lint, types and build |
 
 GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31. Check the four jobs before merging.
@@ -80,6 +80,12 @@ GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31.
 - `TestJvmExitGuardTest`: a test could end its own JVM, or the real application would not exit. A context that does not start because `ApplicationExit` is missing needs the fake: `@Import(RecordingExit.Config.class)`, already in `@IntegrationTest`. Never use `SystemExit` in a test.
 - `UncaughtErrorLogTest`: the default handler of `UncaughtErrorConfig` is not installed, or an `Error` is logged twice or with its message.
 - `CancelNotificationTest#anErrorOfTheExecutorIsLoggedWithoutAnyPatientData`: `FrameworkExceptionFilter` no longer covers the transaction callbacks of Spring. After an upgrade of Spring, check the name of that logger.
+- `NotificationRetryTest`: a message could be lost, sent twice, or sent after a claim, an opt-out or the end of the offer. Look at `NotificationOutbox` (claim) and `NotificationDispatcher` (checks).
+- `DeliveryClassificationTest`: an answer of Twilio, Resend or the webhook is classified differently. Never make an SMS without an answer retryable: the patient could receive it twice. Change a rule only with the official documentation, in `docs/decisions.md`.
+- `RetryBackoffTest`: the delays, the limit of `Retry-After` or the deadline changed.
+- `OpsAlertServiceTest`: the alert contains more than counts and codes, is sent too often, or reports its own failures.
+- `NotificationRetrySchedulingTest`: the retries are no longer scheduled, or an `Error` in them no longer shuts the application down.
+- `SchemaMigrationTest#v9AddsTheOutboxWithoutAnyPatientData`: a column was added to the outbox. It must never hold patient data.
 - `SlowQueryLogTest`: the slow query log of Hibernate can be enabled again. Look at `SlowQueryLogConfig`.
 - `FrameworkLogLevelFloorTest`: `logback-spring.xml` is not loaded, writes elsewhere than to the console, or no longer stops the DEBUG and TRACE events of the frameworks. Fix the configuration or `FrameworkLogLevelFloorFilter`.
 
@@ -110,7 +116,7 @@ The message of an exception can quote patient data (`Duplicate entry '...'`). Th
 
 ## Shutdown after an Error
 
-`FatalErrorShutdown` closes the context, then ends the JVM with code 1, once, from its own thread. If that hangs, another thread halts the JVM, after a timeout computed by `ShutdownTimeouts` from those of the graceful shutdown (150 seconds today; formula in `docs/decisions.md`). It is scheduled before the `Error` is logged, so that a log that blocks cannot prevent it. Railway then restarts the application, but **makes 5 attempts only** (`restartPolicyMaxRetries` in `backend/railway.json`): beyond that, the service stays stopped until someone restarts it. An alert on the service stopping belongs to Loops 2-3 (no silent failure) and does not exist today.
+`FatalErrorShutdown` closes the context, then ends the JVM with code 1, once, from its own thread. If that hangs, another thread halts the JVM, after a timeout computed by `ShutdownTimeouts` from those of the graceful shutdown (150 seconds today; formula in `docs/decisions.md`). It is scheduled before the `Error` is logged, so that a log that blocks cannot prevent it. Railway then restarts the application, but **makes 5 attempts only** (`restartPolicyMaxRetries` in `backend/railway.json`): beyond that, the service stays stopped until someone restarts it. An alert on the service stopping belongs to Loop 3 (no silent failure) and does not exist today.
 
 The tests use `RecordingExit`, which records the calls. Nothing in the suite runs the real `System.exit` or `Runtime.halt`.
 
