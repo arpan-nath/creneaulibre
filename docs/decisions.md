@@ -504,6 +504,8 @@ Computed from the actual defaults in `application.yml` (`app.notification.retry.
 - `claim-lease = 60s`: if an instance crashes mid-attempt, takeover waits up to `60s + 15s` per interrupted attempt
 
 Totals (always bounded above by the offer deadline `min(slot.startsAt, offer.expiresAt)`, 30 min by default):
-- **Worst case without `Retry-After` and without crash**: `563s + 60s + 35s = 658s` (**10 min 58 s**) — exceeds the frontend's 10-minute polling window by 58 s.
+- **Worst case without `Retry-After` and without crash**: `563s + 60s + 35s = 658s` (**10 min 58 s**) — exceeds 10 min (600 s) by 58 s.
 - **Worst case with `Retry-After: 5m` on all 4 retries**: `1200s + 60s + 35s = 1295s` (**21 min 35 s**).
 - **Hard ceiling**: the offer deadline (30 min by default), after which no retry is scheduled.
+
+**Frontend polling**: the frontend polls the API every 60 s, for up to 30 min, because the worst case of a send (658 s without `Retry-After`, 1295 s with `Retry-After`) exceeds 10 min, and 30 min corresponds to the offer ceiling. The frontend adapts to these durations; the backend retry configuration remains unchanged.
