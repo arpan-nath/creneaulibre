@@ -75,9 +75,12 @@ CREATE TABLE waitlist_entries (
   consent_source VARCHAR(32) NULL, -- PATIENT_FORM or CLINIC_ATTESTED
   consent_text_version VARCHAR(32) NULL,
   consent_recorded_by_user_id BIGINT NULL,
-  sms_opted_out_at DATETIME NULL,
+  sms_opted_out_at DATETIME NULL, -- the first STOP since the last START
   email_unsubscribed_at DATETIME NULL,
   sms_opt_out_hidden BOOLEAN NOT NULL DEFAULT FALSE,
+  -- Order of the last SMS opt-out, in inbound_opt_outs (V9): an earlier START does not cancel it
+  sms_last_opt_out_at DATETIME(6) NULL,
+  sms_last_opt_out_id BIGINT NULL,
   unsubscribe_token VARCHAR(64) NOT NULL UNIQUE, -- link of the emails, for the clinic of this entry
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_waitlist_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,

@@ -21,6 +21,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -261,15 +262,20 @@ public class ContactOptOuts {
 
     /** Copies the earlier opt-outs of its contacts to a new entry, hidden where the clinic does not know them. */
     public void applyTo(WaitlistEntry entry, Instant now) {
-        for (ContactChannel channel : ContactChannel.values()) {
-            Long clinicId = entry.getClinic().getId();
-            String contact = entry.contact(channel);
-            if (isOptedOutInClinic(channel, clinicId, contact)) {
-                entry.optOut(channel, now);
-            } else if (channel == ContactChannel.SMS && isOptedOut(channel, clinicId, contact)) {
-                entry.optOutSms(now, true);
-            }
+        Long clinicId = entry.getClinic().getId();
+        if (isOptedOutInClinic(ContactChannel.EMAIL, clinicId, entry.getPatientEmail())) {
+            entry.optOut(ContactChannel.EMAIL, now);
         }
+        String phone = ContactNormalizer.phone(entry.getPatientPhone());
+        if (phone == null) {
+            return;
+        }
+        List<SmsOptOut> same = entries.findSmsOptOuts(digitsOf(phone)).stream()
+                .filter(found -> phone.equals(ContactNormalizer.phone(found.phone()))).toList();
+        boolean known = same.stream().anyMatch(found -> !found.hidden() && found.clinicId().equals(clinicId));
+        // With the dates of the opt-out, not of the entry: a START received in between is later than the STOP.
+        same.stream().max(Comparator.comparing(found -> found.lastAt() == null ? found.optedOutAt() : found.lastAt()))
+                .ifPresent(last -> entry.inheritSmsOptOut(last.optedOutAt(), last.lastAt(), last.lastId(), !known));
     }
 
     /**
@@ -396,11 +402,13 @@ public class ContactOptOuts {
         }
         int changed = 0;
         for (WaitlistEntry entry : locked) {
-            if (entry.getSmsOptedOutAt() != null) {
+            boolean optedOut = entry.getSmsOptedOutAt() != null;
+            boolean hidden = !attributed.contains(entry.getClinic().getId());
+            // Even if it is already opted out: this request may be the last one.
+            entry.optOutSms(request.receivedAt(), request.id(), hidden);
+            if (optedOut) {
                 continue;
             }
-            boolean hidden = !attributed.contains(entry.getClinic().getId());
-            entry.optOutSms(request.receivedAt(), hidden);
             changed++;
             if (!hidden) {
                 recordAudit(entry, action, request.type());
@@ -433,8 +441,18 @@ public class ContactOptOuts {
                 """, Map.of("ids", ids, "at", inSeconds(request.receivedAt())), Long.class).stream().findFirst();
     }
 
-    /** Cancels the SMS opt-out of all the entries of a phone number, at the request of its owner only. */
+    /**
+     * Cancels the SMS opt-out of all the entries of a phone number, at the request of its owner only, and if it came after
+     * their last opt-out. The inbox gives the order of what it holds, but a START can be recorded late, once a later STOP was
+     * applied and deleted. All the entries or none: a single one that is opted out blocks the number.
+     */
     private int optInSms(InboundOptOut request, List<WaitlistEntry> locked) {
+        if (!locked.stream().allMatch(entry -> entry.isSmsOptOutBefore(request.receivedAt(), request.id()))) {
+            // No audit event: nothing changes for the clinics.
+            log.warn("OPT_IN_IGNORED id={}: received before the last SMS opt-out of its number, or in the same second",
+                    request.id());
+            return 0;
+        }
         int changed = 0;
         for (WaitlistEntry entry : locked) {
             boolean hidden = entry.isSmsOptOutHidden();

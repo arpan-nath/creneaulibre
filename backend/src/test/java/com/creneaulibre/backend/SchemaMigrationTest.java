@@ -304,6 +304,17 @@ class SchemaMigrationTest {
                 """, Integer.class)).isEqualTo(6);
     }
 
+    /** The order of the last opt-out, as in the inbox. Optional: the previous version of the application ignores them. */
+    @Test
+    void v9AddsTheOrderOfTheLastSmsOptOut() {
+        assertThat(columnsOf("waitlist_entries")).containsAllEntriesOf(Map.of(
+                "sms_last_opt_out_at", "YES", "sms_last_opt_out_id", "YES"));
+        assertThat(jdbc.queryForObject("""
+                SELECT datetime_precision FROM information_schema.columns WHERE table_schema = SCHEMA()
+                    AND table_name = 'waitlist_entries' AND column_name = 'sms_last_opt_out_at'
+                """, Integer.class)).isEqualTo(6);
+    }
+
     /** In the shared database, so after whatever the other tests did: nothing adds nor deletes a row. */
     @Test
     void v9CreatesAllTheStripes() {

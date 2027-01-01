@@ -168,7 +168,7 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
 - `POST /api/public/unsubscribe/{token}` (rate-limited: 20 req/min **per token**) -> `200 OK` `{ "clinicName": "Clinique Rosemont", "emailUnsubscribed": true }`, `404 NOT_FOUND` or `503 SERVICE_BUSY`
   - Unsubscribes the email of the entry from **the clinic that sent the email only**, `clinicName`: all its entries with this email, including future ones. The other clinics can still write to the patient. Idempotent. SMS are not affected; unlike this link, an SMS `STOP` applies to all the clinics (section 15).
   - Takes effect at once: no email leaves after this answer, and `GET` says `true`. `emailStatus` and the audit log of the clinic follow about a second later.
-  - `503 SERVICE_BUSY`, after 13 seconds at most, if it could not be recorded because the database was too busy. Safe to repeat.
+  - `503 SERVICE_BUSY`, after 13 seconds at most, if it could not be recorded, because the database was too busy or refused it. Safe to repeat.
   - The limit is counted by token, not by IP address, because mail providers send the one-click requests of many patients from a few shared addresses. `429 TOO_MANY_REQUESTS` beyond it.
   - The body is ignored: none, JSON, or the `List-Unsubscribe=One-Click` form of RFC 8058. The emails carry the headers `List-Unsubscribe: <{APP_API_PUBLIC_BASE_URL}/api/public/unsubscribe/{token}>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
 
@@ -329,8 +329,8 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
   - `OptOutType`, which Twilio adds when Advanced Opt-Out recognizes a keyword, prevails over the `Body`: `STOP` opts out, `START` opts in, `HELP` changes nothing. Customized keywords therefore work too.
   - Without `OptOutType`, or with another value, the `Body` must be exactly one keyword, in any case, with or without accents and surrounding spaces:
     - `STOP`, `ARRET` (`ARRÊT`), `UNSUBSCRIBE`, `END`, `QUIT`, `CANCEL`, `STOPALL`, `REVOKE`, `OPTOUT`: opts out all the entries of the `From` number, in all the clinics.
-    - `START`, `UNSTOP`, `YES`: cancels that SMS opt-out, in all the clinics. It neither creates a consent nor affects emails.
+    - `START`, `UNSTOP`, `YES`: cancels that SMS opt-out, in all the clinics, unless it was received before the last one. It neither creates a consent nor affects emails.
     - Anything else is ignored.
   - `200 OK`, `Content-Type: text/xml;charset=UTF-8`, `<Response></Response>`. The choice is recorded, without waiting for the messages being sent: no SMS leaves after the answer to a `STOP`. `smsStatus` and the audit log follow about a second later, and so does the effect of `START`. Twilio itself replies to the keywords that it knows. `ARRET` must be added to its Advanced Opt-Out for the patient to get a confirmation; the opt-out is recorded anyway.
-  - `503 SERVICE_BUSY`, after 13 seconds at most (Twilio waits for 15), if the opt-out could not be recorded. Twilio does not repeat the request by default: the backend logs `STOP_NOT_RECORDED` and alerts the administrators.
+  - `503 SERVICE_BUSY`, after 13 seconds at most (Twilio waits for 15), if the opt-out or the opt-in could not be recorded, because the database was too busy or refused it. Twilio does not repeat the request by default: for an opt-out, the backend logs `STOP_NOT_RECORDED` and alerts the administrators.
 - When the Twilio API directly refuses a message with the error `21610` (the recipient opted out), the opt-out is recorded in the same way, with the audit action `WAITLIST_SMS_CARRIER_OPT_OUT_21610`.

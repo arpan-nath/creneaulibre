@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.consent;
 
+import com.creneaulibre.backend.config.WrappedErrors;
 import com.creneaulibre.backend.consent.InboundOptOut.Type;
 import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.domain.ContactNormalizer;
@@ -53,6 +54,7 @@ public class InboundOptOuts {
      *
      * @param entryId the entry whose SMS received the error 21610; otherwise null
      * @throws OptOutTimeoutException if the database was too busy until the deadline
+     * @throws OptOutNotRecordedException after another failure of the database
      */
     public void recordSms(Type type, String phone, Long entryId) {
         recordSms(type, phone, entryId, OptOutDeadline.start());
@@ -70,7 +72,8 @@ public class InboundOptOuts {
     /**
      * Records the unsubscription of an email from a clinic; of this entry only if it has no valid email.
      *
-     * @throws OptOutTimeoutException if the database was too busy until the deadline
+     * @throws OptOutTimeoutException if the database was too busy until the deadline, or if it is already too late
+     * @throws OptOutNotRecordedException after another failure of the database
      */
     public void recordUnsubscription(Long entryId, Long clinicId, String email, OptOutDeadline deadline) {
         record(Type.UNSUBSCRIBE, ContactNormalizer.email(email), clinicId, entryId, clock.instant(), deadline);
@@ -85,13 +88,23 @@ public class InboundOptOuts {
     /**
      * Runs a short work in its own transaction, whose statements end at the deadline, and tries again until then. For what
      * records an opt-out, and what has to be read before, such as the entry of an unsubscribe link.
+     *
+     * @throws OptOutTimeoutException if the database was too busy until the deadline
+     * @throws OptOutNotRecordedException after another failure of the database
      */
     public <T> T within(OptOutDeadline deadline, Supplier<T> work) {
-        return OptOutRetries.retried(deadline, () -> {
-            TransactionTemplate transaction = new TransactionTemplate(transactionManager, newTransaction);
-            transaction.setTimeout(deadline.statementSeconds());
-            return transaction.execute(status -> work.get());
-        });
+        try {
+            return OptOutRetries.retried(deadline, () -> {
+                TransactionTemplate transaction = new TransactionTemplate(transactionManager, newTransaction);
+                transaction.setTimeout(deadline.statementSeconds());
+                return transaction.execute(status -> work.get());
+            });
+        } catch (OptOutTimeoutException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            WrappedErrors.throwIfError(e);
+            throw OptOutNotRecordedException.isFromTheDatabase(e) ? new OptOutNotRecordedException(e) : e;
+        }
     }
 
     /**
@@ -132,12 +145,47 @@ public class InboundOptOuts {
                 .toList();
     }
 
-    /** What can be claimed now, in the order in which it must be applied. */
-    public List<Long> findDue(Instant now, int limit) {
+    /**
+     * The next request of each contact, if it can be claimed now: the later ones of the same contact could not be applied
+     * before it, and would only hide the other contacts.
+     *
+     * <p>Same contact as in {@link #pending}: the same email in another clinic is not, nor one that the collation of MySQL
+     * finds equal, hence the binary comparison. The other one, useless by itself, uses the index.
+     *
+     * @param afterId only the requests with a higher id, in the order of the ids: so that the caller can go round
+     */
+    public List<Long> findDue(Instant now, long afterId, int limit) {
         return newTransaction.execute(status -> jdbc.queryForList("""
-                SELECT id FROM inbound_opt_outs
-                WHERE processed_at IS NULL AND (claimed_until IS NULL OR claimed_until < ?)
-                ORDER BY received_at, id LIMIT ?""", Long.class, column(now), limit));
+                SELECT r.id FROM inbound_opt_outs r
+                WHERE r.processed_at IS NULL AND r.id > ? AND (r.claimed_until IS NULL OR r.claimed_until < ?)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM inbound_opt_outs e
+                        WHERE e.contact_key = r.contact_key
+                            AND CAST(e.contact_key AS BINARY(1020)) = CAST(r.contact_key AS BINARY(1020))
+                            AND COALESCE(e.clinic_id, 0) = COALESCE(r.clinic_id, 0)
+                            AND e.processed_at IS NULL
+                            AND (e.received_at < r.received_at OR (e.received_at = r.received_at AND e.id < r.id)))
+                ORDER BY r.id LIMIT ?""", Long.class, afterId, column(now), limit));
+    }
+
+    /** The request to apply after this one, which is over. Empty if there is none, or without a contact to compare. */
+    public Optional<Long> nextOfSameContact(InboundOptOut processed) {
+        return processed.contactKey() == null ? Optional.empty() : newTransaction.execute(status -> pending(
+                processed.type().channel(), processed.clinicId(), processed.contactKey()).stream()
+                .map(InboundOptOut::id).findFirst());
+    }
+
+    /** @param oldestId of the requests of this type */
+    public record Overdue(Type type, int count, long oldestId) {
+    }
+
+    /** Claimed or not, by type, and never with their contacts. */
+    public List<Overdue> findReceivedBefore(Instant limit) {
+        return newTransaction.execute(status -> jdbc.query("""
+                SELECT type, COUNT(*) AS requests, MIN(id) AS oldest FROM inbound_opt_outs
+                WHERE processed_at IS NULL AND received_at < ? GROUP BY type ORDER BY type""",
+                (rs, row) -> new Overdue(Type.valueOf(rs.getString("type")), rs.getInt("requests"), rs.getLong("oldest")),
+                column(limit)));
     }
 
     /** Atomic: of all the instances that try, a single one gets the row. Another one can take it over after the lease. */

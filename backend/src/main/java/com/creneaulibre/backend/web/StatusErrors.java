@@ -1,6 +1,7 @@
 package com.creneaulibre.backend.web;
 
 import com.creneaulibre.backend.config.ConnectionFailures;
+import com.creneaulibre.backend.consent.OptOutNotRecordedException;
 import com.creneaulibre.backend.consent.OptOutTimeoutException;
 import com.creneaulibre.backend.dto.ApiError;
 import org.springframework.http.HttpHeaders;
@@ -19,9 +20,13 @@ final class StatusErrors {
     private StatusErrors() {
     }
 
-    /** No database connection in time, or an opt-out that could not be recorded in time: the same request can work in a moment. */
+    /**
+     * No database connection in time, or an opt-out that could not be recorded: the same request can work later, and nothing
+     * is wrong with it.
+     */
     static boolean isBusy(Throwable error) {
-        return error instanceof OptOutTimeoutException || ConnectionFailures.isPoolTimeout(error);
+        return error instanceof OptOutTimeoutException || error instanceof OptOutNotRecordedException
+                || ConnectionFailures.isPoolTimeout(error);
     }
 
     static ResponseEntity<ApiError> busy() {

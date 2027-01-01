@@ -24,9 +24,13 @@ final class OptOutRetries {
      * Tries again until the deadline if the database gives up, or has no connection to give: Twilio does not repeat its
      * requests, and the opt-out would be lost. The work can be repeated: the connection may have been lost at the commit.
      *
-     * @throws OptOutTimeoutException if the database was still too busy at the last attempt
+     * @throws OptOutTimeoutException if the database was still too busy at the last attempt, or if it is too late for one
      */
     static <T> T retried(OptOutDeadline deadline, Supplier<T> work) {
+        if (!deadline.allowsAnAttemptAfter(Duration.ZERO)) {
+            // An earlier step of the same request took the time: even a first attempt could end after the caller gave up.
+            throw new OptOutTimeoutException();
+        }
         int conflicts = 0;
         while (true) {
             Duration pause = PAUSE;

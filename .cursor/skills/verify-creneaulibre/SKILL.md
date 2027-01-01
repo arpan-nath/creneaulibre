@@ -35,7 +35,7 @@ MySQL 8, required for anything that touches locks, transactions, queries or migr
 
 Without a local MySQL 8, rely on the CI job `backend-mysql` and say so in the PR.
 
-Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports of the **whole suite**. The script fails if they are missing or empty, if a test was skipped, or if there are fewer than 1940 tests:
+Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports of the **whole suite**. The script fails if they are missing or empty, if a test was skipped, or if there are fewer than 1960 tests:
 
 ```bash
 ./scripts/check-no-skipped-tests.sh surefire
@@ -59,9 +59,9 @@ Defined in `.github/workflows/ci.yml`:
 | Job | Name in GitHub | Proves |
 | --- | --- | --- |
 | `guards` | Guards (No Disabled Tests) | no test is disabled, skipped or focused; no build skips them |
-| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 1940 tests |
-| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 1940 tests |
-| `backend-mysql-97` | Backend (Spring Boot — MySQL 9.7.4) | same suite on the version of production, 0 skipped, at least 1940 tests |
+| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 1960 tests |
+| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 1960 tests |
+| `backend-mysql-97` | Backend (Spring Boot — MySQL 9.7.4) | same suite on the version of production, 0 skipped, at least 1960 tests |
 | `frontend` | Frontend (Next.js) | tests, 0 skipped or todo, at least 700 tests, lint, types and build |
 
 GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31. Check the five jobs before merging.
@@ -93,6 +93,8 @@ GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31.
 - `StopUnderSaturationTest`, `OptOutRetryTest`, `OptOutDeadlineTest`: a `STOP` or an unsubscription is lost when the pool is full, answers after Twilio or the frontend has given up, answers something else than `503 SERVICE_BUSY` when the database is too busy, or is not reported. Look at `InboundOptOuts#within`, `OptOutRetries`, `OptOutDeadline`, `TwilioWebhookService` and `PublicUnsubscribeService#unsubscribe`. Receiving an opt-out must stay a single `INSERT`, without any lock.
 - `StopDuringSendingsTest`: a `STOP` waits for the messages being sent, or a message leaves after its answer. Look at the two reads of the inbox in `ConsentGatedNotificationSender`, under the lock of the contact. It prints what it measured (`QA probe`).
 - `OptOutInboxTest`: an opt-out is applied in the wrong order, twice or never, blocks those of other contacts, or its phone number is kept. Look at `OptOutInboxJob`, `InboundOptOuts` and `ContactOptOuts#tryApply`. The gate and the task must use the same order, `(received_at, id)`.
+- `OptOutInboxTest#aStart...`, `#theOrderWithinASecondIsKept`, `#anOptOutKnownInSecondsOnlyNeedsALaterSecond`: a `START` cancels an opt-out received after it, or a legitimate one is ignored. Look at `WaitlistEntry#isSmsOptOutBefore`. When in doubt, the opt-out stays.
+- `OptOutInboxTest#theRowsOfAContactThatIsClaimedDoNotHideTheOthers`, `#theContactsThatTakeAllTheTimeOfARunDoNotHideTheOthers`: a blocked contact delays the opt-outs of the others. Look at `InboundOptOuts#findDue` and `OptOutInboxJob#applyDue`.
 - `OptOutInboxSchedulingTest`: the task that applies the opt-outs no longer runs, depends on the setting of the retries, or hides an `Error`.
 - `OptOutWaitTest`: receiving an opt-out waits for a lock, or applying one keeps a connection while it waits for a contact, waits too long for an entry, or loses the request. Also run it on MySQL: H2 does not take the lock of the foreign keys.
 - `NotificationDispatchTest#theResultIsWrittenOnceAConnectionIsFree` and the tests after it: what became of a message is no longer written again when the pool is full (an SMS that did not leave is lost), or is written after the lease, or after a write that may have succeeded. Look at `NotificationDispatcher#written`.

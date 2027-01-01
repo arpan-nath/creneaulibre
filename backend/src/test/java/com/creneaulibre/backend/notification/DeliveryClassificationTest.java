@@ -286,7 +286,7 @@ class DeliveryClassificationTest {
     void onlyResendDeduplicatesTheRetries() {
         Twilio twilio = new Twilio("AC123", "secret", "+15005550006", url(), "");
         RestClient client = RestClient.create();
-        NotificationSender sms = new TwilioSmsNotificationSender(client, URI.create(url()), twilio, optOuts);
+        NotificationSender sms = new TwilioSmsNotificationSender(client, URI.create(url()), twilio, optOuts, mock());
         NotificationSender webhook = new WebhookNotificationSender(client, URI.create(url()));
         NotificationSender resend = new ResendEmailNotificationSender(
                 client, URI.create(url()), new Resend("re", "o@example.com", url()));
@@ -336,7 +336,7 @@ class DeliveryClassificationTest {
         URI base = new URI(url);
         NotificationSender sender = switch (provider) {
             case TWILIO -> new TwilioSmsNotificationSender(
-                    client, base, new Twilio("AC123", "secret", "+15005550006", url, ""), optOuts);
+                    client, base, new Twilio("AC123", "secret", "+15005550006", url, ""), optOuts, mock());
             case RESEND -> new ResendEmailNotificationSender(client, base, new Resend("re", "o@example.com", url));
             case WEBHOOK -> new WebhookNotificationSender(client, base);
         };

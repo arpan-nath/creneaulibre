@@ -2,6 +2,7 @@ package com.creneaulibre.backend.notification;
 
 import com.creneaulibre.backend.consent.InboundOptOut.Type;
 import com.creneaulibre.backend.consent.InboundOptOuts;
+import com.creneaulibre.backend.consent.OptOutNotRecordedException;
 import com.creneaulibre.backend.service.ApiException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
@@ -100,7 +101,7 @@ public class TwilioWebhookService {
             optOuts.recordSms(Type.STOP, from, null);
         } catch (RuntimeException e) {
             // Neither the number, the text nor the message of the exception, which could quote them.
-            log.error("{} {}", STOP_NOT_RECORDED, e.getClass().getSimpleName());
+            log.error("{} {}", STOP_NOT_RECORDED, OptOutNotRecordedException.typeOf(e));
             alerts.recordFailure(OfferNotification.Channel.SMS, STOP_NOT_RECORDED);
             throw e;
         }

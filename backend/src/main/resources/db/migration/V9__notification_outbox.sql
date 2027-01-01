@@ -1,7 +1,8 @@
 -- Messages to send, written in the transaction that creates the offer, so that none is lost when the application stops.
 -- One row per offer and channel. Deliberately without any contact, name, link or token: they are read again from the
 -- offer and the waitlist entry for each attempt, as the consent is.
--- Only adds tables: the earlier offers get no row, and the previous version of the application ignores them.
+-- Only adds tables, and two empty columns to waitlist_entries: the earlier offers get no row, and the previous version of
+-- the application ignores them all.
 -- No foreign key from offer_id to slot_offers: on MySQL 9.7.4, with the default SQL-layer foreign keys, a cascading
 -- child of slot_offers makes DELETE FROM clinics leave slot_offers behind (MySQL bug #121880). The clinic foreign key
 -- still removes the messages when the clinic is deleted. DemoClinicCleanupService deletes the offers before the clinic.
@@ -71,4 +72,12 @@ CREATE TABLE inbound_opt_outs (
   claimed_until DATETIME(6) NULL,
   INDEX idx_inbound_contact (contact_key, received_at, id),
   INDEX idx_inbound_due (processed_at, received_at, id)
+);
+
+-- received_at and id, in inbound_opt_outs, of the last SMS opt-out applied to the entry: its row is deleted, and a START
+-- received before it must not cancel it. sms_opted_out_at cannot tell: it is in seconds, and keeps the date of the first
+-- opt-out. NULL: not opted out, or by the previous version. Nothing that identifies a contact. Same syntax as in V8.
+ALTER TABLE waitlist_entries ADD COLUMN (
+  sms_last_opt_out_at DATETIME(6) NULL,
+  sms_last_opt_out_id BIGINT NULL
 );

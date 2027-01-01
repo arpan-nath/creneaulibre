@@ -2,6 +2,7 @@ package com.creneaulibre.backend.notification;
 
 import com.creneaulibre.backend.consent.InboundOptOut;
 import com.creneaulibre.backend.consent.InboundOptOuts;
+import com.creneaulibre.backend.consent.OptOutNotRecordedException;
 import com.creneaulibre.backend.domain.ConsentTexts;
 import com.creneaulibre.backend.notification.NotificationProperties.Twilio;
 import java.net.URI;
@@ -29,8 +30,10 @@ class TwilioSmsNotificationSender implements NotificationSender {
     private final String credentials;
     private final String from;
     private final InboundOptOuts optOuts;
+    private final OpsAlertService alerts;
 
-    TwilioSmsNotificationSender(RestClient client, URI baseUrl, Twilio twilio, InboundOptOuts optOuts) {
+    TwilioSmsNotificationSender(RestClient client, URI baseUrl, Twilio twilio, InboundOptOuts optOuts,
+            OpsAlertService alerts) {
         this.client = client;
         this.url = UriComponentsBuilder.fromUri(baseUrl)
                 .pathSegment("2010-04-01", "Accounts", twilio.accountSid(), "Messages.json")
@@ -39,6 +42,7 @@ class TwilioSmsNotificationSender implements NotificationSender {
                 twilio.accountSid(), twilio.authToken(), StandardCharsets.UTF_8);
         this.from = twilio.fromNumber();
         this.optOuts = optOuts;
+        this.alerts = alerts;
     }
 
     @Override
@@ -72,8 +76,10 @@ class TwilioSmsNotificationSender implements NotificationSender {
                     notification.waitlistEntryId());
         } catch (RuntimeException e) {
             // Not the message, which could contain the phone number. Twilio will report it again next time.
-            log.error("Opt-out of entry {} not recorded: {}",
-                    notification.waitlistEntryId(), e.getClass().getSimpleName());
+            log.error("{} entry {}: {}", OpsAlertService.CARRIER_OPT_OUT_NOT_RECORDED,
+                    notification.waitlistEntryId(), OptOutNotRecordedException.typeOf(e));
+            // The failure of the message itself is not alerted, since the patient chose it: nobody would know.
+            alerts.recordFailure(notification.channel(), OpsAlertService.CARRIER_OPT_OUT_NOT_RECORDED);
         }
     }
 }

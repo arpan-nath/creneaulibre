@@ -47,7 +47,7 @@ class NotificationConfig {
     @Bean
     NotificationSender notificationSender(
             RestClient.Builder builder, Environment environment, NotificationProperties properties,
-            InboundOptOuts optOuts) {
+            InboundOptOuts optOuts, OpsAlertService alerts) {
         boolean devOrTest = Arrays.stream(environment.getActiveProfiles())
                 .anyMatch(profile -> profile.equals("dev") || profile.equals("test"));
         Supplier<RestClient> client = () ->
@@ -67,7 +67,8 @@ class NotificationConfig {
         Twilio twilio = properties.twilio();
         if (!twilio.isAbsent() && isComplete("Twilio", twilio.missingVariables(), devOrTest)) {
             sms = new TwilioSmsNotificationSender(
-                    client.get(), parseUrl("TWILIO_BASE_URL", twilio.baseUrl(), devOrTest), twilio, optOuts);
+                    client.get(), parseUrl("TWILIO_BASE_URL", twilio.baseUrl(), devOrTest), twilio, optOuts,
+                    alerts);
         }
         NotificationSender email = fallback;
         Resend resend = properties.resend();

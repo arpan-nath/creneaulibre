@@ -37,6 +37,9 @@ public class OpsAlertService {
     /** In the logs and in the alert: the unsubscribe link of an email was used in vain. */
     public static final String UNSUBSCRIBE_NOT_RECORDED = "UNSUBSCRIBE_NOT_RECORDED";
 
+    /** Same: Twilio refused an SMS with the error 21610, and the opt-out that it tells could not be recorded. */
+    static final String CARRIER_OPT_OUT_NOT_RECORDED = "CARRIER_OPT_OUT_NOT_RECORDED";
+
     private record Email(String from, List<String> to, String subject, String text) {
     }
 
@@ -139,6 +142,17 @@ public class OpsAlertService {
             text.append("\nUNSUBSCRIBE_NOT_RECORDED is not a message, but an unsubscription that could not be recorded: "
                     + "this patient can still receive emails, unless they tried again. Search the logs for "
                     + "UNSUBSCRIBE_NOT_RECORDED to know when.\n");
+        }
+        if (reported.keySet().stream().anyMatch(error -> error.endsWith(" " + CARRIER_OPT_OUT_NOT_RECORDED))) {
+            text.append("\nCARRIER_OPT_OUT_NOT_RECORDED is not a message, but an opt-out that Twilio reported (error 21610) "
+                    + "and that could not be recorded. Twilio still blocks the SMS to this patient, and reports it again at "
+                    + "the next one.\n");
+        }
+        if (reported.keySet().stream().anyMatch(error -> error.endsWith(" " + OptOutInboxJob.OPT_OUT_DELAYED))) {
+            text.append("\nOPT_OUT_DELAYED is not a message, but opt-outs received and still not applied to the waitlists. "
+                    + "Each of them already blocks the messages, but the clinics do not see it. It is counted once each time "
+                    + "it is reported, whatever the number of patients, which is in the logs. Search them for "
+                    + "OPT_OUT_DELAYED and OPT_OUT_NOT_APPLIED, then follow docs/DEPLOYMENT.md, section 7.\n");
         }
         return text.append("\nDetails: search the logs of the backend for NOTIFICATION_DELIVERY_FAILED.\n"
                         + "The codes that end in AMBIGUOUS are messages that may have been delivered.\n"
