@@ -10,8 +10,10 @@ import {
   type ReactNode,
 } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
+import { FormAlert } from "../fields";
 import { secondaryButton, sectionTitle } from "../styles";
 import { RefreshNotice } from "./RefreshNotice";
+import type { MessageKey } from "./shared";
 
 /** The `lg` breakpoint, from which the sidebar replaces the bottom bar. */
 const DESKTOP = "(min-width: 64rem)";
@@ -45,6 +47,9 @@ interface ContextPanelProps {
   busy?: boolean;
   /** The lists are about to be replaced. */
   refreshing: boolean;
+  /** Set when the last read of the lists failed. */
+  refreshError: MessageKey | null;
+  onRetryRefresh: () => void;
   /** Must give the focus back. */
   onClose: () => void;
   children: ReactNode;
@@ -61,6 +66,8 @@ export function ContextPanel({
   focusKey,
   busy = false,
   refreshing,
+  refreshError,
+  onRetryRefresh,
   onClose,
   children,
 }: ContextPanelProps) {
@@ -69,6 +76,8 @@ export function ContextPanel({
   const panelRef = useRef<HTMLDivElement>(null);
   const modal = !desktop;
   const locked = modal && shown;
+  /** While a new read is coming, the notice is shown instead. */
+  const shownError = refreshing ? null : refreshError;
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -201,8 +210,33 @@ export function ContextPanel({
             {t.dashboard.panelClose}
           </button>
         </div>
-        {/* A drawer hides the notice of the page. */}
-        {modal && <RefreshNotice active={refreshing} />}
+        {/* A drawer hides the notice and the error of the page. Both stick to
+            the top, as the drawer may be scrolled down to the end of a form. */}
+        {modal && (
+          <>
+            <RefreshNotice active={refreshing} />
+            <div className={`sticky top-2 z-20 ${shownError ? "mb-4" : ""}`}>
+              <FormAlert
+                message={
+                  shownError && (
+                    <span className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="min-w-0 flex-[1_1_12rem]">
+                        {t.dashboard[shownError]}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onRetryRefresh}
+                        className={secondaryButton}
+                      >
+                        {t.dashboard.retry}
+                      </button>
+                    </span>
+                  )
+                }
+              />
+            </div>
+          </>
+        )}
         {children}
       </div>
     </div>

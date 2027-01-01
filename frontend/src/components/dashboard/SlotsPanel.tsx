@@ -89,6 +89,9 @@ interface SlotsPanelProps extends PanelProps {
   pollingPaused: boolean;
   /** The slots shown are about to be replaced, see RefreshNotice. */
   refreshing: boolean;
+  /** Why the slots shown may be outdated: their last read failed. */
+  refreshError: MessageKey | null;
+  onRetryRefresh: () => void;
   onSaved: (slot: SlotDto) => void;
   /** Relit les listes, dont le statut a changé côté serveur. */
   onRefresh: () => void;
@@ -102,6 +105,8 @@ export function SlotsPanel({
   offersVersion,
   pollingPaused,
   refreshing,
+  refreshError,
+  onRetryRefresh,
   onError,
   onSaved,
   onRefresh,
@@ -434,6 +439,8 @@ export function SlotsPanel({
           }
           busy={cancelling}
           refreshing={refreshing}
+          refreshError={refreshError}
+          onRetryRefresh={onRetryRefresh}
           onClose={closePanel}
         >
           {active.kind === "add" && (

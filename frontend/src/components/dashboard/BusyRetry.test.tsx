@@ -68,6 +68,8 @@ const TEXTS = {
     add: "Ajouter un service",
     addSlot: "Ajouter un créneau",
     refreshingList: "Actualisation de la liste…",
+    refreshFailed:
+      "L'actualisation a échoué. Les listes affichées ne sont peut-être plus à jour.",
   },
   en: {
     retry: "Try again",
@@ -77,6 +79,7 @@ const TEXTS = {
     add: "Add a service",
     addSlot: "Add slot",
     refreshingList: "Refreshing the list…",
+    refreshFailed: "Refresh failed. The lists shown may be out of date.",
   },
 } as const;
 
@@ -319,6 +322,55 @@ describe.each(["fr", "en"] as const)("the refresh notice (%s)", (lang) => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("gives way to the error in an open drawer, with a retry", async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    try {
+      vi.mocked(createService).mockRejectedValue(busy());
+      await open(lang);
+      await addService(lang);
+      await act(async () => visit("/dashboard"));
+      await click(text.addSlot);
+      const drawer = within(screen.getByRole("dialog"));
+      const retry = () =>
+        act(async () =>
+          fireEvent.click(drawer.getByRole("button", { name: text.retry })),
+        );
+      expect(drawer.queryByRole("button", { name: text.retry })).toBeNull();
+
+      vi.mocked(listSlots).mockRejectedValueOnce(busy());
+      await advance(2_000);
+      expectReads(2);
+      const error = drawer.getByText(BUSY_TEXTS[lang]);
+      expect(error).toBeVisible();
+      expect(error.closest("[role=alert]")).not.toBeNull();
+      expect(drawer.queryByText(text.refreshingList)).toBeNull();
+
+      let fail: (error: ApiError) => void = () => {};
+      vi.mocked(listSlots).mockReturnValueOnce(
+        new Promise((_, reject) => (fail = reject)),
+      );
+      drawer.getByRole("button", { name: text.retry }).focus();
+      await retry();
+      expectReads(3);
+      // The button is gone: the drawer tells why, and keeps the focus.
+      expect(drawer.getByText(text.refreshingList)).toBeVisible();
+      expect(drawer.queryByText(BUSY_TEXTS[lang])).toBeNull();
+      expect(screen.getByRole("dialog")).toHaveFocus();
+      await act(async () => fail(new ApiError(500, null, "Oops")));
+      expect(drawer.getByText(text.refreshFailed)).toBeVisible();
+
+      await retry();
+      expectReads(4);
+      expect(drawer.queryByText(text.refreshFailed)).toBeNull();
+      expect(drawer.queryByText(text.refreshingList)).toBeNull();
+      expect(drawer.queryByRole("button", { name: text.retry })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 it("does not show the refresh notice for a plain refresh by hand", async () => {
@@ -360,8 +412,73 @@ describe("a busy action", () => {
     // 9,999 ms after the first failure.
     await advance(8_999);
     expectReads(1);
+    // Nor more: the second failure does not start the 10 s again.
+    await advance(1);
+    expectReads(2);
     await advance(60_000);
     expectReads(2);
+  });
+
+  it.each([
+    ["succeeds", null, null],
+    ["is busy", busy(), BUSY_TEXTS.fr],
+    ["fails", new ApiError(500, null, "Oops"), TEXTS.fr.refreshFailed],
+  ])(
+    "keeps the longest delay and the subscription alert when the delayed read %s",
+    async (_, readError, readText) => {
+      const alert = () => screen.queryByText(/^Un abonnement actif est requis/);
+      const unconfirmed = () =>
+        screen.queryByText(/^Nous n'avons pas pu confirmer l'ajout/);
+      vi.mocked(createService)
+        .mockRejectedValueOnce(busy(10))
+        .mockRejectedValueOnce(busy(2))
+        .mockRejectedValueOnce(new ApiError(402, "SUBSCRIPTION_REQUIRED", "No"))
+        .mockRejectedValueOnce(new ApiError(500, null, "Oops"));
+      await open();
+      await addService();
+      await advance(1_000);
+      await addService();
+      await advance(1_000);
+      await addService();
+      expect(alert()).toBeVisible();
+      // At 3.2 s, the second answer has expired, but not the first one.
+      await advance(1_200);
+      await addService();
+      expect(createService).toHaveBeenCalledTimes(4);
+      expect(unconfirmed()).toBeVisible();
+      expect(alert()).toBeVisible();
+
+      if (readError) vi.mocked(listSlots).mockRejectedValueOnce(readError);
+      await advance(6_799);
+      expectReads(1);
+      expect(screen.getByText(TEXTS.fr.refreshingList)).toBeVisible();
+      await advance(1);
+      expectReads(2);
+      expect(screen.queryByText(TEXTS.fr.refreshingList)).toBeNull();
+      expect(alert()).toBeVisible();
+      for (const text of [BUSY_TEXTS.fr, TEXTS.fr.refreshFailed]) {
+        if (text === readText) expect(screen.getByText(text)).toBeVisible();
+        else expect(screen.queryByText(text)).toBeNull();
+      }
+      // The lists do not tell by themselves whether the action went through.
+      expect(unconfirmed()).toBeVisible();
+      await advance(60_000);
+      expectReads(2);
+      expect(createService).toHaveBeenCalledTimes(4);
+    },
+  );
+
+  it("keeps the subscription alert when an uncertain failure refreshes at once", async () => {
+    const alert = () => screen.queryByText(/^Un abonnement actif est requis/);
+    vi.mocked(createService)
+      .mockRejectedValueOnce(new ApiError(402, "SUBSCRIPTION_REQUIRED", "No"))
+      .mockRejectedValueOnce(new ApiError(500, null, "Oops"));
+    await open();
+    await addService();
+    expect(alert()).toBeVisible();
+    await addService();
+    expectReads(2);
+    expect(alert()).toBeVisible();
   });
 
   it("keeps a subscription alert that arrived during the wait", async () => {

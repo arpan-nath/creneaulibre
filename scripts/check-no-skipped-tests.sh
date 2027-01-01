@@ -9,8 +9,7 @@
 #
 # Complements check-no-disabled-tests.sh, which reads the sources: this one also sees what is skipped at runtime.
 # The minimum catches the tests that never reach the reports, such as those excluded by tag (@Tag and excludedGroups) or
-# by file pattern. It is set below the size of the suites (1959 and 650 on 2027-01-01), so a smaller loss goes unnoticed:
-# raise it as they grow.
+# by file pattern. A smaller loss goes unnoticed (Vitest: minimum 650): raise the minimums as the suites grow.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

@@ -124,10 +124,14 @@ function ClinicDashboard({
   const writesRef = useRef(0);
   /** No automatic read before this time, asked by a busy API. */
   const busyUntilRef = useRef(0);
+  /** Returns the time left to wait, which an earlier answer may have set. */
   const holdReads = useCallback((error: unknown): number => {
-    const delay = busyDelayMs(error);
-    busyUntilRef.current = Date.now() + delay;
-    return delay;
+    const now = Date.now();
+    busyUntilRef.current = Math.max(
+      busyUntilRef.current,
+      now + busyDelayMs(error),
+    );
+    return busyUntilRef.current - now;
   }, []);
   /**
    * The one automatic read that follows a SERVICE_BUSY. If it gets the same
@@ -258,10 +262,21 @@ function ClinicDashboard({
     void refreshSession();
   }
 
+  /** After an action. Keeps the subscription alert, which it cannot disprove. */
+  function refreshAfterAction() {
+    startRefresh(true);
+  }
+
+  /** Asked by the user: the only refresh that clears the subscription alert. */
   function refresh() {
-    // Not in a delayed read: a 402 may have arrived while waiting for it.
     setPaymentRequired(false);
     startRefresh(true);
+  }
+
+  /** From a drawer, which hides the page's own button and its progress. */
+  function retryInDrawer() {
+    setReadOutdated(true);
+    refresh();
   }
 
   function handleError(error: unknown): MessageKey {
@@ -277,7 +292,7 @@ function ClinicDashboard({
       // An earlier answer may still ask to leave the API alone.
       const wait = busyUntilRef.current - Date.now();
       if (wait > 0) scheduleRefresh(wait);
-      else refresh();
+      else refreshAfterAction();
     }
     return toMessageKey(error);
   }
@@ -365,12 +380,16 @@ function ClinicDashboard({
                 offersVersion={offersVersion}
                 pollingPaused={refreshPending}
                 refreshing={listRefreshing}
+                refreshError={
+                  status === "failed" ? (loadError ?? "refreshFailed") : null
+                }
+                onRetryRefresh={retryInDrawer}
                 onSaved={(slot) => {
                   save("slots", (items) => upsert(items, slot));
                   // A cancellation went through: the subscription is valid.
                   if (slot.status === "OPEN") setPaymentRequired(false);
                 }}
-                onRefresh={refresh}
+                onRefresh={refreshAfterAction}
               />
             )}
             <RoiBanner
@@ -392,7 +411,7 @@ function ClinicDashboard({
                     // Un retrait fait aussi expirer les offres du patient.
                     if (entry.status === "CANCELLED") reloadOffers();
                   }}
-                  onRefresh={refresh}
+                  onRefresh={refreshAfterAction}
                 />
               </div>
               <div hidden={view !== "services"}>

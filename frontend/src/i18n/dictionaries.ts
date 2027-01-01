@@ -1648,7 +1648,7 @@ const en: Dictionary = {
     previewFailed:
       "Could not find out who will be notified. You can try again, or cancel the appointment without this preview.",
     previewBusy:
-      "The service is busy right now. Only the preview is unavailable: you can try again, or cancel the appointment without this preview.",
+      "The service is busy right now. Only the preview is unavailable: you can try again, or cancel the slot without this preview.",
     previewOne: "1 person will be notified as soon as you cancel.",
     previewMany: "{count} people will be notified as soon as you cancel.",
     previewFirst: "The first to accept gets the spot.",
