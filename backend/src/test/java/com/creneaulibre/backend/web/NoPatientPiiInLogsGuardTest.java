@@ -3,10 +3,12 @@ package com.creneaulibre.backend.web;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -23,21 +25,30 @@ import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 import com.creneaulibre.backend.config.FatalErrorShutdown;
 import com.creneaulibre.backend.consent.ContactOptOuts;
+import com.creneaulibre.backend.consent.InboundOptOut.Type;
+import com.creneaulibre.backend.consent.InboundOptOuts;
 import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.NotifyChannel;
 import com.creneaulibre.backend.domain.User;
 import com.creneaulibre.backend.domain.UserRole;
 import com.creneaulibre.backend.domain.WaitlistEntry;
 import com.creneaulibre.backend.notification.ConsentGatedNotificationSender;
+import com.creneaulibre.backend.notification.DeliveryResult;
+import com.creneaulibre.backend.notification.NotificationDispatcher;
+import com.creneaulibre.backend.notification.NotificationOutbox;
+import com.creneaulibre.backend.notification.NotificationRetryJob;
 import com.creneaulibre.backend.notification.NotificationSender;
 import com.creneaulibre.backend.notification.OfferNotification;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
+import com.creneaulibre.backend.notification.OpsAlertService;
+import com.creneaulibre.backend.notification.OptOutInboxJob;
 import com.creneaulibre.backend.notification.TwilioSignatures;
 import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.ServiceRepository;
 import com.creneaulibre.backend.repository.SlotRepository;
 import com.creneaulibre.backend.repository.UserRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
+import com.creneaulibre.backend.security.AdminProperties;
 import com.creneaulibre.backend.service.DemoClinicCleanupService;
 import com.creneaulibre.backend.service.OfferExpirationService;
 import com.creneaulibre.backend.service.SlotClaimService;
@@ -47,6 +58,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -64,6 +76,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration;
+import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.task.SyncTaskExecutor;
@@ -74,6 +87,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -142,6 +156,14 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
     @MockitoSpyBean
     private ContactOptOuts optOuts;
 
+    /** Same. */
+    @MockitoSpyBean
+    private InboundOptOuts inbox;
+
+    /** Same. */
+    @MockitoSpyBean
+    private OptOutInboxJob optOutJob;
+
     /** Same as in production, except that the JVM does not end (RecordingExit). */
     @MockitoSpyBean
     private FatalErrorShutdown fatalErrors;
@@ -161,6 +183,9 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
 
     @MockitoSpyBean
     private DemoClinicCleanupService demoCleanup;
+
+    @MockitoSpyBean
+    private NotificationRetryJob retries;
 
     @Autowired
     private ApplicationContext context;
@@ -309,6 +334,8 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
             long sms = add(clinic, SMS_PATIENT);
             long email = add(clinic, EMAIL_PATIENT);
             long elsewhere = add(other, SMS_PATIENT);
+            // Otherwise no SMS leaves, and the STOP answers no clinic.
+            doReturn(DeliveryResult.sent()).when(sender).send(any());
             postAs(clinic.token(), clinic.path("/slots/" + bookedSlot(clinic) + "/cancel"), null)
                     .andExpect(status().isOk()).andExpect(jsonPath("$.offersSent").value(2));
             secrets.addAll(tokens());
@@ -340,13 +367,19 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
                 postAs(null, "/api/public/unsubscribe/" + wrong, null).andExpect(error(404, "NOT_FOUND"));
             }
 
+            // Shown, then blocked, before it is applied.
+            getAs(null, link).andExpect(jsonPath("$.emailUnsubscribed").value(true));
+            gate.send(message(Channel.EMAIL, email, EMAIL_PATIENT), Optional::empty);
+            applyOptOuts();
+
             // Messages that were already queued.
-            gate.send(message(Channel.SMS, sms, SMS_PATIENT));
-            gate.send(message(Channel.EMAIL, email, EMAIL_PATIENT));
+            gate.send(message(Channel.SMS, sms, SMS_PATIENT), Optional::empty);
+            gate.send(message(Channel.EMAIL, email, EMAIL_PATIENT), Optional::empty);
         });
 
         assertThat(logs).anyMatch(log -> log.contains("SMS opt-out received"))
                 .anyMatch(log -> log.contains("SMS opt-in received"))
+                .anyMatch(log -> log.contains("Email unsubscription received"))
                 .anyMatch(log -> log.contains("Message not sent") && log.contains("channel SMS"))
                 .anyMatch(log -> log.contains("Message not sent") && log.contains("channel EMAIL"));
         assertNoneIn(logs, secrets);
@@ -368,13 +401,13 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
             String token = unsubscribeTokenOf(email);
 
             doThrow(new IllegalStateException(quoting(SMS_PATIENT, token), cause(SMS_PATIENT)))
-                    .when(optOuts).optOutSms(anyString(), any());
+                    .when(inbox).recordSms(eq(Type.STOP), anyString(), any());
             receive(SMS_PATIENT.phone(), "STOP").andExpect(error(500, "INTERNAL_ERROR"));
             doThrow(new DataIntegrityViolationException(quoting(SMS_PATIENT, token), cause(SMS_PATIENT)))
-                    .when(optOuts).optInSms(anyString(), any());
+                    .when(inbox).recordSms(eq(Type.START), anyString(), any());
             receive(SMS_PATIENT.phone(), "START").andExpect(error(409, "CONFLICT"));
             doThrow(new IllegalStateException(quoting(EMAIL_PATIENT, token), cause(EMAIL_PATIENT)))
-                    .when(optOuts).unsubscribeEmailOf(any(), any(), anyString());
+                    .when(inbox).recordUnsubscription(any(), any(), anyString(), any());
             postAs(null, "/api/public/unsubscribe/" + token, null).andExpect(error(500, "INTERNAL_ERROR"));
 
             // The SMS fails after the check of the consent, then both channels fail during it.
@@ -397,10 +430,36 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
                     .contains(GlobalExceptionHandler.class.getName(), logger, "\tat ", "Caused by: "));
         }
         assertThat(logs).anyMatch(log -> log.contains("dispatch could not be recorded"));
+        // And alerted: StopUnderSaturationTest.
+        assertThat(logs).anyMatch(log -> log.contains("STOP_NOT_RECORDED IllegalStateException"));
+        assertThat(logs).anyMatch(log -> log.contains("UNSUBSCRIBE_NOT_RECORDED IllegalStateException"));
         for (String channel : List.of("SMS", "EMAIL")) {
             assertThat(logs).anySatisfy(log -> assertThat(log)
                     .contains("Échec d'envoi " + channel, "ConsentGatedNotificationSender", "\tat ", "Caused by: "));
         }
+        assertNoneIn(logs, secrets);
+    }
+
+    /** The SMS was refused, and the database fails as well: the refusal is still what is stored. */
+    @Test
+    void aFailedUndoOfAnSmsDispatchLogsNoPatientData() throws Exception {
+        List<String> secrets = new ArrayList<>(allSecrets());
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            String token = unsubscribeTokenOf(add(clinic, SMS_PATIENT));
+            long slot = bookedSlot(clinic);
+            doReturn(DeliveryResult.permanent("TWILIO_21211")).when(sender).send(any());
+            doThrow(new IllegalStateException(quoting(SMS_PATIENT, token), cause(SMS_PATIENT)))
+                    .when(optOuts).undoSmsDispatch(anyLong());
+            postAs(clinic.token(), clinic.path("/slots/" + slot + "/cancel"), null).andExpect(status().isOk());
+            secrets.addAll(tokens());
+            secrets.addAll(unsubscribeTokens());
+        });
+
+        assertThat(jdbc.queryForObject("SELECT last_error_code FROM notification_outbox", String.class))
+                .isEqualTo("TWILIO_21211");
+        assertThat(logs).anyMatch(log -> log.contains("dispatch could not be undone"));
         assertNoneIn(logs, secrets);
     }
 
@@ -420,11 +479,11 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
                 errors.add(new LinkageError(quoting(patient, token), cause(patient)));
             }
 
-            doThrow(errors.get(0)).when(optOuts).optOutSms(anyString(), any());
+            doThrow(errors.get(0)).when(inbox).recordSms(eq(Type.STOP), anyString(), any());
             receive(SMS_PATIENT.phone(), "STOP").andExpect(error(500, "INTERNAL_ERROR"));
-            doThrow(errors.get(1)).when(optOuts).optInSms(anyString(), any());
+            doThrow(errors.get(1)).when(inbox).recordSms(eq(Type.START), anyString(), any());
             receive(SMS_PATIENT.phone(), "START").andExpect(error(500, "INTERNAL_ERROR"));
-            doThrow(errors.get(2)).when(optOuts).unsubscribeEmailOf(any(), any(), anyString());
+            doThrow(errors.get(2)).when(inbox).recordUnsubscription(any(), any(), anyString(), any());
             postAs(null, "/api/public/unsubscribe/" + token, null).andExpect(error(500, "INTERNAL_ERROR"));
         });
 
@@ -557,6 +616,50 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
         });
     }
 
+    /** The query that lists the messages to retry; what happens next is covered by theRetriesLogNoPatientData. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aFailedRetryTaskLogsNoPatientData(boolean virtualThreads) throws Exception {
+        aFailedScheduledTaskLogsNoPatientData("app.notification.retry", virtualThreads, () -> {
+            doThrow(quoting(SMS_PATIENT)).when(retries).dispatchDue();
+            return () -> verify(retries, timeout(10_000).atLeast(2)).dispatchDue();
+        });
+    }
+
+    /** The query that lists the opt-outs; for what happens next, see aRequestThatCannotBeAppliedLogsNoPatientData. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aFailedOptOutTaskLogsNoPatientData(boolean virtualThreads) throws Exception {
+        aFailedScheduledTaskLogsNoPatientData("app.opt-out-inbox", virtualThreads, () -> {
+            doThrow(quoting(SMS_PATIENT)).when(optOutJob).applyDue();
+            return () -> verify(optOutJob, timeout(10_000).atLeast(2)).applyDue();
+        });
+    }
+
+    /** The phone and the email are in the inbox, and in the exceptions of what applies them. */
+    @Test
+    void aRequestThatCannotBeAppliedLogsNoPatientData() throws Exception {
+        List<String> secrets = new ArrayList<>(allSecrets());
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            add(clinic, SMS_PATIENT);
+            String token = unsubscribeTokenOf(add(clinic, EMAIL_PATIENT));
+            secrets.addAll(unsubscribeTokens());
+            doThrow(new IllegalStateException(quoting(SMS_PATIENT, token), cause(SMS_PATIENT)))
+                    .when(optOuts).tryApply(any());
+            receive(SMS_PATIENT.phone(), "STOP").andExpect(status().isOk());
+            postAs(null, "/api/public/unsubscribe/" + token, null).andExpect(status().isOk());
+            applyOptOuts();
+        });
+
+        assertThat(jdbc.queryForList("SELECT contact_key FROM inbound_opt_outs ORDER BY id", String.class))
+                .containsExactly("+1" + SMS_PATIENT.digits(), EMAIL_PATIENT.email());
+        assertThat(logs).anyMatch(log -> log.contains("OPT_OUT_NOT_APPLIED") && log.contains("type=STOP"))
+                .anyMatch(log -> log.contains("OPT_OUT_NOT_APPLIED") && log.contains("type=UNSUBSCRIBE"));
+        assertNoneIn(logs, secrets);
+    }
+
     private interface FailingTask {
         /** @return waits for the second run: the failure of the first one is then logged, and did not stop the task */
         Runnable prepare();
@@ -575,8 +678,15 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
                 .withConfiguration(AutoConfigurations.of(TaskSchedulingAutoConfiguration.class))
                 // Not visible from here; the one whose property is not enabled is ignored.
                 .withUserConfiguration(Class.forName(configs + "ExpirationSchedulingConfig"),
-                        Class.forName(configs + "DemoCleanupSchedulingConfig"))
+                        Class.forName(configs + "DemoCleanupSchedulingConfig"),
+                        Class.forName(configs + "NotificationRetrySchedulingConfig"),
+                        Class.forName(configs + "OptOutInboxSchedulingConfig"))
+                // Only the one of this test, whatever the default.
+                .withPropertyValues("app.expiration.enabled=false", "app.demo-cleanup.enabled=false",
+                        "app.notification.retry.enabled=false", "app.opt-out-inbox.enabled=false",
+                        "app.opt-out-inbox.purge-interval=1h")
                 .withPropertyValues(properties + ".enabled=true", properties + ".interval=20ms",
+                        properties + ".poll-interval=20ms",
                         "spring.threads.virtual.enabled=" + virtualThreads);
         Runnable secondRun = task.prepare();
 
@@ -674,6 +784,85 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
         assertNoneIn(logs, SMS_PATIENT.secrets());
     }
 
+    /** A retry, a last failure, an ambiguous one, a cancellation and an unexpected exception, then the alert. */
+    @Test
+    void theRetriesLogNoPatientData() throws Exception {
+        List<String> secrets = new ArrayList<>(allSecrets());
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            for (Patient patient : List.of(SMS_PATIENT, EMAIL_PATIENT, CLINIC_PATIENT)) {
+                add(clinic, patient);
+            }
+            doReturn(DeliveryResult.retryable("TWILIO_HTTP_503", SMS_PATIENT.email())).when(sender).send(any());
+            postAs(clinic.token(), clinic.path("/slots/" + bookedSlot(clinic) + "/cancel"), null)
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.offersSent").value(3));
+            secrets.addAll(tokens());
+            secrets.addAll(unsubscribeTokens());
+            List<Long> ids = jdbc.queryForList("SELECT id FROM notification_outbox ORDER BY id", Long.class);
+            assertThat(ids).hasSize(4);
+            // The clock does not move in this test.
+            jdbc.update("UPDATE notification_outbox SET next_attempt_at = '2027-01-15 12:00:00'");
+
+            doReturn(DeliveryResult.permanent("TWILIO_21211"))
+                    .doReturn(DeliveryResult.ambiguous("TWILIO_READ_TIMEOUT_AMBIGUOUS"))
+                    .doReturn(DeliveryResult.refused("OPTED_OUT"))
+                    .doThrow(quoting(CLINIC_PATIENT)).when(sender).send(any());
+            retries.dispatchDue();
+            assertThat(jdbc.queryForList("SELECT status FROM notification_outbox ORDER BY id", String.class))
+                    .containsExactly("FAILED", "FAILED", "CANCELLED", "FAILED");
+        });
+
+        assertThat(logs).anyMatch(log -> log.contains("NOTIFICATION_RETRY_SCHEDULED"))
+                .anyMatch(log -> log.contains("NOTIFICATION_DELIVERY_FAILED") && log.contains("TWILIO_21211"))
+                .anyMatch(log -> log.contains("NOTIFICATION_DELIVERY_FAILED") && log.contains("AMBIGUOUS"))
+                .anyMatch(log -> log.contains("NOTIFICATION_CANCELLED"));
+        assertLoggedWithoutMessages(logs, "NotificationDispatcher", "Échec d'envoi SMS");
+        assertNoneIn(logs, secrets);
+    }
+
+    /** The real service, whose calls to Resend fail: nothing listens on the port. */
+    @Test
+    void aFailedOpsAlertLogsNoPatientDataNorAdministrator() throws Exception {
+        List<String> secrets = new ArrayList<>(allSecrets());
+        secrets.addAll(List.of("ops.zorblatt@example.test", "re_guard_secret"));
+
+        List<String> logs = capture(() -> new ApplicationContextRunner()
+                .withInitializer(child -> child.getBeanFactory()
+                        .setConversionService(ApplicationConversionService.getSharedInstance()))
+                .withParent(context)
+                .withUserConfiguration(
+                        Class.forName("com.creneaulibre.backend.notification.NotificationConfig"),
+                        NotificationOutbox.class, NotificationDispatcher.class, OpsAlertService.class)
+                // The name that Spring Boot gives it, to hide the one of the parent.
+                .withBean("app.admin-" + AdminProperties.class.getName(), AdminProperties.class,
+                        () -> new AdminProperties("ops.zorblatt@example.test", ""))
+                .withPropertyValues("spring.profiles.active=test", "app.ops-alert.email-enabled=true",
+                        "app.notifications.resend.api-key=re_guard_secret",
+                        "app.notifications.resend.from-email=offres@example.test",
+                        "app.notifications.resend.base-url=http://127.0.0.1:9")
+                .run(child -> {
+                    assertThat(child).hasNotFailed();
+                    Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+                    add(clinic, SMS_PATIENT);
+                    doReturn(DeliveryResult.retryable("TWILIO_HTTP_503")).when(sender).send(any());
+                    postAs(clinic.token(), clinic.path("/slots/" + bookedSlot(clinic) + "/cancel"), null)
+                            .andExpect(status().isOk());
+                    secrets.addAll(tokens());
+                    secrets.addAll(unsubscribeTokens());
+                    jdbc.update("UPDATE notification_outbox SET next_attempt_at = '2027-01-15 12:00:00'");
+                    doReturn(DeliveryResult.permanent("TWILIO_21211")).when(sender).send(any());
+                    // The dispatcher of the child, which reports to the alert service of the child.
+                    ReflectionTestUtils.invokeMethod(child.getBean(NotificationDispatcher.class), "dispatch",
+                            jdbc.queryForObject("SELECT id FROM notification_outbox", Long.class));
+                    child.getBean(OpsAlertService.class).sendIfDue();
+                }));
+
+        assertThat(logs).anyMatch(log -> log.contains("NOTIFICATION_DELIVERY_FAILED"))
+                .anyMatch(log -> log.contains("OPS_ALERT_NOT_SENT failures=1 errorCode=RESEND_CONNECTION_FAILED"));
+        assertNoneIn(logs, secrets);
+    }
+
     /** Only the suppressed exceptions quote the patient, as when closing a resource fails too. */
     @Test
     void aSuppressedExceptionLogsNoPatientData() throws Exception {
@@ -741,8 +930,10 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
     }
 
     private ResultActions receive(String from, String text) throws Exception {
-        return mockMvc.perform(reply(from, text).header("X-Twilio-Signature", TwilioSignatures.sign(
+        ResultActions answer = mockMvc.perform(reply(from, text).header("X-Twilio-Signature", TwilioSignatures.sign(
                 TWILIO_TOKEN, "http://localhost" + TWILIO_WEBHOOK, Map.of("From", from, "Body", text))));
+        applyRepliesOneMicrosecondApart();
+        return answer;
     }
 
     private OfferNotification message(Channel channel, long entryId, Patient patient) {

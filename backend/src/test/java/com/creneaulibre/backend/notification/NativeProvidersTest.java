@@ -8,9 +8,10 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
-import com.creneaulibre.backend.consent.ContactOptOuts;
-import com.creneaulibre.backend.consent.OptOutSource;
+import com.creneaulibre.backend.consent.InboundOptOut.Type;
+import com.creneaulibre.backend.consent.InboundOptOuts;
 import com.creneaulibre.backend.domain.ConsentTexts;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -75,7 +76,8 @@ class NativeProvidersTest {
     private HttpServer server;
     private String baseUrl;
 
-    private final ContactOptOuts optOuts = mock();
+    private final InboundOptOuts optOuts = mock();
+    private final OpsAlertService alerts = mock();
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withInitializer(context -> context.getBeanFactory()
@@ -83,7 +85,8 @@ class NativeProvidersTest {
             .withConfiguration(AutoConfigurations.of(JacksonAutoConfiguration.class,
                     HttpMessageConvertersAutoConfiguration.class, RestClientAutoConfiguration.class))
             .withUserConfiguration(NotificationConfig.class)
-            .withBean(ContactOptOuts.class, () -> optOuts)
+            .withBean(InboundOptOuts.class, () -> optOuts)
+            .withBean(OpsAlertService.class, () -> alerts)
             .withPropertyValues("spring.profiles.active=test", "app.notifications.connect-timeout=500ms",
                     "app.notifications.read-timeout=300ms");
 
@@ -225,7 +228,7 @@ class NativeProvidersTest {
         responseBody = "{\"code\": 21610, \"message\": \"Attempt to send to unsubscribed recipient +15145550199\"}";
         withProviders(baseUrl, "", sender -> sender.send(notification(Channel.SMS)));
 
-        verify(optOuts).optOutSms("+15145550199", OptOutSource.TWILIO_21610, 7L);
+        verify(optOuts).recordSms(Type.CARRIER_21610, "+15145550199", 7L);
         assertThat(output).contains("21610", "entry 7");
         assertNothingLeaked(output);
     }
@@ -234,11 +237,29 @@ class NativeProvidersTest {
     void aFailureToRecordTheOptOutLeaksNothing(CapturedOutput output) {
         responseStatus = 400;
         responseBody = "{\"code\": 21610}";
-        doThrow(new IllegalStateException("+15145550199")).when(optOuts).optOutSms(any(), any(), any());
+        doThrow(new IllegalStateException("+15145550199")).when(optOuts).recordSms(any(), any(), any());
         withProviders(baseUrl, "", sender ->
                 assertThatCode(() -> sender.send(notification(Channel.SMS))).doesNotThrowAnyException());
 
         assertThat(output).contains("IllegalStateException");
+        assertNothingLeaked(output);
+    }
+
+    /** TWILIO_21610 is not alerted, since the patient chose it: this failure would otherwise only be in the logs. */
+    @Test
+    void aFailureToRecordTheOptOutIsAlerted(CapturedOutput output) {
+        responseStatus = 400;
+        responseBody = "{\"code\": 21610}";
+        withProviders(baseUrl, "", sender -> sender.send(notification(Channel.SMS)));
+        verifyNoInteractions(alerts);
+
+        doThrow(new IllegalStateException("+15145550199")).when(optOuts).recordSms(any(), any(), any());
+        withProviders(baseUrl, "", sender -> sender.send(notification(Channel.SMS)));
+
+        verify(alerts).recordFailure(Channel.SMS, "CARRIER_OPT_OUT_NOT_RECORDED");
+        verifyNoMoreInteractions(alerts);
+        assertThat(output.getOut().lines().filter(line -> line.contains("CARRIER_OPT_OUT_NOT_RECORDED")))
+                .singleElement().asString().contains("ERROR", "entry 7", "IllegalStateException");
         assertNothingLeaked(output);
     }
 
@@ -248,7 +269,7 @@ class NativeProvidersTest {
         responseStatus = 400;
         responseBody = "{\"code\": 21610}";
         Error error = new NoClassDefFoundError("+15145550199");
-        doThrow(error).when(optOuts).optOutSms(any(), any(), any());
+        doThrow(error).when(optOuts).recordSms(any(), any(), any());
         withProviders(baseUrl, "", sender ->
                 assertThatThrownBy(() -> sender.send(notification(Channel.SMS))).isSameAs(error));
 

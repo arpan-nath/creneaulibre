@@ -8,8 +8,8 @@ import com.creneaulibre.backend.config.FatalErrorShutdown;
 import com.creneaulibre.backend.config.RecordingExit;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
+import java.util.function.LongConsumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,10 +27,7 @@ class SendingErrorShutdownTest {
 
     private static final String[] SECRETS = {"Refused", "Marie", "+15145550199", "/claim/abc"};
 
-    private static final OfferNotification NOTIFICATION = new OfferNotification(
-            Channel.SMS, "+15145550199", "http://localhost:3000/claim/abc", "Marie", "Clinique Rosemont",
-            "Nettoyage dentaire", Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"),
-            7L, null, null);
+    private static final QueuedNotification NOTIFICATION = new QueuedNotification(5, Channel.SMS);
 
     private Thread.UncaughtExceptionHandler initialHandler;
 
@@ -84,8 +81,8 @@ class SendingErrorShutdownTest {
         assertThat(output).contains("Échec d'envoi SMS", "java.lang.IllegalStateException").doesNotContain(SECRETS);
     }
 
-    private static void send(FatalErrorShutdown fatalErrors, ThreadPoolTaskExecutor executor, NotificationSender sender) {
-        new OfferNotificationListener(OpenConsentGate.to(sender), executor, fatalErrors)
+    private static void send(FatalErrorShutdown fatalErrors, ThreadPoolTaskExecutor executor, LongConsumer sending) {
+        new OfferNotificationListener(StubDispatcher.to(sending), executor, fatalErrors)
                 .onOffersCreated(new OffersCreatedEvent(List.of(NOTIFICATION)));
     }
 

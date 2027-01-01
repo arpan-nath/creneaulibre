@@ -11,6 +11,16 @@ spring:
     url: ${DB_URL:jdbc:mysql://localhost:3306/creneaulibre?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
     username: ${DB_USERNAME:creneaulibre}
     password: ${DB_PASSWORD:creneaulibre}
+    hikari:
+      # The 10 of HikariCP by default for the requests, and one for each of the 8 threads that send the notifications:
+      # each keeps its own during the call to the provider, for the lock of the contact (docs/decisions.md).
+      # DispatchConnections adds 2 more: 20 at most for each instance.
+      maximum-pool-size: 18
+      # In milliseconds, instead of 30 seconds: Twilio and the frontend give up after 15. Shorter than that, a STOP can ask
+      # for a connection several times. Never above OptOutDeadline.CONNECTION_WAIT.
+      connection-timeout: 3000
+      # Same, instead of 5 seconds: the check that a connection is alive comes on top of the wait above (OptOutDeadline).
+      validation-timeout: 1000
   jpa:
     open-in-view: false
     hibernate:
@@ -80,6 +90,9 @@ app:
     # NOTIFICATION_ALLOW_LOG_FALLBACK : opt-in temporaire. false par défaut : hors dev et test, un canal sans
     # fournisseur refuse toujours le démarrage. true : ce canal est seulement journalisé, avec un avertissement.
     allow-log-fallback: ${NOTIFICATION_ALLOW_LOG_FALLBACK:false}
+    # Together, they must be shorter than 15 seconds (a STOP blocks the messages at once, but is only applied to the
+    # entries after the call), than 50 seconds (innodb_lock_wait_timeout) and than claim-lease below: the application
+    # refuses to start otherwise.
     connect-timeout: ${NOTIFICATION_CONNECT_TIMEOUT:2s}
     read-timeout: ${NOTIFICATION_READ_TIMEOUT:5s}
     # Un fournisseur est actif quand toutes ses variables sont définies. Configuration partielle : démarrage
@@ -98,6 +111,48 @@ app:
       # Adresse d'un domaine vérifié chez Resend, ex. « CréneauLibre <offres@example.com> ».
       from-email: ${RESEND_FROM_EMAIL:}
       base-url: ${RESEND_BASE_URL:https://api.resend.com}
+  notification:
+    # Retries of the offers sent by SMS and email; the values are justified in docs/decisions.md.
+    retry:
+      # NOTIFICATION_RETRY_ENABLED: task that sends the messages left in the outbox, and the alerts below. false: only
+      # the first attempt is made, and the messages that fail stay PENDING unless another instance runs the task.
+      enabled: ${NOTIFICATION_RETRY_ENABLED:true}
+      # Including the first attempt.
+      max-attempts: ${NOTIFICATION_RETRY_MAX_ATTEMPTS:5}
+      # Delay after the first attempt; it doubles after each one, up to max-delay, then varies by jitter-factor.
+      initial-delay: ${NOTIFICATION_RETRY_INITIAL_DELAY:30s}
+      max-delay: ${NOTIFICATION_RETRY_MAX_DELAY:5m}
+      jitter-factor: ${NOTIFICATION_RETRY_JITTER_FACTOR:0.25}
+      # Delay between two runs of the task.
+      poll-interval: ${NOTIFICATION_RETRY_POLL_INTERVAL:15s}
+      # After this time, an attempt that never ended is taken over. Must be longer than the connect and read timeouts
+      # together: the application refuses to start otherwise. Other delays are not covered (docs/decisions.md).
+      claim-lease: ${NOTIFICATION_RETRY_CLAIM_LEASE:60s}
+      # Longest delay accepted from the Retry-After header of a provider.
+      max-retry-after: ${NOTIFICATION_RETRY_MAX_RETRY_AFTER:5m}
+  opt-out-inbox:
+    # Task that applies the STOP, START and unsubscriptions received to the waitlist entries, then deletes them. Only the
+    # tests disable it: without it, the opt-outs still block the messages, but the clinics do not see them, a START has
+    # no effect, and the contacts are kept for ever.
+    enabled: true
+    # OPT_OUT_INBOX_POLL_INTERVAL: delay between two runs.
+    poll-interval: ${OPT_OUT_INBOX_POLL_INTERVAL:1s}
+    # OPT_OUT_INBOX_CLAIM_LEASE: after this time, a request whose instance stopped is taken over.
+    claim-lease: ${OPT_OUT_INBOX_CLAIM_LEASE:30s}
+    # OPT_OUT_INBOX_RETENTION: a request is deleted as soon as it is applied. If that failed, it is deleted after this
+    # time, by another task that runs every purge-interval.
+    retention: ${OPT_OUT_INBOX_RETENTION:24h}
+    purge-interval: ${OPT_OUT_INBOX_PURGE_INTERVAL:1h}
+    # OPT_OUT_INBOX_ALERT_AFTER: a request still not applied after this time is an ERROR OPT_OUT_DELAYED, and is in the
+    # alert below; again each time this long. It blocks the messages meanwhile.
+    alert-after: ${OPT_OUT_INBOX_ALERT_AFTER:5m}
+  ops-alert:
+    # OPS_ALERT_EMAIL_ENABLED: email to ADMIN_EMAILS, through Resend, when messages could not be delivered. Counts and
+    # error codes only.
+    email-enabled: ${OPS_ALERT_EMAIL_ENABLED:false}
+    # OPS_ALERT_WINDOW: at most one email per window to each administrator, for all the failures meanwhile. Counted by
+    # each instance of the application.
+    window: ${OPS_ALERT_WINDOW:15m}
   expiration:
     # EXPIRATION_ENABLED / EXPIRATION_INTERVAL : tâche qui expire offres et créneaux (délai entre deux passages).
     enabled: ${EXPIRATION_ENABLED:true}

@@ -2,6 +2,7 @@ package com.creneaulibre.backend.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.creneaulibre.backend.notification.NotificationRetryJob;
 import com.creneaulibre.backend.service.DemoClinicCleanupService;
 import com.creneaulibre.backend.service.OfferExpirationService;
 import java.time.Duration;
@@ -31,7 +32,7 @@ import org.springframework.test.util.ReflectionTestUtils;
  * real web server and the scheduler, and not from the constants of the code.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "app.expiration.enabled=true", "app.demo-cleanup.enabled=true"})
+        "app.expiration.enabled=true", "app.demo-cleanup.enabled=true", "app.notification.retry.enabled=true"})
 @ActiveProfiles("test")
 @Import(RecordingExit.Config.class)
 class HaltTimeoutTest {
@@ -42,6 +43,9 @@ class HaltTimeoutTest {
 
     @MockitoBean
     private DemoClinicCleanupService demoCleanup;
+
+    @MockitoBean
+    private NotificationRetryJob retries;
 
     @Autowired
     private ApplicationContext context;

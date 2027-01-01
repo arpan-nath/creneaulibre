@@ -46,6 +46,7 @@ services:
       TWILIO_FROM_NUMBER: ${TWILIO_FROM_NUMBER:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-}
+      OPS_ALERT_EMAIL_ENABLED: ${OPS_ALERT_EMAIL_ENABLED:-false}
       # Session cookie: Secure is always set outside dev/test; APP_COOKIE_SECURE=true also forces it in dev.
       APP_COOKIE_SECURE: ${APP_COOKIE_SECURE:-false}
       # Per-IP rate limiting on login, registration and public forms (429 TOO_MANY_REQUESTS).

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.creneaulibre.backend.notification.DeliveryResult;
 import com.creneaulibre.backend.notification.NotificationSender;
 import com.creneaulibre.backend.notification.OfferNotification;
 import com.creneaulibre.backend.service.OfferExpirationService;
@@ -35,7 +36,10 @@ class Rule4OfferFairnessGuardTest extends ApiTestSupport {
     private TaskExecutor executor;
 
     static NotificationSender sender() {
-        return SENT::add;
+        return notification -> {
+            SENT.add(notification);
+            return DeliveryResult.sent();
+        };
     }
 
     static TaskExecutor executor() {

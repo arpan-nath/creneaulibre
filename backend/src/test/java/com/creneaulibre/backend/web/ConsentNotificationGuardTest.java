@@ -21,6 +21,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -55,6 +56,9 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
     private static final Pattern TWILIO_RECIPIENT = Pattern.compile("(?:^|&)To=([^&]*)");
     private static final List<String> RECIPIENTS = new CopyOnWriteArrayList<>();
     private static volatile String twilioError;
+    private static volatile int twilioErrorStatus;
+    /** In the thread of the provider, which has received the SMS and not answered yet. */
+    private static volatile Runnable duringTheSms;
     private static HttpServer server;
 
     /** Null: the messages are sent at once. */
@@ -86,10 +90,11 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
                 Matcher to = TWILIO_RECIPIENT.matcher(body);
                 RECIPIENTS.add(to.find() ? URLDecoder.decode(to.group(1), StandardCharsets.UTF_8) : "?");
                 error = twilioError;
+                duringTheSms.run();
             }
             byte[] response = (error == null ? "{}" : error).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(error == null ? 201 : 400, response.length);
+            exchange.sendResponseHeaders(error == null ? 201 : twilioErrorStatus, response.length);
             exchange.getResponseBody().write(response);
             exchange.close();
         });
@@ -129,6 +134,8 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         RECIPIENTS.clear();
         delayed = null;
         twilioError = null;
+        twilioErrorStatus = 400;
+        duringTheSms = () -> { };
         patients = 0;
         clinic = register("Clinique Rosemont", "admin@rosemont.ca");
     }
@@ -218,7 +225,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
     void theGateLetsAConsentingChannelThrough(Channel channel) throws Exception {
         long id = add("marie", "BOTH");
 
-        gate.send(notification(channel, id, contact(channel, 1)));
+        gate.send(notification(channel, id, contact(channel, 1)), Optional::empty);
 
         assertThat(RECIPIENTS).containsExactly(contact(channel, 1));
     }
@@ -232,9 +239,9 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         OfferNotification notification = notification(channel, id, contact(channel, 1));
 
         jdbc.update("UPDATE waitlist_entries SET " + prefix + "_consent_at = NULL");
-        gate.send(notification);
+        gate.send(notification, Optional::empty);
         jdbc.update("UPDATE waitlist_entries SET " + prefix + "_consent_at = created_at, " + optOut + " = created_at");
-        gate.send(notification);
+        gate.send(notification, Optional::empty);
 
         assertThat(RECIPIENTS).isEmpty();
         assertThat(output).contains("entry " + id).contains("channel " + channel)
@@ -249,7 +256,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         patients = 0;
         optOutWithAnotherSpelling(add("marie", "BOTH"));
 
-        gate.send(notification(channel, id, contact(channel, 1)));
+        gate.send(notification(channel, id, contact(channel, 1)), Optional::empty);
 
         assertThat(RECIPIENTS).isEmpty();
     }
@@ -262,10 +269,10 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         patients = 0;
         optOutWithAnotherSpelling(add("marie", "BOTH"));
 
-        gate.send(notification(Channel.SMS, id, phone(1)));
+        gate.send(notification(Channel.SMS, id, phone(1)), Optional::empty);
         assertThat(RECIPIENTS).isEmpty();
 
-        gate.send(notification(Channel.EMAIL, id, email(1)));
+        gate.send(notification(Channel.EMAIL, id, email(1)), Optional::empty);
         assertThat(RECIPIENTS).containsExactly(email(1));
     }
 
@@ -289,7 +296,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         clinic = rosemont;
         cancel(bookedSlot(), 0);
         for (long id : idsIn(rosemont)) {
-            gate.send(notification(Channel.EMAIL, id, email(1)));
+            gate.send(notification(Channel.EMAIL, id, email(1)), Optional::empty);
         }
         assertThat(RECIPIENTS).isEmpty();
         clinic = laurier;
@@ -312,7 +319,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
             clinic = session;
             postAs(clinic.token(), clinic.path("/slots/" + bookedSlot() + "/cancel"), null).andExpect(status().isOk());
             for (long id : idsIn(session)) {
-                gate.send(notification(Channel.SMS, id, phone(1)));
+                gate.send(notification(Channel.SMS, id, phone(1)), Optional::empty);
             }
         }
         assertThat(RECIPIENTS).isEmpty();
@@ -323,7 +330,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
     void aStopInAnotherClinicIsAppliedWithoutBeingRevealed() throws Exception {
         Session rosemont = clinic;
         long first = add("marie", "SMS");
-        gate.send(notification(Channel.SMS, first, phone(1)));
+        gate.send(notification(Channel.SMS, first, phone(1)), Optional::empty);
         RECIPIENTS.clear();
         stop(phone(1));
         clinic = register("Clinique Laurier", "admin@laurier.ca");
@@ -340,7 +347,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.totalEligible").value(0));
         cancel(slot, 0);
         long id = idsIn(clinic).get(0);
-        gate.send(notification(Channel.SMS, id, phone(1)));
+        gate.send(notification(Channel.SMS, id, phone(1)), Optional::empty);
 
         assertThat(RECIPIENTS).isEmpty();
 
@@ -360,7 +367,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         long id = add("marie", channel.name());
         jdbc.update("UPDATE waitlist_entries SET " + column + " = ?", contact);
 
-        gate.send(notification(channel, id, contact));
+        gate.send(notification(channel, id, contact), Optional::empty);
         assertThat(output).contains("entry " + id + ", channel " + channel);
         // The patient keeps their turn, since they cannot be reached.
         cancel(bookedSlot(), 0);
@@ -375,9 +382,9 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
     void theGateRefusesWhatItCannotCheck(Channel channel) throws Exception {
         long id = add("marie", "BOTH");
 
-        gate.send(notification(channel, id, contact(channel, 2)));
-        gate.send(notification(channel, 999_999L, contact(channel, 1)));
-        gate.send(notification(channel, null, contact(channel, 1)));
+        gate.send(notification(channel, id, contact(channel, 2)), Optional::empty);
+        gate.send(notification(channel, 999_999L, contact(channel, 1)), Optional::empty);
+        gate.send(notification(channel, null, contact(channel, 1)), Optional::empty);
 
         assertThat(RECIPIENTS).isEmpty();
     }
@@ -400,6 +407,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         long slot = bookedSlot();
         jdbc.update("DELETE FROM audit_logs");
         cancel(slot, 1);
+        applyOptOuts();
 
         assertThat(RECIPIENTS).containsExactly(phone(1));
         assertThat(jdbc.update("DELETE FROM audit_logs WHERE action = 'SLOT_CANCELLED'")).isEqualTo(1);
@@ -422,11 +430,12 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         String token = jdbc.queryForObject("SELECT unsubscribe_token FROM waitlist_entries", String.class);
         Session other = register("Clinique Laurier", "admin@laurier.ca");
 
-        gate.send(notification(Channel.SMS, id, phone(1)));
+        gate.send(notification(Channel.SMS, id, phone(1)), Optional::empty);
         reply(phone(1), "STOP");
         reply(phone(1), "START");
         twilioError = "{\"code\": 21610}";
         cancel(slot, 1);
+        applyOptOuts();
         unsubscribeFrom(clinic, "marie");
 
         assertAuditLog(id, "WAITLIST_SMS_OPTED_OUT", "TWILIO_WEBHOOK", "SMS", token);
@@ -477,15 +486,16 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         long bBefore = createdId(postAs(b.token(), b.path("/waitlist"), entry(b, "marie", channelAtB, 1)));
 
         // B sent an earlier SMS, then A sent the last one: A is the clinic of the STOP.
-        gate.send(notification(Channel.SMS, bBefore, phone(1)));
+        gate.send(notification(Channel.SMS, bBefore, phone(1)), Optional::empty);
         if (origin.equals("21610")) {
             twilioError = "{\"code\": 21610}";
         }
-        gate.send(notification(Channel.SMS, aEntry, phone(1)));
+        gate.send(notification(Channel.SMS, aEntry, phone(1)), Optional::empty);
         twilioError = null;
         if (origin.equals("STOP")) {
             stop(phone(1));
         }
+        applyOptOuts();
         RECIPIENTS.clear();
 
         String date = "2027-01-03T04:05:06Z";
@@ -538,7 +548,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
                 Integer.class, a.clinicId())).isEqualTo(1);
 
         for (long id : idsIn(b)) {
-            gate.send(notification(Channel.SMS, id, phone(1)));
+            gate.send(notification(Channel.SMS, id, phone(1)), Optional::empty);
         }
         postAs(b.token(), b.path("/slots/" + slot + "/cancel"), null).andExpect(status().isOk());
         if (channelAtB.equals("BOTH")) {
@@ -566,7 +576,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         getAs(b.token(), b.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OK"))
                 .andExpect(jsonPath("$[1].smsStatus").value("OK"));
         for (long id : idsIn(b)) {
-            gate.send(notification(Channel.SMS, id, phone(1)));
+            gate.send(notification(Channel.SMS, id, phone(1)), Optional::empty);
         }
         assertThat(RECIPIENTS).containsExactly(phone(1), phone(1));
     }
@@ -578,7 +588,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         long aEntry = add("marie", "EMAIL");
         long bEntry = createdId(postAs(b.token(), b.path("/waitlist"), entry(b, "marie", "SMS", 1)));
         // An email says nothing about which SMS the patient replied to.
-        gate.send(notification(Channel.EMAIL, aEntry, email(1)));
+        gate.send(notification(Channel.EMAIL, aEntry, email(1)), Optional::empty);
         RECIPIENTS.clear();
 
         stop(phone(1));
@@ -586,7 +596,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
             getAs(session.token(), session.path("/waitlist"))
                     .andExpect(jsonPath("$[0].smsStatus").value("UNAVAILABLE"));
         }
-        gate.send(notification(Channel.SMS, bEntry, phone(1)));
+        gate.send(notification(Channel.SMS, bEntry, phone(1)), Optional::empty);
         assertThat(RECIPIENTS).isEmpty();
 
         // A repeated STOP does not make any clinic the one that received the first one.
@@ -598,10 +608,100 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         getAs(b.token(), b.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OK"));
 
         // After START, the next STOP is attributed to the clinic of the next last SMS.
-        gate.send(notification(Channel.SMS, bEntry, phone(1)));
+        gate.send(notification(Channel.SMS, bEntry, phone(1)), Optional::empty);
         stop(phone(1));
         getAs(b.token(), b.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OPTED_OUT"));
         getAs(a.token(), a.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("UNAVAILABLE"));
+    }
+
+    /** Beta sent the last SMS that the patient received: the STOP answers it, not the one that Alpha failed to send. */
+    @ParameterizedTest
+    @CsvSource({"400, 21211", "401, 20003", "429, 20429"})
+    void aStopIsNotAttributedToAClinicWhoseSmsFailed(int status, int code) throws Exception {
+        TwoClinics clinics = twoClinicsOfMarie();
+        gate.send(notification(Channel.SMS, clinics.betaEntry(), phone(1)), Optional::empty);
+        smsFails(status, code);
+        gate.send(notification(Channel.SMS, clinics.alphaEntry(), phone(1)), Optional::empty);
+
+        stop(phone(1));
+
+        assertSmsStatuses(clinics, "UNAVAILABLE", "OPTED_OUT");
+    }
+
+    /** The SMS of Alpha may have been delivered: it is the most likely origin of the STOP. */
+    @Test
+    void aStopIsAttributedToTheClinicWhoseSmsMayHaveBeenDelivered() throws Exception {
+        TwoClinics clinics = twoClinicsOfMarie();
+        gate.send(notification(Channel.SMS, clinics.betaEntry(), phone(1)), Optional::empty);
+        smsFails(500, 20500);
+        gate.send(notification(Channel.SMS, clinics.alphaEntry(), phone(1)), Optional::empty);
+
+        stop(phone(1));
+
+        assertSmsStatuses(clinics, "OPTED_OUT", "UNAVAILABLE");
+    }
+
+    /** A failed attempt does not erase the earlier SMS that the same patient did receive. */
+    @Test
+    void aFailedSmsLeavesTheEarlierOneOfTheSameClinic() throws Exception {
+        TwoClinics clinics = twoClinicsOfMarie();
+        gate.send(notification(Channel.SMS, clinics.betaEntry(), phone(1)), Optional::empty);
+        gate.send(notification(Channel.SMS, clinics.alphaEntry(), phone(1)), Optional::empty);
+        smsFails(429, 20429);
+        for (int attempt = 0; attempt < 3; attempt++) {
+            gate.send(notification(Channel.SMS, clinics.alphaEntry(), phone(1)), Optional::empty);
+        }
+
+        stop(phone(1));
+
+        assertSmsStatuses(clinics, "OPTED_OUT", "UNAVAILABLE");
+    }
+
+    /** The SMS arrives, and the patient replies, before Twilio has even answered the application. */
+    @Test
+    void aStopReceivedDuringTheCallIsAttributedToItsClinic() throws Exception {
+        TwoClinics clinics = twoClinicsOfMarie();
+        gate.send(notification(Channel.SMS, clinics.betaEntry(), phone(1)), Optional::empty);
+        List<Exception> errors = new CopyOnWriteArrayList<>();
+        // A request of its own, as in production: it is answered during the call, and applied once the call is over.
+        Thread patient = new Thread(() -> {
+            try {
+                stop(phone(1));
+            } catch (Exception e) {
+                errors.add(e);
+            }
+        });
+        duringTheSms = patient::start;
+        gate.send(notification(Channel.SMS, clinics.alphaEntry(), phone(1)), Optional::empty);
+        patient.join(20_000);
+
+        assertThat(patient.isAlive()).isFalse();
+        assertThat(errors).isEmpty();
+        applyOptOuts();
+        assertSmsStatuses(clinics, "OPTED_OUT", "UNAVAILABLE");
+    }
+
+    private record TwoClinics(Session alpha, long alphaEntry, Session beta, long betaEntry) {
+    }
+
+    private TwoClinics twoClinicsOfMarie() throws Exception {
+        Session alpha = register("Clinique Alpha", "alpha@example.ca");
+        Session beta = register("Clinique Beta", "beta@example.ca");
+        return new TwoClinics(
+                alpha, createdId(postAs(alpha.token(), alpha.path("/waitlist"), entry(alpha, "marie", "SMS", 1))),
+                beta, createdId(postAs(beta.token(), beta.path("/waitlist"), entry(beta, "marie", "SMS", 1))));
+    }
+
+    private static void smsFails(int status, int code) {
+        twilioErrorStatus = status;
+        twilioError = "{\"code\": " + code + "}";
+    }
+
+    private void assertSmsStatuses(TwoClinics clinics, String alpha, String beta) throws Exception {
+        getAs(clinics.alpha().token(), clinics.alpha().path("/waitlist")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].smsStatus").value(alpha));
+        getAs(clinics.beta().token(), clinics.beta().path("/waitlist")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].smsStatus").value(beta));
     }
 
     private record ResultActionsPreview(String body) {
@@ -654,6 +754,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
                 .param("From", phone).param("Body", keyword)
                 .header("X-Twilio-Signature", TwilioSignatures.sign("twilio-secret", "http://localhost" + path,
                         Map.of("From", phone, "Body", keyword)))).andExpect(status().isOk());
+        applyRepliesOneMicrosecondApart();
     }
 
     /** The link in the emails that this clinic sends to a patient. */
@@ -661,6 +762,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         String token = jdbc.queryForList("SELECT unsubscribe_token FROM waitlist_entries WHERE clinic_id = ? "
                 + "AND patient_name = ? ORDER BY id", String.class, session.clinicId(), patientName).getFirst();
         postAs(null, "/api/public/unsubscribe/" + token, null).andExpect(status().isOk());
+        applyOptOuts();
     }
 
     private static String phone(int patient) {

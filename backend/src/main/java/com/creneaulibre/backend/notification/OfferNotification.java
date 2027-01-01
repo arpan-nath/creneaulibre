@@ -3,10 +3,12 @@ package com.creneaulibre.backend.notification;
 import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.WaitlistEntry;
+import com.creneaulibre.backend.service.PublicLinks;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Stream;
 
 /**
  * Message à envoyer à un patient sur un canal ; c'est aussi le corps JSON envoyé au webhook.
@@ -15,6 +17,8 @@ import java.util.Objects;
  * @param waitlistEntryId whose consent is checked again right before sending
  * @param unsubscribeUrl page for the patient; null for an SMS, which is stopped by a reply
  * @param oneClickUnsubscribeUrl for mail software (RFC 8058); null for an SMS
+ * @param idempotencyKey the same for all the attempts of this message, and only for them; null outside the outbox. Sent
+ *     as a header, not in the body
  */
 public record OfferNotification(
         Channel channel,
@@ -27,7 +31,8 @@ public record OfferNotification(
         Instant expiresAt,
         Long waitlistEntryId,
         String unsubscribeUrl,
-        String oneClickUnsubscribeUrl) {
+        String oneClickUnsubscribeUrl,
+        @JsonIgnore String idempotencyKey) {
 
     public enum Channel {
         EMAIL(ContactChannel.EMAIL), SMS(ContactChannel.SMS);
@@ -51,26 +56,27 @@ public record OfferNotification(
         }
     }
 
-    /** One message per chosen channel on which the patient can be notified; to be called in the transaction. */
-    public static List<OfferNotification> forOffer(
-            SlotOffer offer, String claimUrl, String unsubscribeUrl, String oneClickUnsubscribeUrl) {
-        WaitlistEntry entry = offer.getWaitlistEntry();
-        List<OfferNotification> notifications = new ArrayList<>();
-        if (entry.isNotifiableBy(ContactChannel.EMAIL)) {
-            notifications.add(of(Channel.EMAIL, offer, claimUrl, unsubscribeUrl, oneClickUnsubscribeUrl));
-        }
-        if (entry.isNotifiableBy(ContactChannel.SMS)) {
-            notifications.add(of(Channel.SMS, offer, claimUrl, null, null));
-        }
-        return notifications;
+    /** Not tied to a row of the outbox: a second attempt could not be recognized as such. */
+    public OfferNotification(Channel channel, String recipient, String claimUrl, String patientName, String clinicName,
+            String serviceName, Instant startsAt, Instant expiresAt, Long waitlistEntryId, String unsubscribeUrl,
+            String oneClickUnsubscribeUrl) {
+        this(channel, recipient, claimUrl, patientName, clinicName, serviceName, startsAt, expiresAt, waitlistEntryId,
+                unsubscribeUrl, oneClickUnsubscribeUrl, null);
     }
 
-    private static OfferNotification of(Channel channel, SlotOffer offer, String claimUrl, String unsubscribeUrl,
-            String oneClickUnsubscribeUrl) {
+    /** The chosen channels on which the patient can be notified; to be called in the transaction. */
+    public static List<Channel> channelsFor(WaitlistEntry entry) {
+        return Stream.of(Channel.EMAIL, Channel.SMS).filter(channel -> entry.isNotifiableBy(channel.contact())).toList();
+    }
+
+    /** Built again from the database for each attempt; to be called in the transaction. */
+    static OfferNotification of(Channel channel, SlotOffer offer, PublicLinks links, String idempotencyKey) {
         WaitlistEntry entry = offer.getWaitlistEntry();
-        return new OfferNotification(channel, entry.contact(channel.contact()), claimUrl, entry.getPatientName(),
-                offer.getSlot().getClinic().getName(), offer.getSlot().getService().getName(),
-                offer.getSlot().getStartsAt(), offer.getExpiresAt(), entry.getId(), unsubscribeUrl,
-                oneClickUnsubscribeUrl);
+        boolean email = channel == Channel.EMAIL;
+        return new OfferNotification(channel, entry.contact(channel.contact()), links.claimUrl(offer.getToken()),
+                entry.getPatientName(), offer.getSlot().getClinic().getName(), offer.getSlot().getService().getName(),
+                offer.getSlot().getStartsAt(), offer.getExpiresAt(), entry.getId(),
+                email ? links.unsubscribeUrl(entry.getUnsubscribeToken()) : null,
+                email ? links.oneClickUnsubscribeUrl(entry.getUnsubscribeToken()) : null, idempotencyKey);
     }
 }

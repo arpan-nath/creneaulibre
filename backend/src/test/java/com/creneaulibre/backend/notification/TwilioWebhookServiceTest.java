@@ -8,8 +8,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
-import com.creneaulibre.backend.consent.ContactOptOuts;
-import com.creneaulibre.backend.consent.OptOutSource;
+import com.creneaulibre.backend.consent.InboundOptOut.Type;
+import com.creneaulibre.backend.consent.InboundOptOuts;
 import com.creneaulibre.backend.notification.NotificationProperties.Resend;
 import com.creneaulibre.backend.notification.NotificationProperties.Twilio;
 import com.creneaulibre.backend.service.ApiException;
@@ -26,7 +26,7 @@ class TwilioWebhookServiceTest {
     private static final String PUBLIC_URL = "https://api.creneaulibre.ca" + PATH;
     private static final Map<String, String> STOP = Map.of("From", "+15145550199", "Body", "STOP");
 
-    private final ContactOptOuts optOuts = mock();
+    private final InboundOptOuts optOuts = mock();
 
     @Test
     void usesTheUrlOfTheRequestByDefault() throws Exception {
@@ -80,13 +80,13 @@ class TwilioWebhookServiceTest {
 
     private void accepts(TwilioWebhookService service, MockHttpServletRequest request) {
         assertThatCode(() -> service.receive(request)).doesNotThrowAnyException();
-        verify(optOuts, org.mockito.Mockito.atLeastOnce()).optOutSms("+15145550199", OptOutSource.TWILIO_WEBHOOK);
+        verify(optOuts, org.mockito.Mockito.atLeastOnce()).recordSms(Type.STOP, "+15145550199", null);
     }
 
     private void refuses(TwilioWebhookService service, MockHttpServletRequest request) {
         org.mockito.Mockito.clearInvocations(optOuts);
         assertThatThrownBy(() -> service.receive(request)).isInstanceOf(ApiException.class);
-        verify(optOuts, org.mockito.Mockito.never()).optOutSms(any(), any());
+        verify(optOuts, org.mockito.Mockito.never()).recordSms(any(), any(), any());
     }
 
     private static MockHttpServletRequest request(String signedUrl) throws Exception {
@@ -100,6 +100,6 @@ class TwilioWebhookServiceTest {
     private TwilioWebhookService service(String authToken, String webhookUrl, String apiBaseUrl) {
         NotificationProperties properties = new NotificationProperties("", Duration.ZERO, Duration.ZERO,
                 new Twilio("", authToken, "", "", webhookUrl), new Resend("", "", ""), false);
-        return new TwilioWebhookService(properties, new TwilioSignatureVerifier(), optOuts, apiBaseUrl);
+        return new TwilioWebhookService(properties, new TwilioSignatureVerifier(), optOuts, mock(), apiBaseUrl);
     }
 }

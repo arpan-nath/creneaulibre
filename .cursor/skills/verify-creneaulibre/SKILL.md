@@ -35,7 +35,7 @@ MySQL 8, required for anything that touches locks, transactions, queries or migr
 
 Without a local MySQL 8, rely on the CI job `backend-mysql` and say so in the PR.
 
-Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports of the **whole suite**. The script fails if they are missing or empty, if a test was skipped, or if there are fewer than 1300 tests:
+Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports of the **whole suite**. The script fails if they are missing or empty, if a test was skipped, or if there are fewer than 1980 tests:
 
 ```bash
 ./scripts/check-no-skipped-tests.sh surefire
@@ -59,11 +59,12 @@ Defined in `.github/workflows/ci.yml`:
 | Job | Name in GitHub | Proves |
 | --- | --- | --- |
 | `guards` | Guards (No Disabled Tests) | no test is disabled, skipped or focused; no build skips them |
-| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 1300 tests |
-| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 1300 tests |
+| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 1980 tests |
+| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 1980 tests |
+| `backend-mysql-97` | Backend (Spring Boot — MySQL 9.7.4) | same suite on the version of production, 0 skipped, at least 1980 tests |
 | `frontend` | Frontend (Next.js) | tests, 0 skipped or todo, at least 550 tests, lint, types and build |
 
-GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31. Check the four jobs before merging.
+GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31. Check the five jobs before merging.
 
 ## When a guard test fails
 
@@ -80,6 +81,34 @@ GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31.
 - `TestJvmExitGuardTest`: a test could end its own JVM, or the real application would not exit. A context that does not start because `ApplicationExit` is missing needs the fake: `@Import(RecordingExit.Config.class)`, already in `@IntegrationTest`. Never use `SystemExit` in a test.
 - `UncaughtErrorLogTest`: the default handler of `UncaughtErrorConfig` is not installed, or an `Error` is logged twice or with its message.
 - `CancelNotificationTest#anErrorOfTheExecutorIsLoggedWithoutAnyPatientData`: `FrameworkExceptionFilter` no longer covers the transaction callbacks of Spring. After an upgrade of Spring, check the name of that logger.
+- `NotificationRetryTest`: a message could be lost, sent twice, or sent after a claim, an opt-out or the end of the offer. Look at `NotificationOutbox` (claim) and `NotificationDispatcher` (checks).
+- `NotificationDispatchTest`: a worker whose lease is over changes a row taken over by another one, a message is sent again although its provider does not deduplicate (`NotificationSender#deduplicatesRetries`), or an offer expires without any message nor alert.
+- `WebhookRetryTest`: a message that the webhook may have sent is sent again. The webhook is not idempotent, for SMS and email alike.
+- `NotificationRetryJobTest`: the retry job can fill the queue of the notification executor, which the new offers need, or submits again the messages that wait in it.
+- `ConsentNotificationGuardTest#aStop...`: a `STOP` is attributed to a clinic whose SMS did not leave, or no longer to the one whose SMS the patient received. Look at `ConsentGatedNotificationSender#settle`.
+- `ClaimDuringSlowSendTest`: a claim waits for the call to a provider. A sending must lock `contact_send_locks` only, never `waitlist_entries`, `slots` or `slot_offers`.
+- `ContactLockTest`: the order of the locks changed, which makes a deadlock possible. An opt-out takes the contact, then the entries by increasing id; a claim never takes a contact. The order is in `ContactSendLocks`: fix the caller, not the test. Also run it on MySQL. If a stripe differs, the sendings and the opt-outs, or two versions of the application, no longer exclude each other: both must use `ContactSendLocks#stripeOf`, with the normalized contact. If the rows changed, something writes to `contact_send_locks`: nothing may, since anything that comes from a contact is personal data.
+- `ContactSendLocksTest`: several stripes are no longer taken once each by increasing number (deadlock possible), or a missing stripe is ignored, or named in the error.
+- `NotificationDispatchTest#nothingLeavesIfTheOfferEndsWhileWaitingForTheContact`: the offer is no longer read again under the lock of the contact, or before the consent. Look at `ConsentGatedNotificationSender#send` and `NotificationDispatcher#offerRefusal`.
+- `StopUnderSaturationTest`, `OptOutRetryTest`, `OptOutDeadlineTest`: a `STOP` or an unsubscription is lost when the pool is full, answers after Twilio or the frontend has given up, answers something else than `503 SERVICE_BUSY` when the database is too busy, or is not reported. Look at `InboundOptOuts#within`, `OptOutRetries`, `OptOutDeadline`, `TwilioWebhookService` and `PublicUnsubscribeService#unsubscribe`. Receiving an opt-out must stay a single `INSERT`, without any lock.
+- `StopDuringSendingsTest`: a `STOP` waits for the messages being sent, or a message leaves after its answer. Look at the two reads of the inbox in `ConsentGatedNotificationSender`, under the lock of the contact. It prints what it measured (`QA probe`).
+- `OptOutInboxTest`: an opt-out is applied in the wrong order, twice or never, blocks those of other contacts, or its phone number is kept. Look at `OptOutInboxJob`, `InboundOptOuts` and `ContactOptOuts#tryApply`. The gate and the task must use the same order, `(received_at, id)`.
+- `OptOutInboxTest#aStart...`, `#theOrderWithinASecondIsKept`, `#anOptOutKnownInSecondsOnlyNeedsALaterSecond`: a `START` cancels an opt-out received after it, or a legitimate one is ignored. Look at `WaitlistEntry#isSmsOptOutBefore`. When in doubt, the opt-out stays.
+- `OptOutInboxTest#theRowsOfAContactThatIsClaimedDoNotHideTheOthers`, `#theContactsThatTakeAllTheTimeOfARunDoNotHideTheOthers`: a blocked contact delays the opt-outs of the others. Look at `InboundOptOuts#findDue` and `OptOutInboxJob#applyDue`.
+- `OptOutInboxSchedulingTest`: the task that applies the opt-outs no longer runs, depends on the setting of the retries, or hides an `Error`.
+- `OptOutWaitTest`: receiving an opt-out waits for a lock, or applying one keeps a connection while it waits for a contact, waits too long for an entry, or loses the request. Also run it on MySQL: H2 does not take the lock of the foreign keys.
+- `NotificationDispatchTest#theResultIsWrittenOnceAConnectionIsFree` and the tests after it: what became of a message is no longer written again when the pool is full (an SMS that did not leave is lost), or is written after the lease, or after a write that may have succeeded. Look at `NotificationDispatcher#written`.
+- `ApplicationSettingsTest`: a timeout or a pool of `application.yml` no longer fits with what waits for it. It reads the real file: the other tests use the test profile. Change a value only with its reason, in `docs/decisions.md`.
+- `DispatchConnectionsTest`: the number of connections per instance changed, or a sending waits longer for one, and a `STOP` with it. Update `docs/decisions.md` and `docs/DEPLOYMENT.md` if it is intended.
+- `OptOutRaceTest`: a message can leave after an opt-out is received or applied (the lock must be held until the provider has answered, and the inbox read right before the call), a sending can wait for itself, for a `STOP` or for a connection, or a failed SMS erases the dispatch of another one. Also run it on MySQL. Look at `ContactOptOuts#withoutConcurrentOptOut` and `#recordSmsDispatch`.
+- `DeliveryClassificationTest`: an answer of Twilio, Resend or the webhook is classified differently. Never make an SMS without an answer, or after a 408 or a 5xx, retryable: the patient could receive it twice ([20500](https://www.twilio.com/docs/api/errors/20500)). Change a rule only with the official documentation, in `docs/decisions.md`.
+- `RetryBackoffTest`: the delays, the limit of `Retry-After` or the deadline changed.
+- `OpsAlertServiceTest`: the alert contains more than counts and codes, is sent too often, shows an administrator to another, loses the counts of an alert that failed, or reports its own failures.
+- `NotificationRetrySchedulingTest`: the retries are no longer scheduled, or an `Error` in them no longer shuts the application down.
+- `SchemaMigrationTest#v9AddsTheOutboxWithoutAnyPatientData`: a column was added to the outbox. It must never hold patient data.
+- `SchemaMigrationTest#v9AddsTheContactLocksWithNoOtherColumnThanTheStripe`, `#v9CreatesAllTheStripes`: `contact_send_locks` has another column than `stripe`, or other rows than 0 to 4095. A test that empties the table breaks all the sendings after it.
+- `SchemaMigrationTest#v9AddsTheInboxOfTheOptOuts`: a column, an index or a foreign key of `inbound_opt_outs` changed. A foreign key would make a `STOP` wait for a lock.
+- `PoolTimeoutTest`, `HikariPoolTimeoutTest`, `ConnectionErrorApiTest`, `ConnectionFailuresTest`: the answer of the API without a free connection (`503 SERVICE_BUSY`, `Retry-After`) changed, in the controllers or in the security filters, or is given to another failure, such as a refused connection, which must stay a 500. Update `docs/API_CONTRACT.md` and `docs/decisions.md` if it is intended.
 - `SlowQueryLogTest`: the slow query log of Hibernate can be enabled again. Look at `SlowQueryLogConfig`.
 - `FrameworkLogLevelFloorTest`: `logback-spring.xml` is not loaded, writes elsewhere than to the console, or no longer stops the DEBUG and TRACE events of the frameworks. Fix the configuration or `FrameworkLogLevelFloorFilter`.
 
@@ -110,7 +139,7 @@ The message of an exception can quote patient data (`Duplicate entry '...'`). Th
 
 ## Shutdown after an Error
 
-`FatalErrorShutdown` closes the context, then ends the JVM with code 1, once, from its own thread. If that hangs, another thread halts the JVM, after a timeout computed by `ShutdownTimeouts` from those of the graceful shutdown (150 seconds today; formula in `docs/decisions.md`). It is scheduled before the `Error` is logged, so that a log that blocks cannot prevent it. Railway then restarts the application, but **makes 5 attempts only** (`restartPolicyMaxRetries` in `backend/railway.json`): beyond that, the service stays stopped until someone restarts it. An alert on the service stopping belongs to Loops 2-3 (no silent failure) and does not exist today.
+`FatalErrorShutdown` closes the context, then ends the JVM with code 1, once, from its own thread. If that hangs, another thread halts the JVM, after a timeout computed by `ShutdownTimeouts` from those of the graceful shutdown (150 seconds today; formula in `docs/decisions.md`). It is scheduled before the `Error` is logged, so that a log that blocks cannot prevent it. Railway then restarts the application, but **makes 5 attempts only** (`restartPolicyMaxRetries` in `backend/railway.json`): beyond that, the service stays stopped until someone restarts it. An alert on the service stopping belongs to Loop 3 (no silent failure) and does not exist today.
 
 The tests use `RecordingExit`, which records the calls. Nothing in the suite runs the real `System.exit` or `Runtime.halt`.
 

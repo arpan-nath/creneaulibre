@@ -76,7 +76,9 @@ class TwilioWebhookApiTest extends ApiTestSupport {
     @ParameterizedTest
     @CsvSource({"START", "unstop", "' Start '", "YES", "yes"})
     void anOptInKeywordOnlyClearsTheSmsOptOutOfTheNumber(String keyword) throws Exception {
-        jdbc.update("UPDATE waitlist_entries SET sms_opted_out_at = created_at, email_unsubscribed_at = created_at");
+        // The second before the START: in the same one, the opt-out would stay (OptOutInboxTest).
+        jdbc.update("UPDATE waitlist_entries SET sms_opted_out_at = '2027-01-15 11:59:59', "
+                + "email_unsubscribed_at = created_at");
 
         receive(PHONE, keyword).andExpect(status().isOk()).andExpect(content().string("<Response></Response>"));
 
@@ -105,7 +107,7 @@ class TwilioWebhookApiTest extends ApiTestSupport {
     @ParameterizedTest
     @CsvSource({"START, Hola", "Start, STOP"})
     void theOptOutTypeStartOptsInWhateverTheText(String type, String body) throws Exception {
-        jdbc.update("UPDATE waitlist_entries SET sms_opted_out_at = created_at");
+        jdbc.update("UPDATE waitlist_entries SET sms_opted_out_at = '2027-01-15 11:59:59'");
 
         receive(PHONE, body, type).andExpect(status().isOk()).andExpect(content().string("<Response></Response>"));
 
@@ -221,13 +223,17 @@ class TwilioWebhookApiTest extends ApiTestSupport {
     private ResultActions receive(String from, String body, String optOutType) throws Exception {
         String signature = TwilioSignatures.sign(TOKEN, "http://localhost" + PATH,
                 Map.of("From", from, "Body", body, "OptOutType", optOutType));
-        return mockMvc.perform(request(from, body).param("OptOutType", optOutType)
+        ResultActions answer = mockMvc.perform(request(from, body).param("OptOutType", optOutType)
                 .header("X-Twilio-Signature", signature));
+        applyRepliesOneMicrosecondApart();
+        return answer;
     }
 
     private ResultActions receive(String from, String body) throws Exception {
         String signature = TwilioSignatures.sign(TOKEN, "http://localhost" + PATH, Map.of("From", from, "Body", body));
-        return mockMvc.perform(request(from, body).header("X-Twilio-Signature", signature));
+        ResultActions answer = mockMvc.perform(request(from, body).header("X-Twilio-Signature", signature));
+        applyRepliesOneMicrosecondApart();
+        return answer;
     }
 
     private static MockHttpServletRequestBuilder request(String from, String body) {

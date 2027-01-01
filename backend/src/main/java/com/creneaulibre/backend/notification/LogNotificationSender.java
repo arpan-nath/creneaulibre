@@ -13,7 +13,9 @@ class LogNotificationSender implements NotificationSender {
     private static final Logger log = LoggerFactory.getLogger(LogNotificationSender.class);
 
     @Override
-    public void send(OfferNotification notification) {
+    public DeliveryResult send(OfferNotification notification) {
         log.info("Notification {} not sent: no provider is configured for this channel", notification.channel());
+        // Not SENT: the patient receives nothing.
+        return DeliveryResult.refused("NO_PROVIDER");
     }
 }

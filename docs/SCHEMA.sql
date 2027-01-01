@@ -75,9 +75,12 @@ CREATE TABLE waitlist_entries (
   consent_source VARCHAR(32) NULL, -- PATIENT_FORM or CLINIC_ATTESTED
   consent_text_version VARCHAR(32) NULL,
   consent_recorded_by_user_id BIGINT NULL,
-  sms_opted_out_at DATETIME NULL,
+  sms_opted_out_at DATETIME NULL, -- the first STOP since the last START
   email_unsubscribed_at DATETIME NULL,
   sms_opt_out_hidden BOOLEAN NOT NULL DEFAULT FALSE,
+  -- Order of the last SMS opt-out, in inbound_opt_outs (V9): an earlier START does not cancel it
+  sms_last_opt_out_at DATETIME(6) NULL,
+  sms_last_opt_out_id BIGINT NULL,
   unsubscribe_token VARCHAR(64) NOT NULL UNIQUE, -- link of the emails, for the clinic of this entry
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_waitlist_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
@@ -157,4 +160,58 @@ CREATE TABLE sms_dispatches (
   sent_at DATETIME NOT NULL,
   CONSTRAINT fk_sms_dispatches_entry FOREIGN KEY (waitlist_entry_id) REFERENCES waitlist_entries(id) ON DELETE CASCADE,
   INDEX idx_sms_dispatches_entry (waitlist_entry_id)
+);
+
+-- Messages to send (V9), written in the transaction that creates the offer: one row per offer and channel, none for the
+-- demos. No contact, name, link or token of a patient: they are read again for each attempt.
+CREATE TABLE notification_outbox (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  offer_id BIGINT NOT NULL,
+  clinic_id BIGINT NOT NULL,
+  -- SMS or EMAIL.
+  channel VARCHAR(16) NOT NULL,
+  -- PENDING, SENT, FAILED or CANCELLED.
+  status VARCHAR(16) NOT NULL,
+  attempt_count INT NOT NULL DEFAULT 0,
+  next_attempt_at DATETIME NOT NULL,
+  -- While it is in the future, one thread of one instance is sending the message.
+  claimed_until DATETIME NULL,
+  -- A code of the application, never a value received from a provider as is.
+  last_error_code VARCHAR(64) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  -- No foreign key on offer_id: see V9 and docs/decisions.md (MySQL 9.7.4 cascade bug).
+  CONSTRAINT fk_outbox_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
+  CONSTRAINT uk_outbox_offer_channel UNIQUE (offer_id, channel),
+  INDEX idx_outbox_due (status, next_attempt_at, claimed_until)
+);
+
+-- Rows to lock (V9): a message and an opt-out of the same contact go one after the other, and a claim waits for neither.
+-- V9 creates all of them, from 0 to 4095, and nothing adds or deletes any. The stripe of a contact is computed in memory
+-- and never stored: the table holds nothing about the patients. Never add a column.
+CREATE TABLE contact_send_locks (
+  stripe INT NOT NULL PRIMARY KEY
+);
+
+-- Opt-outs and opt-ins received and not applied yet (V9): the request only adds a row, which blocks the messages at once;
+-- a scheduled task applies it to the entries, then deletes it. Personal data: contact_key is never logged, and no row
+-- outlives its processing. No foreign key, on purpose: see V9.
+CREATE TABLE inbound_opt_outs (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  -- STOP, START, CARRIER_21610 or UNSUBSCRIBE.
+  type VARCHAR(16) NOT NULL,
+  -- E.164 phone or normalized email. NULL: UNSUBSCRIBE of an entry without a valid email, which entry_id gives.
+  contact_key VARCHAR(255) NULL,
+  -- Only for UNSUBSCRIBE: an SMS opt-out is about all the clinics.
+  clinic_id BIGINT NULL,
+  -- The entry of the unsubscribe link, or the one whose SMS got the error 21610.
+  entry_id BIGINT NULL,
+  -- The requests of a contact are applied in the order (received_at, id).
+  received_at DATETIME(6) NOT NULL,
+  -- Set with the change of the entries, right before the row is deleted.
+  processed_at DATETIME(6) NULL,
+  -- While it is in the future, one instance is applying the row.
+  claimed_until DATETIME(6) NULL,
+  INDEX idx_inbound_contact (contact_key, received_at, id),
+  INDEX idx_inbound_due (processed_at, received_at, id)
 );

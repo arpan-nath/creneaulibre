@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.IntStream;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationState;
 import org.junit.jupiter.api.Test;
@@ -41,7 +42,7 @@ class SchemaMigrationTest {
         assertThat(flyway.info().applied())
                 .allSatisfy(migration -> assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS))
                 .extracting(migration -> migration.getVersion().getVersion()).containsExactly(
-                        "1", "2", "3", "4", "5", "6", "7", "8");
+                        "1", "2", "3", "4", "5", "6", "7", "8", "9");
     }
 
     @Test
@@ -178,7 +179,7 @@ class SchemaMigrationTest {
         String url = "jdbc:h2:mem:migration-demo-sessions;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
                 + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
         JdbcTemplate fresh = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
-        assertThat(Flyway.configure().dataSource(url, "sa", "").load().migrate().migrationsExecuted).isEqualTo(8);
+        assertThat(Flyway.configure().dataSource(url, "sa", "").load().migrate().migrationsExecuted).isEqualTo(9);
         String insert = "INSERT INTO demo_session_daily (`day`) VALUES ('2026-12-30')";
 
         fresh.update(insert);
@@ -240,6 +241,159 @@ class SchemaMigrationTest {
                 + "OR email_unsubscribed_at IS NOT NULL", Integer.class)).isZero();
         assertThat(old.queryForList("SELECT unsubscribe_token FROM waitlist_entries", String.class))
                 .hasSize(6).doesNotHaveDuplicates().allSatisfy(token -> assertThat(token).hasSizeGreaterThan(31));
+    }
+
+    /** The list of the columns is exact: no contact, name, link or token of a patient may be copied there. */
+    @Test
+    void v9AddsTheOutboxWithoutAnyPatientData() {
+        assertThat(columnsOf("notification_outbox")).containsExactlyInAnyOrderEntriesOf(Map.ofEntries(
+                Map.entry("id", "NO"),
+                Map.entry("offer_id", "NO"),
+                Map.entry("clinic_id", "NO"),
+                Map.entry("channel", "NO"),
+                Map.entry("status", "NO"),
+                Map.entry("attempt_count", "NO"),
+                Map.entry("next_attempt_at", "NO"),
+                Map.entry("claimed_until", "YES"),
+                Map.entry("last_error_code", "YES"),
+                Map.entry("created_at", "NO"),
+                Map.entry("updated_at", "NO")));
+        assertThat(indexColumnsOf("notification_outbox"))
+                .containsEntry("idx_outbox_due", List.of("status", "next_attempt_at", "claimed_until"))
+                .containsValue(List.of("offer_id", "channel"));
+    }
+
+    /**
+     * The only column is a number that the migration wrote: there is nowhere to store a contact, nor anything computed from
+     * it, such as a hash, which is personal data too. No foreign key: see V9.
+     */
+    @Test
+    void v9AddsTheContactLocksWithNoOtherColumnThanTheStripe() {
+        assertThat(columnsOf("contact_send_locks")).containsExactlyInAnyOrderEntriesOf(Map.of("stripe", "NO"));
+        assertThat(indexColumnsOf("contact_send_locks")).hasSize(1).containsValue(List.of("stripe"));
+        assertThat(jdbc.queryForObject("""
+                SELECT LOWER(data_type) FROM information_schema.columns
+                WHERE table_schema = SCHEMA() AND table_name = 'contact_send_locks'""", String.class))
+                .isIn("int", "integer");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.table_constraints
+                WHERE table_schema = SCHEMA() AND table_name = 'contact_send_locks'
+                    AND constraint_type = 'FOREIGN KEY'""", Integer.class)).isZero();
+    }
+
+    /**
+     * The only table of V9 with a contact, kept until the opt-out is applied. No foreign key: the cascades of MySQL 9.7.4
+     * (see V9) and the deletion of a clinic must not make an opt-out disappear or fail.
+     */
+    @Test
+    void v9AddsTheInboxOfTheOptOuts() {
+        assertThat(columnsOf("inbound_opt_outs")).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "id", "NO", "type", "NO", "contact_key", "YES", "clinic_id", "YES", "entry_id", "YES",
+                "received_at", "NO", "processed_at", "YES", "claimed_until", "YES"));
+        assertThat(indexColumnsOf("inbound_opt_outs"))
+                .containsEntry("idx_inbound_contact", List.of("contact_key", "received_at", "id"))
+                .containsEntry("idx_inbound_due", List.of("processed_at", "received_at", "id"));
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.table_constraints
+                WHERE table_schema = SCHEMA() AND table_name = 'inbound_opt_outs'
+                    AND constraint_type = 'FOREIGN KEY'""", Integer.class)).isZero();
+        // Two requests within the same second keep their order.
+        assertThat(jdbc.queryForObject("""
+                SELECT MIN(datetime_precision) FROM information_schema.columns WHERE table_schema = SCHEMA()
+                    AND table_name = 'inbound_opt_outs' AND column_name IN ('received_at', 'processed_at', 'claimed_until')
+                """, Integer.class)).isEqualTo(6);
+    }
+
+    /** The order of the last opt-out, as in the inbox. Optional: the previous version of the application ignores them. */
+    @Test
+    void v9AddsTheOrderOfTheLastSmsOptOut() {
+        assertThat(columnsOf("waitlist_entries")).containsAllEntriesOf(Map.of(
+                "sms_last_opt_out_at", "YES", "sms_last_opt_out_id", "YES"));
+        assertThat(jdbc.queryForObject("""
+                SELECT datetime_precision FROM information_schema.columns WHERE table_schema = SCHEMA()
+                    AND table_name = 'waitlist_entries' AND column_name = 'sms_last_opt_out_at'
+                """, Integer.class)).isEqualTo(6);
+    }
+
+    /** In the shared database, so after whatever the other tests did: nothing adds nor deletes a row. */
+    @Test
+    void v9CreatesAllTheStripes() {
+        assertThat(jdbc.queryForList("SELECT stripe FROM contact_send_locks ORDER BY stripe", Integer.class))
+                .isEqualTo(IntStream.range(0, 4096).boxed().toList());
+    }
+
+    /**
+     * MySQL 9.7.4 handles foreign keys in the SQL layer by default. A cascading foreign key from
+     * notification_outbox to slot_offers made DELETE FROM clinics leave offers behind. V8 alone does not.
+     */
+    @Test
+    void deletingAClinicLeavesNoOfferBehind() {
+        jdbc.update("DELETE FROM notification_outbox");
+        jdbc.update("DELETE FROM slot_offers");
+        jdbc.update("DELETE FROM slots");
+        jdbc.update("DELETE FROM waitlist_entries");
+        jdbc.update("DELETE FROM services");
+        jdbc.update("DELETE FROM clinics");
+        jdbc.update("INSERT INTO clinics (id, name, slug, contact_email) VALUES (9001, 'Fake', 'fake-cascade', 'fake@example.test')");
+        jdbc.update("INSERT INTO services (id, clinic_id, name) VALUES (9001, 9001, 'Fake service')");
+        jdbc.update("""
+                INSERT INTO waitlist_entries (id, clinic_id, service_id, patient_name, unsubscribe_token)
+                VALUES (9001, 9001, 9001, 'Fake A', 'cascade-token-1'), (9002, 9001, 9001, 'Fake B', 'cascade-token-2')""");
+        jdbc.update("""
+                INSERT INTO slots (id, clinic_id, service_id, practitioner_name, starts_at, ends_at, status)
+                VALUES (9001, 9001, 9001, 'Dr Fake', '2027-01-15 14:00:00', '2027-01-15 15:00:00', 'OPEN'),
+                       (9002, 9001, 9001, 'Dr Fake', '2027-01-16 14:00:00', '2027-01-16 15:00:00', 'OPEN')""");
+        jdbc.update("""
+                INSERT INTO slot_offers (id, slot_id, waitlist_entry_id, token, expires_at)
+                VALUES (9001, 9001, 9001, 'cascade-offer-1', '2027-01-15 12:30:00'),
+                       (9002, 9002, 9002, 'cascade-offer-2', '2027-01-16 12:30:00')""");
+        jdbc.update("""
+                INSERT INTO notification_outbox (offer_id, clinic_id, channel, status, next_attempt_at)
+                VALUES (9001, 9001, 'EMAIL', 'SENT', '2027-01-15 12:00:00'),
+                       (9002, 9001, 'SMS', 'SENT', '2027-01-16 12:00:00')""");
+        try {
+            jdbc.update("DELETE FROM clinics WHERE id = 9001");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM slot_offers WHERE id IN (9001, 9002)", Integer.class))
+                    .as("offers left after DELETE FROM clinics")
+                    .isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification_outbox WHERE clinic_id = 9001", Integer.class))
+                    .isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries WHERE clinic_id = 9001", Integer.class))
+                    .isZero();
+        } finally {
+            jdbc.update("DELETE FROM notification_outbox WHERE clinic_id = 9001 OR offer_id IN (9001, 9002)");
+            jdbc.update("DELETE FROM slot_offers WHERE id IN (9001, 9002)");
+            jdbc.update("DELETE FROM slots WHERE id IN (9001, 9002)");
+            jdbc.update("DELETE FROM waitlist_entries WHERE id IN (9001, 9002)");
+            jdbc.update("DELETE FROM services WHERE id = 9001");
+            jdbc.update("DELETE FROM clinics WHERE id = 9001");
+        }
+    }
+
+    /** A message about an earlier offer already left, or is too late. */
+    @Test
+    void v9DoesNotSendTheEarlierOffersAgain() {
+        String url = "jdbc:h2:mem:migration-outbox;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
+                + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
+        JdbcTemplate old = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
+        Flyway.configure().dataSource(url, "sa", "").target("8").load().migrate();
+        old.update("INSERT INTO clinics (name, slug, contact_email) VALUES ('A', 'a', 'a@b.ca')");
+        old.update("INSERT INTO services (clinic_id, name) SELECT id, 'S' FROM clinics");
+        old.update("""
+                INSERT INTO waitlist_entries (clinic_id, service_id, patient_name, unsubscribe_token)
+                SELECT clinic_id, id, 'P', 'token' FROM services""");
+        old.update("""
+                INSERT INTO slots (clinic_id, service_id, practitioner_name, starts_at, ends_at, status)
+                SELECT clinic_id, id, 'D', '2027-01-15 14:00:00', '2027-01-15 15:00:00', 'OPEN' FROM services""");
+        old.update("""
+                INSERT INTO slot_offers (slot_id, waitlist_entry_id, token, expires_at)
+                SELECT s.id, e.id, 'x', '2027-01-15 12:30:00' FROM slots s, waitlist_entries e""");
+
+        Flyway.configure().dataSource(url, "sa", "").load().migrate();
+
+        assertThat(old.queryForObject("SELECT COUNT(*) FROM slot_offers", Integer.class)).isEqualTo(1);
+        assertThat(old.queryForObject("SELECT COUNT(*) FROM notification_outbox", Integer.class)).isZero();
+        assertThat(old.queryForObject("SELECT COUNT(*) FROM contact_send_locks", Integer.class)).isEqualTo(4096);
     }
 
     private static String date(ResultSet rs, String column) throws SQLException {
@@ -316,11 +470,12 @@ class SchemaMigrationTest {
     }
 
     @Test
-    void createsTheNineTables() {
+    void createsTheTables() {
         assertThat(jdbc.queryForList(
                 "SELECT LOWER(table_name) FROM information_schema.tables WHERE table_schema = SCHEMA()",
                 String.class))
                 .contains("clinics", "users", "services", "waitlist_entries", "slots", "slot_offers",
-                        "staff_invitations", "audit_logs", "demo_session_daily");
+                        "staff_invitations", "audit_logs", "demo_session_daily", "sms_dispatches",
+                        "notification_outbox", "contact_send_locks", "inbound_opt_outs");
     }
 }

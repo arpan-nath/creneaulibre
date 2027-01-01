@@ -1,6 +1,6 @@
 # Production Deployment Guide — CréneauLibre (`creneaulibre.ca`)
 
-This guide deploys **CréneauLibre** (MySQL 8 + Spring Boot API + Next.js frontend) on **Railway** and connects your custom domain (`creneaulibre.ca` + `api.creneaulibre.ca`) through **Cloudflare DNS**.
+This guide deploys **CréneauLibre** (MySQL 9.7.4, image mysql:9 on Railway, + Spring Boot API + Next.js frontend) on **Railway** and connects your custom domain (`creneaulibre.ca` + `api.creneaulibre.ca`) through **Cloudflare DNS**.
 
 Using subdomains of the same apex domain (`creneaulibre.ca` and `api.creneaulibre.ca`) keeps the `HttpOnly; SameSite=Lax; Secure` session cookie working across browser requests without third-party cookie restrictions.
 
@@ -19,7 +19,7 @@ Using subdomains of the same apex domain (`creneaulibre.ca` and `api.creneaulibr
 
 In [Railway](https://railway.com/), click **New Project** and create three services inside the same project:
 
-### Service A — MySQL 8
+### Service A — MySQL 9.7.4 (image mysql:9 on Railway)
 1. Click **+ Create** → **Database** → **Add MySQL**.
 2. Railway automatically provisions `MYSQLHOST`, `MYSQLPORT`, `MYSQLDATABASE`, `MYSQLUSER`, and `MYSQLPASSWORD`.
 
@@ -60,6 +60,21 @@ TWILIO_FROM_NUMBER=<+1514xxxxxxx>
 # TWILIO_SMS_WEBHOOK_URL=https://api.creneaulibre.ca/api/webhooks/twilio/sms
 RESEND_API_KEY=<re_...>
 RESEND_FROM_EMAIL=CréneauLibre <offres@creneaulibre.ca>
+# Optional: email to each of ADMIN_EMAILS when messages could not be delivered, at most one per window and per instance
+# of the backend (off by default). Also when a STOP or an
+# unsubscription could not be recorded (STOP_NOT_RECORDED, UNSUBSCRIBE_NOT_RECORDED, CARRIER_OPT_OUT_NOT_RECORDED), or not
+# applied yet (OPT_OUT_NOT_APPLIED, OPT_OUT_DELAYED: it already blocks the messages, and is tried again; see section 7).
+# OPS_ALERT_EMAIL_ENABLED=true
+# ADMIN_EMAILS also gives access to the usage statistics: see the README before adding an address.
+# ADMIN_EMAILS=<admin@...>
+# OPS_ALERT_WINDOW=15m
+# Retries: the defaults are justified in docs/decisions.md. NOTIFICATION_RETRY_ENABLED=false stops them, and the alerts.
+# NOTIFICATION_CONNECT_TIMEOUT (2s) and NOTIFICATION_READ_TIMEOUT (5s) must stay below 15s together: the application
+# refuses to start otherwise.
+# Opt-outs: recorded at once, then applied to the waitlists by a task. Keep the defaults. This task has no switch
+# on purpose: without it, the opt-outs would pile up, with their phone numbers and emails.
+# OPT_OUT_INBOX_POLL_INTERVAL=1s, OPT_OUT_INBOX_CLAIM_LEASE=30s, OPT_OUT_INBOX_RETENTION=24h, OPT_OUT_INBOX_PURGE_INTERVAL=1h,
+# OPT_OUT_INBOX_ALERT_AFTER=5m
 
 # Stripe Billing (optional at first; required to enable Checkout/Portal/Webhooks)
 STRIPE_SECRET_KEY=<sk_live_... or sk_test_...>
@@ -140,3 +155,170 @@ This procedure requires Arpan's approval. Nothing in it is executed by the pull 
 3. **Deployment without overlapping instances.** Confirm that the production `APP_API_PUBLIC_BASE_URL` is an `https://` URL, because the new version refuses to start otherwise. Stop all old backend instances before starting the new one, so that no old instance runs during or after the migration: an old instance would write entries without the new consent data. Then start the new backend, which runs `V8` at startup.
 4. **Verification.** Check that `flyway_schema_history` has version `8` with `success = 1`, that `GET /api/health` returns `200`, and that the logs show no startup error. Run `SELECT COUNT(*) FROM waitlist_entries WHERE unsubscribe_token IS NULL;` (expected: `0`) and compare `SELECT COUNT(*), COUNT(DISTINCT unsubscribe_token) FROM waitlist_entries;` (both values must be equal). Check the waitlist statuses with fictitious or internal data, without sending real messages unless approved. Configure the Twilio inbound webhook only after approval.
 5. **Rollback.** MySQL DDL cannot be rolled back as a whole; do not drop columns while the service is running. Stop the new backend. If the service was not yet reopened and no new data was written, restore the snapshot from step 2 and deploy the previous backend. If new data was written, first save the current database: restoring the snapshot loses every change since then, including opt-outs, which must be reapplied before any message is sent. Prefer fixing forward in that case.
+
+---
+
+## 7. Migration `V9`: Notification Outbox, Contact Locks and Opt-Out Inbox
+
+`V9` adds three tables: `notification_outbox` and `inbound_opt_outs`, both empty, and `contact_send_locks`, with 4096 rows that hold nothing but a number. It also adds two empty columns to `waitlist_entries`, `sms_last_opt_out_at` and `sms_last_opt_out_id`. No existing value changes, and no earlier offer is sent again. This procedure requires Arpan's approval. Nothing in it is executed by the pull request itself.
+
+1. **Rehearsal from `V8` to `V9` on a MySQL 9.7.4 copy with fictitious data.** Production runs MySQL 9.7.4 (image mysql:9 on Railway). Create a disposable MySQL 9.7.4 database, apply `V1`–`V8` with Flyway (`target=8`), and add fictitious data: a real clinic and a demo, entries, slots, `PENDING` and `EXPIRED` offers, and a row in `sms_dispatches`. Note `CHECKSUM TABLE` for each table, and for `waitlist_entries`, whose checksum changes with its new columns, the result of `SELECT COUNT(*), SUM(CRC32(CONCAT_WS('|', id, clinic_id, service_id, status, IFNULL(sms_consent_at, '-'), IFNULL(email_consent_at, '-'), IFNULL(sms_opted_out_at, '-'), IFNULL(email_unsubscribed_at, '-'), sms_opt_out_hidden, unsubscribe_token))) FROM waitlist_entries;`. Then apply `V9__notification_outbox.sql` with Flyway. Check that:
+   - the checksums (except that of `waitlist_entries`) and the result above are the same, `sms_last_opt_out_at` and `sms_last_opt_out_id` are `NULL` everywhere, and `notification_outbox` and `inbound_opt_outs` are empty;
+   - a second row for the same `offer_id` and `channel` is refused (error `1062`);
+   - deleting a clinic deletes its rows in `notification_outbox`, and `DELETE FROM clinics` leaves no offer behind;
+   - `contact_send_locks` has a single column, `stripe INT`, its primary key, and no foreign key (`SHOW CREATE TABLE contact_send_locks`);
+   - `SELECT COUNT(*), MIN(stripe), MAX(stripe) FROM contact_send_locks;` gives `4096`, `0` and `4095`;
+   - after a message and a `STOP` with fictitious data, that query gives the same result: nothing is ever written to this table;
+   - `inbound_opt_outs` has no foreign key (`SHOW CREATE TABLE inbound_opt_outs`). After a `STOP` with fictitious data, its row is gone within a few seconds, and the entry shows the opt-out.
+
+   `V9` changed while its pull request was open: a test database that already has an earlier `V9` is refused by Flyway (checksum). Drop that disposable database, and never use `flyway repair` on production for it.
+2. **Backup.** Take a full MySQL snapshot or backup of production.
+3. **Deployment.** The new backend runs `V9` at startup. An old instance that still runs ignores the three tables and the two columns. **During the overlap of a rolling deployment, the guarantees are therefore incomplete:**
+   - a `STOP` or an unsubscription received by the new instance waits in `inbound_opt_outs` for about a second, and the old instance does not read that table: it can still send a message meanwhile. Once the opt-out is applied to the entries, both respect it;
+   - a `STOP` received by the old instance is written to the entries directly, without waiting for a message that the new one is sending: that message can still leave just after it;
+   - the messages of the old instance are attempted once, without any retry nor alert, and are lost if it stops first;
+   - all the guarantees hold once the old instance has stopped. To have no such window, stop all the old instances before starting the new one, as for `V8`, at the price of a short interruption. Otherwise, deploy when no clinic is cancelling slots, and keep the overlap short.
+
+   Each instance uses 20 connections at most (18 + 2), so 40 with two new instances: check that `max_connections` allows it (151 by default).
+4. **Verification.** Check that `flyway_schema_history` has version `9` with `success = 1`, that `SELECT COUNT(*), MIN(stripe), MAX(stripe) FROM contact_send_locks;` gives `4096`, `0` and `4095`, and that `GET /api/health` returns `200`. Never empty `contact_send_locks`, and restore it with its rows: without them, no message leaves and no `STOP` is applied. `SELECT type, COUNT(*), MIN(received_at) FROM inbound_opt_outs WHERE processed_at IS NULL GROUP BY type;` must be empty, or only hold the last seconds: never select `contact_key`, which is a phone number or an email. Later, `SELECT status, last_error_code, COUNT(*) FROM notification_outbox GROUP BY status, last_error_code;` shows the deliveries without any patient data. Search the logs for `NOTIFICATION_DELIVERY_FAILED`, for `OPT_OUT_NOT_APPLIED` and the ERROR `OPT_OUT_DELAYED` (opt-outs that block the messages but that the clinics do not see; they are tried again by themselves) and for `STOP_NOT_RECORDED`: the latter is a `STOP` that must be recorded by hand, from the messages received at that time in the Twilio console.
+5. **Rollback.** Follow "Rollback from `V9`" below. Never only stop the new version: the previous one does not read `inbound_opt_outs`, and would send messages to the patients whose opt-out is still there.
+
+### Rollback from `V9`
+
+The worker that applies the opt-outs is a task of the backend, without a switch (see "Keep the defaults" in section 2). So the backend has to **keep running, without any public traffic, until the inbox is empty**, and only then be replaced.
+
+**Every write in production needs Arpan's approval, one by one**: the `INSERT` and `UPDATE` below, and the changes in Railway, Cloudflare or Twilio. The `SELECT` queries also read production data, and need it too. Prefer fixing forward: a rollback loses the unsubscriptions by email that are attempted while the traffic is cut, and delays the `STOP` replies.
+
+There is no flag that refuses the sendings, on purpose: it would not stop the `STOP` replies from arriving, which is what fills the inbox. The messages that the new version still sends meanwhile (retries, follow-up waves) are safe: it checks the inbox right before each one.
+
+**The inbox query**, used at each step. Never select `contact_key`, which is a phone number or an email:
+
+```sql
+SELECT type, COUNT(*) AS waiting, MIN(id) AS oldest_id, MIN(received_at) AS oldest
+FROM inbound_opt_outs WHERE processed_at IS NULL GROUP BY type;
+```
+
+1. **Cut the public traffic only.** Note the time in UTC: it is `T0`. Do not stop, redeploy nor change a variable of the backend: a variable is only applied by a new deployment.
+   - If `api.creneaulibre.ca` is proxied by Cloudflare (orange cloud) and the backend has no other public domain, block the host with a custom rule in Cloudflare. It is the simplest to undo.
+   - Otherwise, in Railway, remove the custom domain of the backend and any generated `*.up.railway.app` domain (**Settings** → **Networking**), after noting its target and port. Railway applies the networking changes immediately, without a deployment ([staged changes](https://docs.railway.com/deployments/staged-changes)). Its documentation does not say that the service keeps running: check it in the next point. Adding the domain again can give another `CNAME` target and `TXT` record to copy to Cloudflare.
+   - Check that `https://api.creneaulibre.ca/api/health` no longer answers from outside, **and** that the same deployment is still active in Railway, with no new start in its logs.
+   - From now on, the frontend shows errors, and Twilio cannot deliver the replies (error [11200](https://www.twilio.com/docs/api/errors/11200)). It only retries a connection that it could not open, once, and never later ([connection overrides](https://www.twilio.com/docs/usage/webhooks/webhooks-connection-overrides)). Step 3 finds these replies.
+2. **Drain the inbox.** Run the query until it returns nothing, twice, 10 seconds apart. It normally takes a few seconds. If a row stays for more than a minute, search the logs for `OPT_OUT_NOT_APPLIED` and `OPT_OUT_DELAYED`, then see "A row that is never applied" below.
+3. **Recover the `STOP` replies received since `T0` minus 10 minutes**, from Twilio, read-only. This margin of 10 minutes covers the clocks and a cut that began a little before the time noted. A duplicate is harmless: the same opt-out applied twice leaves the patient opted out (it is idempotent).
+   - **Console**: Monitor → Logs → Messaging, from `T0` minus 10 minutes to now, direction incoming ([messaging logs](https://www.twilio.com/docs/messaging/features/messaging-logs)). The list can be exported to CSV: it holds phone numbers and texts, so delete the file afterwards, and never commit nor send it.
+   - **Or the API**, with a `GET`, which changes nothing ([Message resource](https://www.twilio.com/docs/messaging/api/message-resource), [message history](https://www.twilio.com/docs/messaging/tutorials/how-to-retrieve-and-modify-message-history)). `To` is our number, so only the incoming messages are returned. No parameter filters the body: `jq` does it here. `DateSent` is a day, in GMT: start from the day of `T0` minus 10 minutes (the previous day, if that is before midnight), then compare `date_sent` with `T0` minus 10 minutes.
+
+     ```bash
+     curl -sG "https://api.twilio.com/2010-04-01/Accounts/$TWILIO_ACCOUNT_SID/Messages.json" \
+       -u "$TWILIO_ACCOUNT_SID:$TWILIO_AUTH_TOKEN" \
+       --data-urlencode "To=$TWILIO_FROM_NUMBER" --data-urlencode "DateSent>=2027-01-31" --data-urlencode "PageSize=1000" \
+     | jq -r '(.next_page_uri // "last page" | "# next: " + .),
+         (.messages[] | select(.direction == "inbound")
+           | (.body | ascii_upcase | gsub("^\\s+|\\s+$"; "")) as $word
+           | select($word | test("^(STOP|ARR[EÊê]T|UNSUBSCRIBE|END|QUIT|CANCEL|STOPALL|REVOKE|OPTOUT|START|UNSTOP|YES)$"))
+           | [.date_sent, .from, $word] | @tsv)'
+     ```
+
+     If there is a next page, call `https://api.twilio.com` followed by that path as well.
+   - The keywords are those of `TwilioWebhookService` (`OPT_OUT` and `OPT_IN`). The message does not say what Advanced Opt-Out understood: **add the keywords customized in Twilio**, if any, and read the other replies, for example "stop please".
+   - For each number, only the last keyword counts. If it is an opt-in, do nothing: at worst the patient replies `START` again. If it is an opt-out, add it to the inbox **while the new version still runs**: it applies it, with the right clinic and the audit log. Number in E.164, `date_sent` in UTC. Repeating it is harmless: a duplicate is safe, since the opt-out is idempotent.
+
+     ```sql
+     -- A write: needs Arpan's approval.
+     INSERT INTO inbound_opt_outs (type, contact_key, received_at) VALUES ('STOP', '+1514XXXXXXX', '2027-01-31 15:04:05');
+     ```
+   - Then drain the inbox again (step 2).
+   - **Unsubscriptions by email** cannot be recovered: the page showed an error to the patient, and nothing keeps the request. Keep the interruption short.
+4. **Stop the new version**: in Railway, **Remove** its deployment ([deployment actions](https://docs.railway.com/deployments/deployment-actions)). Wait until it has stopped.
+5. **Check the inbox again, now that nothing runs.** A message sent at the last moment may have added a `CARRIER_21610`.
+   - Nothing: go on.
+   - Any row: **do not start the previous version.** Deploy the new one again, still without any public domain, and go back to step 2. If it cannot start, apply each row by hand (below).
+6. **List the replies once more** (step 3), for those received since the last list. Nothing runs any more: apply them by hand, with "An opt-out without a row" below.
+7. **Deploy the previous version**, still without traffic, and keep the tables and columns of `V9`: it ignores them, and starts with them. Without traffic, it could still send the follow-up waves: deploy its commit with `EXPIRATION_ENABLED=false`, rather than with the **Rollback** of Railway, which restores the variables of the old deployment.
+8. **List the replies a last time**, before reopening the traffic (step 3), with the same margin, and apply by hand the opt-outs found, with "An opt-out without a row" below. Check that the opt-outs are applied to the entries: the previous version does not read `inbound_opt_outs`. Do not reopen the traffic before that.
+9. **Restore the traffic**, check `GET /api/health`, a login and the Twilio webhook, then set `EXPIRATION_ENABLED` back. Afterwards, only to verify, list the replies received between step 8 and the reopening, and apply any missing opt-out at once.
+
+The messages still `PENDING` in `notification_outbox` are not sent by the previous version. If the new one is deployed again, those whose offer has expired are not sent: they are reported as failures (`OFFER_EXPIRED`), or cancelled if they had become useless.
+
+### A row that is never applied
+
+Alert `OPT_OUT_DELAYED` or `OPT_OUT_NOT_APPLIED`. **The patient is protected meanwhile**: the row already blocks the messages of this version. So there is no hurry, unless a rollback is waiting. Look for the cause first: the row is tried again by itself, and is applied as soon as it can be.
+
+**1. Look**, without showing the contact. Run everything in the same session, since the next steps use its variables, with the `mysql` client, which does not print what goes `INTO` a variable:
+
+```sql
+SELECT id, type, clinic_id, entry_id, received_at, claimed_until, contact_key IS NULL AS without_contact
+FROM inbound_opt_outs WHERE processed_at IS NULL ORDER BY received_at, id LIMIT 20;
+
+SET @id = 0; -- the id of the row, from the query above or from the logs
+SET @type = NULL, @key = NULL, @clinic = NULL, @entry = NULL, @at = NULL;
+SELECT type, contact_key, clinic_id, entry_id, received_at INTO @type, @key, @clinic, @entry, @at
+FROM inbound_opt_outs WHERE id = @id AND processed_at IS NULL;
+SELECT @type, @clinic, @entry, @at;
+
+-- Must be 0: the requests of a contact are applied in order. Otherwise, start with the oldest one.
+SELECT COUNT(*) AS earlier FROM inbound_opt_outs
+WHERE contact_key = @key AND processed_at IS NULL AND (received_at < @at OR (received_at = @at AND id < @id));
+
+-- Is something holding the lock of an entry? A transaction that lasts is a cause to fix, not the row.
+SELECT trx_mysql_thread_id, trx_started, trx_rows_locked FROM information_schema.innodb_trx ORDER BY trx_started;
+
+-- All the stripes must be there: see step 4 above.
+SELECT COUNT(*) FROM contact_send_locks;
+```
+
+Also read the class of the exception after `OPT_OUT_NOT_APPLIED id=...` in the logs.
+
+A row whose `type` is unknown (log: `OPT_OUT_NOT_APPLIED id=... unknown type`) stays as it is, not processed, for inspection. It is reported again at each end of the lease. The other contacts are applied; the later requests of the same contact wait behind it, and the messages to this contact are refused. Inspect it first, then correct its type to the right one, or apply it by hand as a `STOP` or an `UNSUBSCRIBE`, **only with Arpan's approval** for any write in production.
+
+**2. Apply it by hand**, only if the cause cannot be fixed. **These are writes in production: they need Arpan's explicit approval**, after a backup, and on the result of the queries above.
+
+For a `STOP` or a `CARRIER_21610`, in all the clinics. The clinics see `UNAVAILABLE`, since SQL does not say which one the patient answered:
+
+```sql
+START TRANSACTION;
+UPDATE waitlist_entries SET sms_last_opt_out_at = @at, sms_last_opt_out_id = @id
+WHERE @type IN ('STOP', 'CARRIER_21610') AND sms_opted_out_at IS NOT NULL
+  AND (sms_last_opt_out_at IS NULL OR sms_last_opt_out_at < @at)
+  AND REGEXP_REPLACE(patient_phone, '[^0-9]', '') IN (SUBSTRING(@key, 2), SUBSTRING(@key, IF(@key LIKE '+1%', 3, 2)));
+UPDATE waitlist_entries SET sms_opted_out_at = LEFT(@at, 19), sms_opt_out_hidden = TRUE,
+  sms_last_opt_out_at = @at, sms_last_opt_out_id = @id
+WHERE @type IN ('STOP', 'CARRIER_21610') AND sms_opted_out_at IS NULL
+  AND REGEXP_REPLACE(patient_phone, '[^0-9]', '') IN (SUBSTRING(@key, 2), SUBSTRING(@key, IF(@key LIKE '+1%', 3, 2)));
+-- Must be 0. Otherwise: ROLLBACK.
+SELECT COUNT(*) AS still_notifiable FROM waitlist_entries WHERE sms_opted_out_at IS NULL
+  AND REGEXP_REPLACE(patient_phone, '[^0-9]', '') IN (SUBSTRING(@key, 2), SUBSTRING(@key, IF(@key LIKE '+1%', 3, 2)));
+COMMIT;
+```
+
+For an `UNSUBSCRIBE`, in its clinic only:
+
+```sql
+START TRANSACTION;
+UPDATE waitlist_entries SET email_unsubscribed_at = LEFT(@at, 19)
+WHERE @type = 'UNSUBSCRIBE' AND email_unsubscribed_at IS NULL AND clinic_id = @clinic
+  AND (id = @entry OR LOWER(TRIM(patient_email)) = @key);
+-- Must be 0. Otherwise: ROLLBACK.
+SELECT COUNT(*) AS still_subscribed FROM waitlist_entries
+WHERE email_unsubscribed_at IS NULL AND clinic_id = @clinic AND (id = @entry OR LOWER(TRIM(patient_email)) = @key);
+COMMIT;
+```
+
+For a `START`, change no entry: the patient stays opted out, and can reply `START` again.
+
+**3. Then, and only then, close the row**, in a separate transaction: as long as it is open, it blocks the messages. Do not delete it: the application does it 24 hours later (`OPT_OUT_INBOX_RETENTION`). The previous version does not: after a rollback, delete it by hand, with the same approval, since it holds a phone number or an email.
+
+```sql
+-- A write: needs Arpan's approval.
+UPDATE inbound_opt_outs SET processed_at = UTC_TIMESTAMP(6) WHERE id = @id AND processed_at IS NULL;
+```
+
+These writes add nothing to the audit log of the clinics: note the ids, the time and the approval elsewhere, without the contact.
+
+**An opt-out without a row** (a reply found in Twilio once the new version is stopped): same `UPDATE` as for a `STOP`, with these values instead of those of step 1, and nothing to close:
+
+```sql
+SET @id = NULL, @type = 'STOP', @key = '+1514XXXXXXX', @at = '2027-01-31 15:04:05'; -- date_sent, in UTC
+```
+
+> **Deleting a clinic by hand**: delete its offers, slots and waitlist entries first, in the order of `DemoClinicCleanupService`. Production is MySQL 9.7.4. `V9` no longer adds a cascading foreign key from `notification_outbox` to `slot_offers`, which made `DELETE FROM clinics` leave offers behind on 9.7.4 (see `docs/decisions.md`).

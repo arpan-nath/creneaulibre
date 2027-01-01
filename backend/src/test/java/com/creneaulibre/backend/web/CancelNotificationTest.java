@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.web;
 
+import static com.creneaulibre.backend.FixedClockConfig.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.hamcrest.Matchers.hasItem;
@@ -7,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.creneaulibre.backend.TestData;
+import com.creneaulibre.backend.notification.DeliveryResult;
 import com.creneaulibre.backend.notification.NotificationSender;
 import com.creneaulibre.backend.notification.OfferNotification;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
@@ -70,7 +72,10 @@ class CancelNotificationTest extends ApiTestSupport {
     @BeforeEach
     void bookedSlot() throws Exception {
         SENT.clear();
-        behaviour = SENT::add;
+        behaviour = notification -> {
+            SENT.add(notification);
+            return DeliveryResult.sent();
+        };
         delegate = new SyncTaskExecutor();
         clinic = register("Clinique Rosemont", "admin@rosemont.ca");
         slot = createdId(postAs(clinic.token(), clinic.path("/slots"), slotBody(clinic.serviceId(),
@@ -96,7 +101,8 @@ class CancelNotificationTest extends ApiTestSupport {
                 "http://localhost:3000/claim/" + tokenOf("Marie"), "Marie", "Clinique Rosemont",
                 "Consultation générale", TestData.STARTS_AT, Instant.parse("2027-01-15T12:30:00Z"), entryId("Marie"),
                 "http://localhost:3000/unsubscribe/" + unsubscribeTokenOf("Marie"),
-                "http://localhost:8080/api/public/unsubscribe/" + unsubscribeTokenOf("Marie")));
+                "http://localhost:8080/api/public/unsubscribe/" + unsubscribeTokenOf("Marie"),
+                "outbox-" + outboxId("Marie") + "-" + NOW.getEpochSecond()));
         assertThat(SENT.get(1)).extracting(OfferNotification::unsubscribeUrl, OfferNotification::oneClickUnsubscribeUrl)
                 .containsOnlyNulls();
     }
@@ -125,6 +131,7 @@ class CancelNotificationTest extends ApiTestSupport {
         });
         assertThat(SENT).isEmpty();
         assertThat(count("slot_offers")).isZero();
+        assertThat(count("notification_outbox")).isZero();
 
         transaction.executeWithoutResult(status -> {
             slots.cancel(clinic.clinicId(), slot);
@@ -158,6 +165,9 @@ class CancelNotificationTest extends ApiTestSupport {
         cancelIsOk(1);
 
         assertCommitted(1);
+        // Left to the retry job.
+        assertThat(jdbc.queryForMap("SELECT status, attempt_count FROM notification_outbox"))
+                .containsEntry("status", "PENDING").containsEntry("attempt_count", 0);
     }
 
     /**
@@ -218,6 +228,7 @@ class CancelNotificationTest extends ApiTestSupport {
                 Thread.currentThread().interrupt();
             }
             done.countDown();
+            return DeliveryResult.sent();
         };
         ExecutorService pool = Executors.newSingleThreadExecutor();
         delegate = pool::execute;
@@ -245,6 +256,7 @@ class CancelNotificationTest extends ApiTestSupport {
         cancelIsOk(3);
 
         assertThat(SENT).isEmpty();
+        assertThat(count("notification_outbox")).isZero();
         assertThat(jdbc.queryForList("SELECT status FROM slot_offers WHERE slot_id = ?", String.class, slot))
                 .containsExactly("PENDING", "PENDING", "PENDING");
         assertThat(jdbc.queryForList("""
@@ -282,6 +294,13 @@ class CancelNotificationTest extends ApiTestSupport {
 
     private long entryId(String patientName) {
         return jdbc.queryForObject("SELECT id FROM waitlist_entries WHERE patient_name = ?", Long.class, patientName);
+    }
+
+    private long outboxId(String patientName) {
+        return jdbc.queryForObject("""
+                SELECT n.id FROM notification_outbox n JOIN slot_offers o ON o.id = n.offer_id
+                JOIN waitlist_entries e ON e.id = o.waitlist_entry_id WHERE e.patient_name = ?
+                """, Long.class, patientName);
     }
 
     private String unsubscribeTokenOf(String patientName) {
