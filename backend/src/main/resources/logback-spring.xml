@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <!-- Console only. Not base.xml: it also writes every log to a file, ${java.io.tmpdir}/spring.log by default. -->
+  <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+  <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+  <!--
+    At DEBUG or TRACE, the frameworks log bound SQL values, loaded entities, request bodies and request URLs, which
+    contain the names, phones, emails and offer tokens of patients.
+
+    The levels below are only defaults: they hold when the root level is lowered, but a more specific logger bypasses
+    them (LOGGING_LEVEL_ORG_HIBERNATE_ORM_JDBC_BIND=TRACE). The filter is what enforces the floor: it denies the DEBUG and
+    TRACE events of these packages whatever level is configured.
+
+    Not covered: the loggers of other packages (JDBC driver, HikariCP, com.creneaulibre), which follow the configured
+    level; the events at INFO and above; what does not go through Logback (spring.jpa.show-sql prints to the console);
+    another configuration file set with LOGGING_CONFIG.
+  -->
+  <turboFilter class="com.creneaulibre.backend.config.FrameworkLogLevelFloorFilter"/>
+  <logger name="org.hibernate" level="INFO"/>
+  <logger name="org.springframework" level="INFO"/>
+  <logger name="_org.springframework" level="INFO"/>
+  <logger name="org.apache" level="INFO"/>
+  <root level="INFO">
+    <appender-ref ref="CONSOLE"/>
+  </root>
+</configuration>

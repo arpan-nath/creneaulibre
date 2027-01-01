@@ -4,7 +4,7 @@ WORKDIR /build
 COPY pom.xml .
 RUN mvn -B dependency:go-offline
 COPY src/ src/
-RUN mvn -B package -DskipTests
+RUN mvn -B package -DskipTests # guard-allow: Docker image build; full test suites run in CI jobs
 
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app

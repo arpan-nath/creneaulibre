@@ -1,0 +1,554 @@
+package com.creneaulibre.backend.web;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
+import ch.qos.logback.core.read.ListAppender;
+import com.creneaulibre.backend.consent.ContactOptOuts;
+import com.creneaulibre.backend.notification.ConsentGatedNotificationSender;
+import com.creneaulibre.backend.notification.OfferNotification;
+import com.creneaulibre.backend.notification.OfferNotification.Channel;
+import com.creneaulibre.backend.notification.TwilioSignatures;
+import com.creneaulibre.backend.service.OfferExpirationService;
+import com.creneaulibre.backend.service.SlotClaimService;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.BiFunction;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.task.SyncTaskExecutor;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+/**
+ * Guard: no name, phone, email, offer token or unsubscribe token of a patient in the technical logs, over the whole life
+ * of an offer, the consent and the opt-outs (Twilio webhook, email unsubscribe), including when they fail. The sender is the real one of the test profile; those of Twilio, Resend and the webhook, including their failures, are
+ * covered by NativeProvidersTest and NotificationSenderTest.
+ */
+@TestPropertySource(properties = "app.notifications.twilio.auth-token=" + NoPatientPiiInLogsGuardTest.TWILIO_TOKEN)
+class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
+
+    /** Alone, it only opens the inbound webhook: without the other variables, Twilio is not used for sending. */
+    static final String TWILIO_TOKEN = "guard-twilio-secret";
+
+    private static final String TWILIO_WEBHOOK = "/api/webhooks/twilio/sms";
+
+    private static final String APPLICATION = "com.creneaulibre";
+
+    /**
+     * Set to TRACE one by one, which bypasses the levels of logback-spring.xml: only FrameworkLogLevelFloorFilter then
+     * keeps the bound SQL values, the bodies and the URLs of the requests out of the logs.
+     */
+    private static final List<String> FRAMEWORKS = List.of("org.hibernate", "org.hibernate.SQL",
+            "org.hibernate.orm.jdbc.bind", "org.hibernate.orm.jdbc.extract", "org.springframework",
+            "org.springframework.jdbc.core", "org.springframework.web", "_org.springframework", "org.apache");
+
+    private static final Patient SMS_PATIENT =
+            new Patient("Zephira", "Quintelon", "514-555-0199", "zephira.quintelon@example.test", "SMS");
+    private static final Patient EMAIL_PATIENT =
+            new Patient("Oswaldine", "Brixtervane", "(514) 555-0188", "oswaldine.brixtervane@example.test", "EMAIL");
+    /** Added by the clinic rather than by the patient. */
+    private static final Patient CLINIC_PATIENT =
+            new Patient("Thaddeusz", "Vorlanque", "514 555 0177", "thaddeusz.vorlanque@example.test", "BOTH");
+
+    private record Patient(String firstName, String lastName, String phone, String email, String channel) {
+
+        String name() {
+            return firstName + " " + lastName;
+        }
+
+        /** Digits only; the E.164 form contains them. */
+        String digits() {
+            return phone.replaceAll("\\D", "");
+        }
+
+        List<String> secrets() {
+            return List.of(firstName, lastName, phone, digits(), "+1" + digits(), email);
+        }
+    }
+
+    /** Synchronous, so that the notifications are logged before the end of the request. */
+    @TestBean(name = "notificationExecutor")
+    private TaskExecutor executor;
+
+    static TaskExecutor executor() {
+        return new SyncTaskExecutor();
+    }
+
+    /** The real service, except in the tests that make it fail. */
+    @MockitoSpyBean
+    private SlotClaimService claims;
+
+    /** Same. */
+    @MockitoSpyBean
+    private ContactOptOuts optOuts;
+
+    @Autowired
+    private ConsentGatedNotificationSender gate;
+
+    @Autowired
+    private OfferExpirationService expiration;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Test
+    void theLifeOfAnOfferLogsNoPatientData() throws Exception {
+        List<String> secrets = new ArrayList<>();
+        for (Patient patient : List.of(SMS_PATIENT, EMAIL_PATIENT, CLINIC_PATIENT)) {
+            secrets.addAll(patient.secrets());
+        }
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            String slug = jdbc.queryForObject("SELECT slug FROM clinics", String.class);
+            String signup = "/api/public/clinics/" + slug + "/waitlist";
+            for (Patient patient : List.of(SMS_PATIENT, EMAIL_PATIENT)) {
+                postAs(null, signup, body(clinic, patient)).andExpect(status().isCreated());
+                postAs(null, signup, body(clinic, patient)).andExpect(error(409, "WAITLIST_ALREADY_JOINED"));
+            }
+            // Refused values end up in the message of the exception.
+            postAs(null, signup, body(clinic, SMS_PATIENT).replace("\"SMS\"", "\"" + SMS_PATIENT.name() + "\""))
+                    .andExpect(error(400, "MALFORMED_REQUEST"));
+            postAs(null, signup, body(clinic, EMAIL_PATIENT).replace("@example.test", "@"))
+                    .andExpect(error(400, "INVALID_CONTACT"));
+            postAs(null, signup, body(clinic, EMAIL_PATIENT).replace("\"consent\": true", "\"consent\": false"))
+                    .andExpect(error(400, "VALIDATION_ERROR"));
+            postAs(clinic.token(), clinic.path("/waitlist"), body(clinic, CLINIC_PATIENT).replace("true", "false"))
+                    .andExpect(error(400, "CONSENT_REQUIRED"));
+            long added = createdId(postAs(clinic.token(), clinic.path("/waitlist"), body(clinic, CLINIC_PATIENT)));
+
+            long slot = bookedSlot(clinic);
+            postAs(clinic.token(), clinic.path("/slots/" + slot + "/cancel"), null)
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.offersSent").value(3));
+            secrets.addAll(tokens());
+            String winner = tokenOf(SMS_PATIENT);
+            getAs(null, "/api/public/offers/" + winner).andExpect(status().isOk());
+            String appointment = "/api/public/offers/" + winner + "/calendar.ics";
+            getAs(null, appointment).andExpect(error(409, "OFFER_NOT_CLAIMED"));
+            postAs(null, "/api/public/offers/" + winner + "/claim", null).andExpect(status().isOk());
+            getAs(null, appointment).andExpect(status().isOk());
+            postAs(null, "/api/public/offers/" + tokenOf(EMAIL_PATIENT) + "/claim", null)
+                    .andExpect(error(409, "SLOT_ALREADY_CLAIMED"));
+
+            postAs(clinic.token(), clinic.path("/waitlist/" + added + "/cancel"), null).andExpect(status().isOk());
+
+            // A second slot, whose offer expires before a new wave.
+            long second = bookedSlot(clinic);
+            postAs(clinic.token(), clinic.path("/slots/" + second + "/cancel"), null)
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.offersSent").value(1));
+            jdbc.update("UPDATE slot_offers SET expires_at = '2027-01-15 12:00:00' WHERE slot_id = ?", second);
+            postAs(null, signup, body(clinic, SMS_PATIENT)).andExpect(status().isCreated());
+            expiration.expireDue();
+            assertThat(tokens()).hasSize(5);
+            secrets.addAll(tokens());
+            assertThat(unsubscribeTokens()).hasSize(4);
+            secrets.addAll(unsubscribeTokens());
+        });
+
+        // The logs were captured, including those of the notifications and of the job.
+        assertThat(logs).anyMatch(log -> log.contains("Notification SMS"))
+                .anyMatch(log -> log.contains("Notification EMAIL")).anyMatch(log -> log.contains("Expiration"));
+        assertNoneIn(logs, secrets);
+    }
+
+    @Test
+    void aDemoLogsNoPatientData() throws Exception {
+        List<String> secrets = new ArrayList<>(SMS_PATIENT.secrets());
+
+        List<String> logs = capture(() -> {
+            Session demo = demo();
+            for (Map<String, Object> patient : jdbc.queryForList(
+                    "SELECT patient_name, patient_email, patient_phone FROM waitlist_entries")) {
+                patient.values().stream().filter(value -> value != null).map(Object::toString).forEach(secrets::add);
+            }
+            // The eight seeded patients, with at least a name and an email.
+            assertThat(secrets).hasSizeGreaterThanOrEqualTo(SMS_PATIENT.secrets().size() + 16);
+            createdId(postAs(demo.token(), demo.path("/waitlist"), body(demo, SMS_PATIENT)));
+            postAs(demo.token(), demo.path("/slots/" + bookedSlot(demo) + "/cancel"), null)
+                    .andExpect(status().isOk());
+            postAs(null, "/api/public/offers/" + tokenOf(SMS_PATIENT) + "/claim", null).andExpect(status().isOk());
+            secrets.addAll(tokens());
+            secrets.addAll(unsubscribeTokens());
+        });
+
+        assertThat(logs).anyMatch(log -> log.contains("Demo clinic"));
+        assertNoneIn(logs, secrets);
+    }
+
+    /** A calendar exported from another tool names the patients of the clinic. */
+    @Test
+    void theImportOfACalendarLogsNoPatientData() throws Exception {
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            String times = "DTSTART:20270116T140000Z\r\nDTEND:20270116T143000Z\r\n";
+            // With and without a practitioner: the summary, here the name of a patient, then becomes the practitioner.
+            importIcs(clinic, "Dr. Roy", event(times, SMS_PATIENT)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.importedCount").value(1));
+            importIcs(clinic, null, event(times, EMAIL_PATIENT)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.slots[0].practitionerName").value(EMAIL_PATIENT.name()));
+            // Skipped, then refused.
+            importIcs(clinic, "Dr. Roy", event("DTSTART:" + CLINIC_PATIENT.name() + "\r\n", CLINIC_PATIENT))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.importedCount").value(0));
+            postAs(clinic.token(), clinic.path("/calendar/import-ics"), json.writeValueAsString(Map.of(
+                    "serviceId", clinic.serviceId(), "icsContent", details(CLINIC_PATIENT))))
+                    .andExpect(error(400, "VALIDATION_ERROR"));
+        });
+
+        // The request itself is only logged by Spring at DEBUG, which the framework loggers never reach (logback-spring.xml).
+        assertThat(logs).isNotEmpty();
+        assertNoneIn(logs, allSecrets());
+    }
+
+    /** The replies forwarded by Twilio, the links of the emails, and what they block afterwards. */
+    @Test
+    void theOptOutsLogNoPatientData() throws Exception {
+        List<String> secrets = new ArrayList<>(allSecrets());
+        String text = "Bonjour, ici " + SMS_PATIENT.name();
+        Patient stranger = new Patient("Ximenora", "Falkenrath", "514-555-0166", "ximenora@example.test", "SMS");
+        secrets.addAll(stranger.secrets());
+        secrets.addAll(List.of("Bonjour, ici", TWILIO_TOKEN));
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            Session other = register("Clinique Laurier", "admin@laurier.ca");
+            long sms = add(clinic, SMS_PATIENT);
+            long email = add(clinic, EMAIL_PATIENT);
+            long elsewhere = add(other, SMS_PATIENT);
+            postAs(clinic.token(), clinic.path("/slots/" + bookedSlot(clinic) + "/cancel"), null)
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.offersSent").value(2));
+            secrets.addAll(tokens());
+            secrets.addAll(unsubscribeTokens());
+
+            // Refused, ignored, then applied; twice, as Twilio may do.
+            mockMvc.perform(reply(SMS_PATIENT.phone(), "STOP")).andExpect(error(403, "INVALID_SIGNATURE"));
+            mockMvc.perform(reply(SMS_PATIENT.phone(), "STOP").header("X-Twilio-Signature", SMS_PATIENT.email()))
+                    .andExpect(error(403, "INVALID_SIGNATURE"));
+            receive(SMS_PATIENT.phone(), text).andExpect(status().isOk());
+            receive(SMS_PATIENT.name(), "STOP").andExpect(status().isOk());
+            receive(stranger.phone(), "STOP").andExpect(status().isOk());
+            for (String keyword : List.of("STOP", "STOP", "START", "START", "ARRET")) {
+                receive(SMS_PATIENT.phone(), keyword).andExpect(status().isOk());
+            }
+            attest(clinic, sms, "SMS").andExpect(error(409, "CHANNEL_OPTED_OUT"));
+            attest(other, elsewhere, "SMS").andExpect(error(409, "CHANNEL_UNAVAILABLE"));
+            attest(clinic, email, "EMAIL").andExpect(status().isOk());
+
+            String link = "/api/public/unsubscribe/" + unsubscribeTokenOf(email);
+            getAs(null, link).andExpect(status().isOk());
+            // From mail software, then from the page.
+            mockMvc.perform(post(link).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                    .content("List-Unsubscribe=One-Click")).andExpect(status().isOk());
+            postAs(null, link, null).andExpect(jsonPath("$.emailUnsubscribed").value(true));
+            // A damaged link.
+            for (String wrong : List.of(EMAIL_PATIENT.email(), unsubscribeTokenOf(email) + "x")) {
+                getAs(null, "/api/public/unsubscribe/" + wrong).andExpect(error(404, "NOT_FOUND"));
+                postAs(null, "/api/public/unsubscribe/" + wrong, null).andExpect(error(404, "NOT_FOUND"));
+            }
+
+            // Messages that were already queued.
+            gate.send(message(Channel.SMS, sms, SMS_PATIENT));
+            gate.send(message(Channel.EMAIL, email, EMAIL_PATIENT));
+        });
+
+        assertThat(logs).anyMatch(log -> log.contains("SMS opt-out received"))
+                .anyMatch(log -> log.contains("SMS opt-in received"))
+                .anyMatch(log -> log.contains("Message not sent") && log.contains("channel SMS"))
+                .anyMatch(log -> log.contains("Message not sent") && log.contains("channel EMAIL"));
+        assertNoneIn(logs, secrets);
+    }
+
+    /** The webhook, the unsubscribe link and the consent gate, when the database refuses and quotes the values. */
+    @Test
+    void theFailuresOfTheOptOutsLogNoPatientData() throws Exception {
+        List<String> secrets = new ArrayList<>(allSecrets());
+        secrets.add(TWILIO_TOKEN);
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            add(clinic, SMS_PATIENT);
+            long email = add(clinic, EMAIL_PATIENT);
+            long slot = bookedSlot(clinic);
+            long second = bookedSlot(clinic);
+            secrets.addAll(unsubscribeTokens());
+            String token = unsubscribeTokenOf(email);
+
+            doThrow(new IllegalStateException(quoting(SMS_PATIENT, token), cause(SMS_PATIENT)))
+                    .when(optOuts).optOutSms(anyString(), any());
+            receive(SMS_PATIENT.phone(), "STOP").andExpect(error(500, "INTERNAL_ERROR"));
+            doThrow(new DataIntegrityViolationException(quoting(SMS_PATIENT, token), cause(SMS_PATIENT)))
+                    .when(optOuts).optInSms(anyString(), any());
+            receive(SMS_PATIENT.phone(), "START").andExpect(error(409, "CONFLICT"));
+            doThrow(new IllegalStateException(quoting(EMAIL_PATIENT, token), cause(EMAIL_PATIENT)))
+                    .when(optOuts).unsubscribeEmailOf(any(), any(), anyString());
+            postAs(null, "/api/public/unsubscribe/" + token, null).andExpect(error(500, "INTERNAL_ERROR"));
+
+            // The SMS fails after the check of the consent, then both channels fail during it.
+            doThrow(new IllegalStateException(quoting(SMS_PATIENT, token), cause(SMS_PATIENT)))
+                    .when(optOuts).recordSmsDispatch(any());
+            postAs(clinic.token(), clinic.path("/slots/" + slot + "/cancel"), null).andExpect(status().isOk());
+            secrets.addAll(tokens());
+            jdbc.update("DELETE FROM slot_offers");
+            jdbc.update("UPDATE waitlist_entries SET status = 'WAITING'");
+            doThrow(new IllegalStateException(quoting(EMAIL_PATIENT, token), cause(EMAIL_PATIENT)))
+                    .when(optOuts).isOptedOut(any(), any(), anyString());
+            postAs(clinic.token(), clinic.path("/slots/" + second + "/cancel"), null).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.offersSent").value(2));
+            secrets.addAll(tokens());
+        });
+
+        // Each failure was logged, by the code under test.
+        for (String logger : List.of("TwilioWebhookService", "PublicUnsubscribeService")) {
+            assertThat(logs).anySatisfy(log -> assertThat(log)
+                    .contains(GlobalExceptionHandler.class.getName(), logger, "\tat ", "Caused by: "));
+        }
+        assertThat(logs).anyMatch(log -> log.contains("dispatch could not be recorded"));
+        for (String channel : List.of("SMS", "EMAIL")) {
+            assertThat(logs).anySatisfy(log -> assertThat(log)
+                    .contains("Échec d'envoi " + channel, "ConsentGatedNotificationSender", "\tat ", "Caused by: "));
+        }
+        assertNoneIn(logs, secrets);
+    }
+
+    @Test
+    void anUnexpectedErrorLogsNoPatientData() throws Exception {
+        aFailedClaimLogsNoPatientData(500, "INTERNAL_ERROR", "Erreur inattendue", IllegalStateException::new);
+    }
+
+    @Test
+    void aDataConflictLogsNoPatientData() throws Exception {
+        aFailedClaimLogsNoPatientData(409, "CONFLICT", "Conflit d'accès aux données",
+                DataIntegrityViolationException::new);
+    }
+
+    /** A real request, filters and GlobalExceptionHandler included; only the exception of the service is provoked. */
+    private void aFailedClaimLogsNoPatientData(int httpStatus, String code, String logged,
+            BiFunction<String, Throwable, RuntimeException> exception) throws Exception {
+        List<String> secrets = new ArrayList<>(SMS_PATIENT.secrets());
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            createdId(postAs(clinic.token(), clinic.path("/waitlist"), body(clinic, SMS_PATIENT)));
+            postAs(clinic.token(), clinic.path("/slots/" + bookedSlot(clinic) + "/cancel"), null)
+                    .andExpect(status().isOk());
+            String token = tokenOf(SMS_PATIENT);
+            secrets.add(token);
+            secrets.addAll(unsubscribeTokens());
+            // As a driver does when it quotes the refused values.
+            doThrow(exception.apply("Claim failed for " + SMS_PATIENT.name() + ", offer " + token,
+                    new IllegalArgumentException("Duplicate entry '" + SMS_PATIENT.phone() + "'",
+                            new IllegalArgumentException("Refused value: " + SMS_PATIENT.email()))))
+                    .when(claims).claim(anyString());
+            postAs(null, "/api/public/offers/" + token + "/claim", null).andExpect(error(httpStatus, code));
+        });
+
+        // The exception was logged, with its stack trace and its causes.
+        assertThat(logs).anySatisfy(log -> assertThat(log)
+                .contains(GlobalExceptionHandler.class.getName(), logged, "\tat ", "SlotClaimService", "Caused by: "));
+        assertNoneIn(logs, secrets);
+    }
+
+    private static List<String> allSecrets() {
+        return Stream.of(SMS_PATIENT, EMAIL_PATIENT, CLINIC_PATIENT).flatMap(p -> p.secrets().stream()).toList();
+    }
+
+    private long add(Session clinic, Patient patient) throws Exception {
+        return createdId(postAs(clinic.token(), clinic.path("/waitlist"), body(clinic, patient)));
+    }
+
+    private ResultActions attest(Session clinic, long entryId, String channel) throws Exception {
+        return postAs(clinic.token(), clinic.path("/waitlist/" + entryId + "/consent"),
+                "{\"channel\": \"" + channel + "\", \"consentAttested\": true}");
+    }
+
+    /** A reply forwarded by Twilio, without its signature. */
+    private static MockHttpServletRequestBuilder reply(String from, String text) {
+        return post(TWILIO_WEBHOOK).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("From", from).param("Body", text);
+    }
+
+    private ResultActions receive(String from, String text) throws Exception {
+        return mockMvc.perform(reply(from, text).header("X-Twilio-Signature", TwilioSignatures.sign(
+                TWILIO_TOKEN, "http://localhost" + TWILIO_WEBHOOK, Map.of("From", from, "Body", text))));
+    }
+
+    private OfferNotification message(Channel channel, long entryId, Patient patient) {
+        String recipient = channel == Channel.SMS ? "+1" + patient.digits() : patient.email();
+        String link = "http://localhost:3000/unsubscribe/" + unsubscribeTokenOf(entryId);
+        return new OfferNotification(channel, recipient, "http://localhost:3000/claim/" + tokenOf(patient),
+                patient.name(), "Clinique Rosemont", "Consultation", Instant.parse("2027-01-15T14:30:00Z"),
+                Instant.parse("2027-01-15T12:30:00Z"), entryId, link, link);
+    }
+
+    /** As a driver does when it quotes the refused values. */
+    private static String quoting(Patient patient, String token) {
+        return "Refused for " + patient.name() + ", " + patient.phone() + ", " + patient.email() + ", token " + token;
+    }
+
+    private static Throwable cause(Patient patient) {
+        return new IllegalArgumentException("Duplicate entry '" + patient.email() + "'",
+                new IllegalArgumentException("Duplicate entry '+1" + patient.digits() + "'"));
+    }
+
+    private ResultActions importIcs(Session clinic, String practitioner, String event) throws Exception {
+        Map<String, Object> body = new HashMap<>();
+        body.put("serviceId", clinic.serviceId());
+        body.put("practitionerName", practitioner);
+        body.put("icsContent", "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" + event + "END:VCALENDAR\r\n");
+        return postAs(clinic.token(), clinic.path("/calendar/import-ics"), json.writeValueAsString(body));
+    }
+
+    private static String event(String times, Patient patient) {
+        return "BEGIN:VEVENT\r\n" + times + details(patient) + "END:VEVENT\r\n";
+    }
+
+    private static String details(Patient patient) {
+        return "SUMMARY:%s\r\nDESCRIPTION:Tel. %s\r\nATTENDEE;CN=%s:mailto:%s\r\n"
+                .formatted(patient.name(), patient.phone(), patient.name(), patient.email());
+    }
+
+    /** Without it, the tests above could pass by looking at nothing. */
+    @Test
+    void theCaptureSeesTheMessagesAndTheCausesOfTheExceptions() throws Exception {
+        List<String> logs = capture(() -> LoggerFactory.getLogger(APPLICATION + ".Probe").trace("Patient {}", "Marie",
+                new IllegalStateException("outer", new IllegalArgumentException("inner +1 (514) 555-0199"))));
+
+        assertThat(leaks(logs, List.of("marie", "outer", "5145550199", "absent")))
+                .containsExactlyInAnyOrder("marie", "outer", "5145550199");
+    }
+
+    private interface Scenario {
+        void run() throws Exception;
+    }
+
+    /**
+     * @return everything logged meanwhile by any logger, at TRACE level; the frameworks stop at INFO, as in production,
+     *         even though their own loggers are at TRACE (FrameworkLogLevelFloorFilter)
+     */
+    private static List<String> capture(Scenario scenario) throws Exception {
+        Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+        Logger application = (Logger) LoggerFactory.getLogger(APPLICATION);
+        Level rootLevel = root.getLevel();
+        // Null when inherited from the root.
+        Level applicationLevel = application.getLevel();
+        Map<Logger, Level> frameworkLevels = new HashMap<>();
+        for (String name : FRAMEWORKS) {
+            Logger framework = (Logger) LoggerFactory.getLogger(name);
+            frameworkLevels.put(framework, framework.getLevel());
+        }
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        root.addAppender(appender);
+        try {
+            root.setLevel(Level.TRACE);
+            application.setLevel(Level.TRACE);
+            frameworkLevels.keySet().forEach(framework -> framework.setLevel(Level.TRACE));
+            scenario.run();
+        } finally {
+            frameworkLevels.forEach(Logger::setLevel);
+            application.setLevel(applicationLevel);
+            root.setLevel(rootLevel);
+            root.detachAppender(appender);
+            appender.stop();
+        }
+        return appender.list.stream().map(NoPatientPiiInLogsGuardTest::text).toList();
+    }
+
+    private static String text(ILoggingEvent event) {
+        String message = event.getLevel() + " " + event.getLoggerName() + " " + event.getFormattedMessage() + " " + event.getMDCPropertyMap()
+                + " " + event.getKeyValuePairs();
+        // With the messages of all its causes.
+        return event.getThrowableProxy() == null
+                ? message : message + "\n" + ThrowableProxyUtil.asString(event.getThrowableProxy());
+    }
+
+    private static void assertNoneIn(List<String> logs, List<String> secrets) {
+        assertThat(leaks(logs, secrets)).as("patient data found in the logs, by level and logger:%n%s",
+                describeLeaks(logs, secrets)).isEmpty();
+    }
+
+    /** One line per level and logger: at TRACE level, the whole logs would hide which ones have to be fixed. */
+    private static String describeLeaks(List<String> logs, List<String> secrets) {
+        Map<String, Integer> events = new TreeMap<>();
+        Map<String, Set<String>> found = new TreeMap<>();
+        for (String log : logs) {
+            List<String> leaked = leaks(List.of(log), secrets);
+            if (!leaked.isEmpty()) {
+                String source = String.join(" ", List.of(log.split(" ", 3)).subList(0, 2));
+                events.merge(source, 1, Integer::sum);
+                found.computeIfAbsent(source, key -> new TreeSet<>()).addAll(leaked);
+            }
+        }
+        return events.entrySet().stream()
+                .map(entry -> entry.getKey() + ": " + entry.getValue() + " event(s) with " + found.get(entry.getKey()))
+                .collect(Collectors.joining("\n"));
+    }
+
+    /** Ignores the case, and the separators that a phone number may contain. */
+    private static List<String> leaks(List<String> logs, List<String> secrets) {
+        String all = String.join("\n", logs).toLowerCase(Locale.ROOT);
+        String compact = all.replaceAll("[ ().-]", "");
+        return secrets.stream().filter(secret -> {
+            String wanted = secret.toLowerCase(Locale.ROOT);
+            return all.contains(wanted) || compact.contains(wanted);
+        }).toList();
+    }
+
+    private long bookedSlot(Session clinic) throws Exception {
+        return createdId(postAs(clinic.token(), clinic.path("/slots"),
+                slotBody(clinic.serviceId(), "2027-01-15T14:30:00Z", "2027-01-15T15:00:00Z")));
+    }
+
+    private List<String> tokens() {
+        return jdbc.queryForList("SELECT token FROM slot_offers", String.class);
+    }
+
+    private List<String> unsubscribeTokens() {
+        return jdbc.queryForList("SELECT unsubscribe_token FROM waitlist_entries", String.class);
+    }
+
+    private String unsubscribeTokenOf(long entryId) {
+        return jdbc.queryForObject(
+                "SELECT unsubscribe_token FROM waitlist_entries WHERE id = ?", String.class, entryId);
+    }
+
+    private String tokenOf(Patient patient) {
+        return jdbc.queryForObject("""
+                SELECT o.token FROM slot_offers o JOIN waitlist_entries e ON e.id = o.waitlist_entry_id
+                WHERE e.patient_name = ?
+                """, String.class, patient.name());
+    }
+
+    private static String body(Session clinic, Patient patient) {
+        return """
+                {"serviceId": %d, "patientName": "%s", "patientEmail": "%s", "patientPhone": "%s",
+                 "notifyChannel": "%s", "consent": true, "smsConsentAttested": true, "emailConsentAttested": true}
+                """.formatted(clinic.serviceId(), patient.name(), patient.email(), patient.phone(), patient.channel());
+    }
+}

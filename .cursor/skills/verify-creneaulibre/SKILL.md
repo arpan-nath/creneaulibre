@@ -1,0 +1,106 @@
+---
+name: verify-creneaulibre
+description: Exact commands, CI jobs and evidence that prove a CréneauLibre PR. Use when verifying a change, before opening a PR, and before merging one.
+---
+
+# Verify CréneauLibre
+
+CréneauLibre is a Java 21 Spring Boot API (`backend/`) and a Next.js app (`frontend/`). Run everything from the repo root, with synthetic data only. Report what was run and what was not.
+
+## Guards
+
+```bash
+./scripts/check-no-disabled-tests.sh
+```
+
+Fails on disabled, skipped or focused tests, and on builds that skip the tests. The only escape hatch is `guard-allow: <reason>` on the offending line, with a reason of at least 15 characters and only in the files listed in the script (today `backend/Dockerfile`). Anywhere else, the marker itself fails the guard. Disabling a test or weakening a protection requires Arpan's green light (`design-principles`).
+
+## Backend
+
+H2 in memory, nothing to install:
+
+```bash
+(cd backend && mvn -B test)
+```
+
+One class: add `-Dtest=CrossClinicIsolationGuardTest`.
+
+MySQL 8, required for anything that touches locks, transactions, queries or migrations. Use a **dedicated, disposable** database: the tests delete its data.
+
+```bash
+(cd backend && \
+  TEST_DB_URL='jdbc:mysql://127.0.0.1:3306/creneaulibre_test?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true' \
+  TEST_DB_USERNAME=creneaulibre TEST_DB_PASSWORD=test_password mvn -B test)
+```
+
+Without a local MySQL 8, rely on the CI job `backend-mysql` and say so in the PR.
+
+Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports of the **whole suite**. The script fails if they are missing or empty, if a test was skipped, or if there are fewer than 1300 tests:
+
+```bash
+./scripts/check-no-skipped-tests.sh surefire
+```
+
+## Frontend
+
+```bash
+(cd frontend && npm ci && npm test && npm run lint && npx next typegen && npx tsc --noEmit && npm run build)
+./scripts/check-no-skipped-tests.sh vitest
+```
+
+The second command reads `frontend/coverage/vitest.json`, written by `npm test`, and requires at least 350 tests.
+
+The minimums (defaults of the script, used by CI) catch tests that never reach the reports, for example excluded with `@Tag` and `excludedGroups`. They leave a margin, so a smaller loss goes unnoticed: compare the count with the previous one, and raise the minimums as the suites grow. Locally, `mvn test` keeps the reports of deleted or excluded classes: remove `backend/target/surefire-reports` first for an exact count. Lowering a minimum weakens a protection.
+
+## CI jobs that must be green before merge
+
+Defined in `.github/workflows/ci.yml`:
+
+| Job | Name in GitHub | Proves |
+| --- | --- | --- |
+| `guards` | Guards (No Disabled Tests) | no test is disabled, skipped or focused; no build skips them |
+| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 1300 tests |
+| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 1300 tests |
+| `frontend` | Frontend (Next.js) | tests, 0 skipped or todo, at least 350 tests, lint, types and build |
+
+GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31. Check the four jobs before merging.
+
+## When a guard test fails
+
+- `CrossClinicIsolationGuardTest`, refusal tests: a route reaches another clinic. Fix the route, not the test.
+- `CrossClinicIsolationGuardTest#theSameRequestIsAcceptedFromTheVictimItself`: a new route needs a path variable or a body field that the test does not know. Add a real id to `victim()` or a valid value to `body()`.
+- `NoPatientPiiInLogsGuardTest`: a log contains patient data. Remove it from the log.
+- `FrameworkLogLevelFloorTest`: `logback-spring.xml` is not loaded, writes elsewhere than to the console, or no longer stops the DEBUG and TRACE events of the frameworks. Fix the configuration or `FrameworkLogLevelFloorFilter`.
+
+## What the log level floor does not cover
+
+At DEBUG and TRACE, frameworks log patient data (bound SQL values, request bodies). Setting a level on `org.hibernate` is not enough: a more specific logger, such as `LOGGING_LEVEL_ORG_HIBERNATE_ORM_JDBC_BIND=TRACE`, bypasses it. `FrameworkLogLevelFloorFilter`, a Logback TurboFilter registered in `logback-spring.xml`, runs before the level checks and denies DEBUG and TRACE for `org.hibernate`, `org.springframework`, `_org.springframework` and `org.apache`, whatever is configured. It does not cover:
+
+- **Other packages**: the JDBC driver, HikariCP or any new library follow the configured level. Add a package to the filter if it logs patient data.
+- **INFO and above**: a framework warning or error that quotes a value is still logged.
+- **What bypasses Logback or its configuration**: `spring.jpa.show-sql` prints to the console; `LOGGING_CONFIG` can load a file without the filter.
+
+## What the cross-clinic guard does not cover
+
+`CrossClinicIsolationGuardTest` only calls the routes that match `/api/clinics/{clinicId}` or `/api/clinics/{clinicId}/...`, and only swaps the ids of their **path**. A change to any of these needs its own test:
+
+- **Routes outside `/api/clinics/{clinicId}`**: `/api/v1/audit-logs` (which returns the data of a clinic), `/api/auth/**`, `/api/admin/**`, `/api/webhooks/**`, and any new prefix. They are never called as an attacker.
+- **`/api/public/**`**: offers, waitlist signup, invitations and calendar feeds have no clinic session; a token or a slug gives access. The guard does not check that they reveal only their own clinic.
+- **Query parameters**: none is ever sent, so a filter or a page that accepts the id of another clinic is not exercised.
+- **Body fields**: a single body is sent to every route. Its only id is `serviceId`, that of the victim. When the attacker uses it on its own clinic, the test checks that no slot or waitlist entry is linked to it, that the data of the victim is unchanged and that the response does not reveal it. Any other id in a body is not covered until it is added to `body()`; the control does not fail if the field is optional.
+- **Content of the responses**: a leak is detected by the marker of the victim (names, account emails) and by its offer and invitation tokens. A response that reveals only ids, counts, dates, the patient's email or the default service is not detected.
+
+## Proof section of every PR description
+
+```markdown
+## Proof
+
+- Commands run: (exact commands, H2 and/or MySQL 8)
+- Backend: X tests, 0 failures, 0 skipped
+- Frontend: X tests passed; lint, types and build OK
+- Guards: output of ./scripts/check-no-disabled-tests.sh and ./scripts/check-no-skipped-tests.sh
+- Not verified: (what was not run, and why)
+- Planted bug: (guard or invariant changes only)
+```
+
+**Planted-bug proof**: for any change to a guard or an invariant, break the protection on purpose, show that the test fails, then restore it. Give the line that was broken and the test that failed. Never commit the planted bug.

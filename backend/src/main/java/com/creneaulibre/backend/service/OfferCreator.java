@@ -1,5 +1,7 @@
 package com.creneaulibre.backend.service;
 
+import com.creneaulibre.backend.consent.ContactOptOuts;
+import com.creneaulibre.backend.domain.ChannelConsentStatus;
 import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.OfferStatus;
 import com.creneaulibre.backend.domain.Slot;
@@ -12,6 +14,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
@@ -32,11 +35,14 @@ class OfferCreator {
     private final SlotOfferRepository offers;
     private final PublicLinks links;
     private final ApplicationEventPublisher events;
+    private final ContactOptOuts optOuts;
 
-    OfferCreator(SlotOfferRepository offers, PublicLinks links, ApplicationEventPublisher events) {
+    OfferCreator(SlotOfferRepository offers, PublicLinks links, ApplicationEventPublisher events,
+            ContactOptOuts optOuts) {
         this.offers = offers;
         this.links = links;
         this.events = events;
+        this.optOuts = optOuts;
     }
 
     /**
@@ -48,6 +54,7 @@ class OfferCreator {
     public void offer(Slot slot, List<WaitlistEntry> lockedEntries, Instant now) {
         Clinic clinic = slot.getClinic();
         List<OfferNotification> notifications = new ArrayList<>();
+        Map<Long, ChannelConsentStatus> sms = optOuts.smsStatuses(lockedEntries);
         for (WaitlistEntry entry : lockedEntries) {
             SlotOffer offer = offers.save(new SlotOffer(slot, entry, RandomTokens.next(), OfferStatus.PENDING,
                     now.plus(SlotService.OFFER_VALIDITY), now));
@@ -58,7 +65,14 @@ class OfferCreator {
                 continue;
             }
             List<OfferNotification> messages =
-                    OfferNotification.forOffer(offer, links.claimUrl(offer.getToken()));
+                    OfferNotification.forOffer(offer, links.claimUrl(offer.getToken()),
+                            links.unsubscribeUrl(entry.getUnsubscribeToken()),
+                            links.oneClickUnsubscribeUrl(entry.getUnsubscribeToken()));
+            if (sms.get(entry.getId()) != ChannelConsentStatus.OK) {
+                messages = messages.stream()
+                        .filter(message -> message.channel() != OfferNotification.Channel.SMS)
+                        .toList();
+            }
             if (messages.isEmpty()) {
                 log.warn("Offre {} : aucune coordonnée pour le canal {}", offer.getId(), entry.getNotifyChannel());
             }

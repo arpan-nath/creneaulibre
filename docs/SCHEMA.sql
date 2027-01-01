@@ -54,6 +54,12 @@ CREATE TABLE services (
   CONSTRAINT fk_services_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
 );
 
+-- Consent and opt-out per channel (V8). An opt-out is about a contact, not only about its entry:
+--   sms_opted_out_at: global. All the clinics share one Twilio number, so a STOP is written on the entries of the phone
+--     number in all of them, including entries added later.
+--   sms_opt_out_hidden: internal. TRUE when the SMS opt-out is not attributed to the clinic of the entry, which then
+--     sees UNAVAILABLE; FALSE, with sms_opted_out_at, means OPTED_OUT. Never returned by the API.
+--   email_unsubscribed_at: per clinic. Only written on, and only checked among, the entries of the clinic of the link.
 CREATE TABLE waitlist_entries (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   clinic_id BIGINT NOT NULL,
@@ -64,10 +70,23 @@ CREATE TABLE waitlist_entries (
   notify_channel ENUM('EMAIL', 'SMS', 'BOTH') NOT NULL DEFAULT 'EMAIL',
   status ENUM('WAITING', 'NOTIFIED', 'CLAIMED', 'CANCELLED') NOT NULL DEFAULT 'WAITING',
   consent_given_at DATETIME NULL,
+  sms_consent_at DATETIME NULL,
+  email_consent_at DATETIME NULL,
+  consent_source VARCHAR(32) NULL, -- PATIENT_FORM or CLINIC_ATTESTED
+  consent_text_version VARCHAR(32) NULL,
+  consent_recorded_by_user_id BIGINT NULL,
+  sms_opted_out_at DATETIME NULL,
+  email_unsubscribed_at DATETIME NULL,
+  sms_opt_out_hidden BOOLEAN NOT NULL DEFAULT FALSE,
+  unsubscribe_token VARCHAR(64) NOT NULL UNIQUE, -- link of the emails, for the clinic of this entry
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_waitlist_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
   CONSTRAINT fk_waitlist_service FOREIGN KEY (service_id) REFERENCES services(id) ON DELETE CASCADE,
-  INDEX idx_waitlist_match (clinic_id, service_id, status, created_at)
+  CONSTRAINT fk_waitlist_consent_user FOREIGN KEY (consent_recorded_by_user_id) REFERENCES users(id) ON DELETE SET NULL,
+  INDEX idx_waitlist_match (clinic_id, service_id, status, created_at),
+  -- Opted-out contacts, looked up before each message
+  INDEX idx_waitlist_sms_opt_out (sms_opted_out_at, patient_phone),
+  INDEX idx_waitlist_email_opt_out (email_unsubscribed_at, patient_email)
 );
 
 CREATE TABLE slots (
@@ -128,4 +147,14 @@ CREATE TABLE audit_logs (
 CREATE TABLE demo_session_daily (
   `day` DATE PRIMARY KEY,
   sessions INT NOT NULL DEFAULT 0
+);
+
+-- SMS messages handed to a provider, to know which clinic sent the last one before a STOP. The id gives the order,
+-- even when two messages have the same time. No phone number of its own: the entry holds it.
+CREATE TABLE sms_dispatches (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  waitlist_entry_id BIGINT NOT NULL,
+  sent_at DATETIME NOT NULL,
+  CONSTRAINT fk_sms_dispatches_entry FOREIGN KEY (waitlist_entry_id) REFERENCES waitlist_entries(id) ON DELETE CASCADE,
+  INDEX idx_sms_dispatches_entry (waitlist_entry_id)
 );

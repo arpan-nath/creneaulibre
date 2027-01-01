@@ -1,8 +1,10 @@
 package com.creneaulibre.backend.notification;
 
+import com.creneaulibre.backend.domain.ConsentTexts;
 import com.creneaulibre.backend.notification.NotificationProperties.Resend;
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -10,7 +12,8 @@ import org.springframework.web.util.UriComponentsBuilder;
 /** Courriels par l'API de Resend. */
 class ResendEmailNotificationSender implements NotificationSender {
 
-    private record Email(String from, List<String> to, String subject, String text) {
+    private record Email(
+            String from, List<String> to, String subject, String text, Map<String, String> headers) {
     }
 
     private final RestClient client;
@@ -27,22 +30,18 @@ class ResendEmailNotificationSender implements NotificationSender {
 
     @Override
     public void send(OfferNotification notification) {
-        // Un objet de courriel tient sur une ligne, contrairement à un nom de clinique saisi librement.
-        String subject = "Un créneau s'est libéré – %s".formatted(notification.clinicName()).replaceAll("\\s+", " ");
-        String text = """
-                Bonjour %s,
-
-                Un créneau s'est libéré à %s pour « %s ».
-                Premier arrivé, premier servi. Pour le réserver :
-
-                %s
-                """.formatted(notification.patientName(), notification.clinicName(), notification.serviceName(),
-                notification.claimUrl());
+        String subject = ConsentTexts.offerEmailSubject(notification.clinicName());
+        String text = ConsentTexts.offerEmail(notification.patientName(), notification.clinicName(),
+                notification.serviceName(), notification.claimUrl(), notification.unsubscribeUrl());
+        // One-click unsubscription from mail software (RFC 8058).
+        Map<String, String> unsubscribe = Map.of(
+                "List-Unsubscribe", "<" + notification.oneClickUnsubscribeUrl() + ">",
+                "List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
         NotificationHttp.send(client.post()
                 .uri(url)
                 .headers(headers -> headers.setBearerAuth(apiKey))
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(new Email(from, List.of(notification.recipient()), subject, text)),
+                .body(new Email(from, List.of(notification.recipient()), subject, text, unsubscribe)),
                 notification.channel(), "Resend");
     }
 }

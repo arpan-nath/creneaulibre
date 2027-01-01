@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.notification;
 
+import com.creneaulibre.backend.consent.ContactOptOuts;
 import com.creneaulibre.backend.notification.NotificationProperties.Resend;
 import com.creneaulibre.backend.notification.NotificationProperties.Twilio;
 import java.net.URI;
@@ -34,10 +35,13 @@ class NotificationConfig {
      *
      * <p>Une configuration partielle d'un fournisseur est refusée hors dev et test, même si le webhook couvre le
      * canal ; en dev et en test, le fournisseur est ignoré avec un avertissement. Une URL invalide est refusée partout.
+     *
+     * <p>Only for {@link ConsentGatedNotificationSender}: injected anywhere else, it would send without any consent.
      */
     @Bean
     NotificationSender notificationSender(
-            RestClient.Builder builder, Environment environment, NotificationProperties properties) {
+            RestClient.Builder builder, Environment environment, NotificationProperties properties,
+            ContactOptOuts optOuts) {
         boolean devOrTest = Arrays.stream(environment.getActiveProfiles())
                 .anyMatch(profile -> profile.equals("dev") || profile.equals("test"));
         Supplier<RestClient> client = () ->
@@ -57,7 +61,7 @@ class NotificationConfig {
         Twilio twilio = properties.twilio();
         if (!twilio.isAbsent() && isComplete("Twilio", twilio.missingVariables(), devOrTest)) {
             sms = new TwilioSmsNotificationSender(
-                    client.get(), parseUrl("TWILIO_BASE_URL", twilio.baseUrl(), devOrTest), twilio);
+                    client.get(), parseUrl("TWILIO_BASE_URL", twilio.baseUrl(), devOrTest), twilio, optOuts);
         }
         NotificationSender email = fallback;
         Resend resend = properties.resend();

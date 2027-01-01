@@ -1,7 +1,12 @@
 package com.creneaulibre.backend.service;
 
+import com.creneaulibre.backend.consent.ContactOptOuts;
 import com.creneaulibre.backend.domain.Clinic;
+import com.creneaulibre.backend.domain.ConsentSource;
+import com.creneaulibre.backend.domain.ConsentTexts;
+import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.domain.ContactNormalizer;
+import com.creneaulibre.backend.domain.NotifyChannel;
 import com.creneaulibre.backend.domain.WaitlistEntry;
 import com.creneaulibre.backend.dto.JoinWaitlistRequest;
 import com.creneaulibre.backend.dto.JoinWaitlistResponse;
@@ -23,13 +28,15 @@ public class PublicWaitlistService {
     private final ClinicRepository clinics;
     private final ServiceRepository services;
     private final WaitlistEntryRepository entries;
+    private final ContactOptOuts optOuts;
     private final Clock clock;
 
     public PublicWaitlistService(ClinicRepository clinics, ServiceRepository services,
-            WaitlistEntryRepository entries, Clock clock) {
+            WaitlistEntryRepository entries, ContactOptOuts optOuts, Clock clock) {
         this.clinics = clinics;
         this.services = services;
         this.entries = entries;
+        this.optOuts = optOuts;
         this.clock = clock;
     }
 
@@ -46,6 +53,7 @@ public class PublicWaitlistService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public JoinWaitlistResponse join(String slug, JoinWaitlistRequest request) {
+        ContactValidation.requireValid(request.patientEmail(), request.patientPhone());
         Clinic clinic = findClinic(slug);
         var service = services.findByIdAndClinicIdForUpdate(request.serviceId(), clinic.getId())
                 .orElseThrow(() -> ApiException.notFound("Service introuvable."));
@@ -61,10 +69,23 @@ public class PublicWaitlistService {
         }
         Instant now = clock.instant();
         WaitlistEntry entry = new WaitlistEntry(
-                clinic, service, request.patientName(), email, phone, request.notifyChannel(), now);
-        // Validation has already refused requests without consent.
-        entry.recordConsent(now);
+                clinic, service, request.patientName(), email, phone, request.notifyChannel(), now,
+                RandomTokens.next());
+        // Validation has already refused requests without consent, which only covers the chosen channels.
+        if (request.notifyChannel() != NotifyChannel.EMAIL) {
+            recordConsent(entry, ContactChannel.SMS, now);
+        }
+        if (request.notifyChannel() != NotifyChannel.SMS) {
+            recordConsent(entry, ContactChannel.EMAIL, now);
+        }
+        // Anyone can type the contact of somebody else: this form never cancels an opt-out. Those of the other clinics
+        // are not copied, but still block the SMS.
+        optOuts.applyTo(entry, now);
         return JoinWaitlistResponse.from(entries.save(entry));
+    }
+
+    private static void recordConsent(WaitlistEntry entry, ContactChannel channel, Instant now) {
+        entry.recordConsent(channel, ConsentSource.PATIENT_FORM, ConsentTexts.CURRENT_VERSION, null, now);
     }
 
     private Clinic findClinic(String slug) {

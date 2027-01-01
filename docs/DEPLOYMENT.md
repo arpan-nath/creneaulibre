@@ -47,6 +47,7 @@ JWT_EXPIRATION=24h
 # Custom domain origins
 CORS_ALLOWED_ORIGINS=https://creneaulibre.ca
 APP_PUBLIC_BASE_URL=https://creneaulibre.ca
+# Required with the prod profile: an https:// URL of the API; the application refuses to start otherwise.
 APP_API_PUBLIC_BASE_URL=https://api.creneaulibre.ca
 
 # Notifications (outside dev/test, configure Twilio + Resend OR an https:// NOTIFICATION_WEBHOOK_URL)
@@ -55,6 +56,8 @@ APP_API_PUBLIC_BASE_URL=https://api.creneaulibre.ca
 TWILIO_ACCOUNT_SID=<AC...>
 TWILIO_AUTH_TOKEN=<your-twilio-auth-token>
 TWILIO_FROM_NUMBER=<+1514xxxxxxx>
+# Optional: only if the webhook configured in Twilio is not $APP_API_PUBLIC_BASE_URL/api/webhooks/twilio/sms
+# TWILIO_SMS_WEBHOOK_URL=https://api.creneaulibre.ca/api/webhooks/twilio/sms
 RESEND_API_KEY=<re_...>
 RESEND_FROM_EMAIL=CréneauLibre <offres@creneaulibre.ca>
 
@@ -99,6 +102,9 @@ In Cloudflare → `creneaulibre.ca` → **DNS** → **Records**, add the two `CN
 ## 4. Connect Twilio, Resend & Stripe
 
 1. **Twilio (SMS)**: Buy a Canadian SMS-capable number (`+1 514...` or `+1 438...`) and set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` on the backend service.
+   - In the Twilio Console, open the number (or its Messaging Service) and set "A message comes in" to **Webhook**, `https://api.creneaulibre.ca/api/webhooks/twilio/sms`, **HTTP POST**. Without it, the STOP replies are only learned from Twilio when it refuses the next message.
+   - Recommended: enable **Advanced Opt-Out** on a Messaging Service and add `ARRET` to its French opt-out keywords, so that these patients also get a confirmation.
+   - The webhook is refused with `403 INVALID_SIGNATURE` unless `TWILIO_AUTH_TOKEN` is the one of the account that owns the number, and `APP_API_PUBLIC_BASE_URL` (or `TWILIO_SMS_WEBHOOK_URL`) matches the configured URL exactly.
 2. **Resend (Email)**: Add `creneaulibre.ca` in Resend → **Domains**, paste the DKIM/SPF DNS records into Cloudflare, verify the domain, and set `RESEND_API_KEY` + `RESEND_FROM_EMAIL`.
 3. **Stripe (Subscriptions)**:
    - Create two recurring CAD monthly prices in Stripe: **Solo ($29 CAD/mo)** and **Clinic ($49 CAD/mo)**, and paste their `price_...` IDs into `STRIPE_PRICE_ID_SOLO` and `STRIPE_PRICE_ID_CLINIC`.
@@ -116,3 +122,21 @@ In Cloudflare → `creneaulibre.ca` → **DNS** → **Records**, add the two `CN
 1. Visit `https://api.creneaulibre.ca/api/health` → expect `{"status":"ok"}`.
 2. Visit `https://creneaulibre.ca/login`, register a clinic, reload `/dashboard` (verifies `HttpOnly; Secure; SameSite=Lax` cookie across `creneaulibre.ca` ↔ `api.creneaulibre.ca`).
 3. Open your public waitlist link (`https://creneaulibre.ca/waitlist/<your-slug>`) on your phone, join with your own phone/email, cancel a test slot in `/dashboard`, and verify the SMS/email arrives and claims the slot cleanly.
+4. Reply `STOP` to the SMS: the entry must show the SMS channel as unsubscribed in `/dashboard`. Reply `START` to undo it.
+5. Open the unsubscribe link of the email and confirm: the entry must show the email channel as unsubscribed. Use a test address, since this cannot be undone from the application.
+
+> After the migration `V8`, the patients that a clinic added earlier are **not notified** until the clinic confirms their consent in `/dashboard` (see `docs/decisions.md`). Warn the clinics before deploying.
+
+---
+
+## 6. Migration `V8`: Consent and Opt-Out
+
+Planned merge order: **#16** (judgment skills and CI guards), then **#17** (consent and opt-out, migration `V8`), then **#15** (consent frontend).
+
+This procedure requires Arpan's approval. Nothing in it is executed by the pull request itself.
+
+1. **Rehearsal on a MySQL 8 copy with fictitious data.** Create a disposable MySQL 8.0 database, apply `V1`–`V7`, and add fictitious entries: public self-signups with `consent_given_at`, clinic-added entries without consent, `EMAIL`/`SMS`/`BOTH` channels, and earlier offers. Apply `V8__consent_and_opt_out.sql` with Flyway. Check that every entry has a unique, non-null `unsubscribe_token`; public entries kept their consent (`PATIENT_FORM`, `v1-legacy`); clinic-added entries have no consent until attested; `sms_dispatches` contains the earlier SMS offers of real clinics only.
+2. **Backup and notice to clinics.** Take a full MySQL snapshot or backup of production. Tell the clinics that patients they added earlier without recorded consent will not be notified until they attest that consent.
+3. **Deployment without overlapping instances.** Confirm that the production `APP_API_PUBLIC_BASE_URL` is an `https://` URL, because the new version refuses to start otherwise. Stop all old backend instances before starting the new one, so that no old instance runs during or after the migration: an old instance would write entries without the new consent data. Then start the new backend, which runs `V8` at startup.
+4. **Verification.** Check that `flyway_schema_history` has version `8` with `success = 1`, that `GET /api/health` returns `200`, and that the logs show no startup error. Run `SELECT COUNT(*) FROM waitlist_entries WHERE unsubscribe_token IS NULL;` (expected: `0`) and compare `SELECT COUNT(*), COUNT(DISTINCT unsubscribe_token) FROM waitlist_entries;` (both values must be equal). Check the waitlist statuses with fictitious or internal data, without sending real messages unless approved. Configure the Twilio inbound webhook only after approval.
+5. **Rollback.** MySQL DDL cannot be rolled back as a whole; do not drop columns while the service is running. Stop the new backend. If the service was not yet reopened and no new data was written, restore the snapshot from step 2 and deploy the previous backend. If new data was written, first save the current database: restoring the snapshot loses every change since then, including opt-outs, which must be reapplied before any message is sent. Prefer fixing forward in that case.

@@ -1,5 +1,7 @@
 package com.creneaulibre.backend.dto;
 
+import com.creneaulibre.backend.domain.ChannelConsentStatus;
+import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.domain.NotifyChannel;
 import com.creneaulibre.backend.domain.WaitlistEntry;
 import com.creneaulibre.backend.domain.WaitlistStatus;
@@ -15,9 +17,16 @@ public record WaitlistEntryDto(
         NotifyChannel notifyChannel,
         WaitlistStatus status,
         Instant consentGivenAt,
+        ChannelConsentStatus smsStatus,
+        ChannelConsentStatus emailStatus,
         Instant createdAt) {
 
     public static WaitlistEntryDto from(WaitlistEntry entry) {
+        return from(entry, entry.consentStatus(ContactChannel.SMS));
+    }
+
+    /** @param smsStatus the status that the clinic may see, computed over all the entries of the phone number */
+    public static WaitlistEntryDto from(WaitlistEntry entry, ChannelConsentStatus smsStatus) {
         return new WaitlistEntryDto(
                 entry.getId(),
                 entry.getClinic().getId(),
@@ -28,6 +37,8 @@ public record WaitlistEntryDto(
                 entry.getNotifyChannel(),
                 entry.getStatus(),
                 entry.getConsentGivenAt(),
+                smsStatus,
+                entry.consentStatus(ContactChannel.EMAIL),
                 entry.getCreatedAt());
     }
 }

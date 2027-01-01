@@ -103,6 +103,8 @@ class DemoApiTest extends ApiTestSupport {
         assertThat(entries).filteredOn(entry -> entry.get("status").asText().equals("CLAIMED")).hasSize(3);
         assertThat(entries).hasSize(8).allSatisfy(entry -> {
             assertThat(Instant.parse(entry.get("consentGivenAt").asText())).isBeforeOrEqualTo(NOW);
+            assertThat(entry.get("emailStatus").asText()).isEqualTo("OK");
+            assertThat(entry.get("smsStatus").asText()).isEqualTo("NOT_PROVIDED");
             assertThat(entry.get("patientEmail").asText()).endsWith(".example");
             assertThat(serviceIds).contains(entry.get("serviceId").asLong());
         });

@@ -1,16 +1,20 @@
 package com.creneaulibre.backend.notification;
 
-import com.creneaulibre.backend.domain.NotifyChannel;
+import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.WaitlistEntry;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Message à envoyer à un patient sur un canal ; c'est aussi le corps JSON envoyé au webhook.
  *
  * @param recipient courriel ou numéro de téléphone, selon le canal
+ * @param waitlistEntryId whose consent is checked again right before sending
+ * @param unsubscribeUrl page for the patient; null for an SMS, which is stopped by a reply
+ * @param oneClickUnsubscribeUrl for mail software (RFC 8058); null for an SMS
  */
 public record OfferNotification(
         Channel channel,
@@ -20,33 +24,53 @@ public record OfferNotification(
         String clinicName,
         String serviceName,
         Instant startsAt,
-        Instant expiresAt) {
+        Instant expiresAt,
+        Long waitlistEntryId,
+        String unsubscribeUrl,
+        String oneClickUnsubscribeUrl) {
 
     public enum Channel {
-        EMAIL, SMS
+        EMAIL(ContactChannel.EMAIL), SMS(ContactChannel.SMS);
+
+        private final ContactChannel contact;
+
+        Channel(ContactChannel contact) {
+            this.contact = contact;
+        }
+
+        ContactChannel contact() {
+            return contact;
+        }
     }
 
-    /** Un message par canal choisi dont la coordonnée est connue ; à appeler dans la transaction. */
-    public static List<OfferNotification> forOffer(SlotOffer offer, String claimUrl) {
-        WaitlistEntry entry = offer.getWaitlistEntry();
-        NotifyChannel chosen = entry.getNotifyChannel();
-        List<OfferNotification> notifications = new ArrayList<>();
-        if (chosen != NotifyChannel.SMS && hasText(entry.getPatientEmail())) {
-            notifications.add(of(Channel.EMAIL, entry.getPatientEmail(), offer, claimUrl));
+    /** No email can be built without a way to unsubscribe. */
+    public OfferNotification {
+        if (channel == Channel.EMAIL) {
+            Objects.requireNonNull(unsubscribeUrl, "unsubscribeUrl");
+            Objects.requireNonNull(oneClickUnsubscribeUrl, "oneClickUnsubscribeUrl");
         }
-        if (chosen != NotifyChannel.EMAIL && hasText(entry.getPatientPhone())) {
-            notifications.add(of(Channel.SMS, entry.getPatientPhone(), offer, claimUrl));
+    }
+
+    /** One message per chosen channel on which the patient can be notified; to be called in the transaction. */
+    public static List<OfferNotification> forOffer(
+            SlotOffer offer, String claimUrl, String unsubscribeUrl, String oneClickUnsubscribeUrl) {
+        WaitlistEntry entry = offer.getWaitlistEntry();
+        List<OfferNotification> notifications = new ArrayList<>();
+        if (entry.isNotifiableBy(ContactChannel.EMAIL)) {
+            notifications.add(of(Channel.EMAIL, offer, claimUrl, unsubscribeUrl, oneClickUnsubscribeUrl));
+        }
+        if (entry.isNotifiableBy(ContactChannel.SMS)) {
+            notifications.add(of(Channel.SMS, offer, claimUrl, null, null));
         }
         return notifications;
     }
 
-    private static OfferNotification of(Channel channel, String recipient, SlotOffer offer, String claimUrl) {
-        return new OfferNotification(channel, recipient, claimUrl, offer.getWaitlistEntry().getPatientName(),
+    private static OfferNotification of(Channel channel, SlotOffer offer, String claimUrl, String unsubscribeUrl,
+            String oneClickUnsubscribeUrl) {
+        WaitlistEntry entry = offer.getWaitlistEntry();
+        return new OfferNotification(channel, entry.contact(channel.contact()), claimUrl, entry.getPatientName(),
                 offer.getSlot().getClinic().getName(), offer.getSlot().getService().getName(),
-                offer.getSlot().getStartsAt(), offer.getExpiresAt());
-    }
-
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
+                offer.getSlot().getStartsAt(), offer.getExpiresAt(), entry.getId(), unsubscribeUrl,
+                oneClickUnsubscribeUrl);
     }
 }
