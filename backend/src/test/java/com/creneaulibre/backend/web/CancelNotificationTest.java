@@ -157,10 +157,10 @@ class CancelNotificationTest extends ApiTestSupport {
 
     /**
      * Spring stops the Error after the commit, and logs it: with its message, and with the whole event, were it not for
-     * FrameworkExceptionFilter. The cancellation is committed, so the response stays a success.
+     * FrameworkExceptionFilter. It also shuts the application down (NotificationExecutorTest). The cancellation is committed, so the response stays a success.
      */
     @Test
-    void anErrorOfTheExecutorIsLoggedOnceWithoutAnyPatientData(CapturedOutput output) throws Exception {
+    void anErrorOfTheExecutorIsLoggedWithoutAnyPatientData(CapturedOutput output) throws Exception {
         addPatient("Marie", "\"marie@example.com\"", null, "EMAIL");
         delegate = task -> {
             throw new OutOfMemoryError("Refused: Marie, marie@example.com");
@@ -173,7 +173,8 @@ class CancelNotificationTest extends ApiTestSupport {
         assertThat(output).contains("TransactionSynchronization.afterCompletion threw exception",
                         "Caused by: java.lang.OutOfMemoryError", "\tat ", "OfferNotificationListener.onOffersCreated")
                 .doesNotContain("Marie", "marie@example.com", tokenOf("Marie"));
-        assertThat(StringUtils.countOccurrencesOf(output.getAll(), "java.lang.OutOfMemoryError")).isEqualTo(1);
+        // Once by FatalErrorShutdown, then once by Spring.
+        assertThat(StringUtils.countOccurrencesOf(output.getAll(), "java.lang.OutOfMemoryError")).isEqualTo(2);
         assertThat(output.getErr()).isEqualTo(errorStream);
     }
 

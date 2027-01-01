@@ -21,7 +21,7 @@ import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.util.StringUtils;
 
-/** An Error in a scheduled task. For the exceptions, which do not stop the task, see NoPatientPiiInLogsGuardTest. */
+/** An Error in a scheduled task; it also shuts the application down (FatalErrorShutdownTest). For the exceptions, which do not stop the task, see NoPatientPiiInLogsGuardTest. */
 @ExtendWith(OutputCaptureExtension.class)
 class ScheduledTaskErrorTest {
 
@@ -40,7 +40,8 @@ class ScheduledTaskErrorTest {
 
         new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(TaskSchedulingAutoConfiguration.class))
-                .withUserConfiguration(Scheduling.class, ScheduledTaskErrorConfig.class)
+                .withBean(ApplicationExit.class, () -> new RecordingExit(false))
+                .withUserConfiguration(Scheduling.class, FatalErrorShutdown.class, ScheduledTaskErrorConfig.class)
                 .withPropertyValues("spring.threads.virtual.enabled=" + virtualThreads)
                 .run(context -> {
                     ScheduledFuture<?> task = context.getBean(TaskScheduler.class).scheduleWithFixedDelay(() -> {

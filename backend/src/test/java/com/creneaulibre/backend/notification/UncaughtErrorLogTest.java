@@ -3,6 +3,7 @@ package com.creneaulibre.backend.notification;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.creneaulibre.backend.IntegrationTest;
+import com.creneaulibre.backend.config.FatalErrorShutdown;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import java.time.Duration;
 import java.time.Instant;
@@ -24,7 +25,8 @@ import org.springframework.util.StringUtils;
 
 /**
  * The default handler of the JVM, as the application installs it (UncaughtErrorConfig). Without it, the JVM prints the
- * error with its message on the standard error stream. Only the thread that throws dies, not the JVM of the tests.
+ * error with its message on the standard error stream. It also shuts
+ * the application down (SendingErrorShutdownTest); here the exit is a fake, so only the thread that throws dies.
  */
 @IntegrationTest
 @ExtendWith(OutputCaptureExtension.class)
@@ -39,6 +41,9 @@ class UncaughtErrorLogTest {
     /** The one of the application, with its real threads. */
     @Autowired
     private ThreadPoolTaskExecutor notificationExecutor;
+
+    @Autowired
+    private FatalErrorShutdown fatalErrors;
 
     /** Any thread, whoever creates it. */
     @ParameterizedTest
@@ -67,7 +72,7 @@ class UncaughtErrorLogTest {
                 throw patientError();
             }
             sent.countDown();
-        }, notificationExecutor);
+        }, notificationExecutor, fatalErrors);
 
         listener.onOffersCreated(new OffersCreatedEvent(List.of(NOTIFICATION, NOTIFICATION)));
 

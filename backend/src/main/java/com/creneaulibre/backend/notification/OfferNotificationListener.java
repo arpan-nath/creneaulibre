@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.notification;
 
+import com.creneaulibre.backend.config.FatalErrorShutdown;
 import com.creneaulibre.backend.config.StackTraces;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,21 +18,22 @@ class OfferNotificationListener {
 
     private final NotificationSender sender;
     private final TaskExecutor executor;
+    private final FatalErrorShutdown fatalErrors;
 
     OfferNotificationListener(NotificationSender sender,
-            @Qualifier("notificationExecutor") TaskExecutor executor) {
+            @Qualifier("notificationExecutor") TaskExecutor executor, FatalErrorShutdown fatalErrors) {
         this.sender = sender;
         this.executor = executor;
+        this.fatalErrors = fatalErrors;
     }
 
     /**
      * Jamais appelé en cas de rollback. À ce stade la connexion à la base n'est pas encore rendue et la réponse HTTP
      * attend : l'envoi, potentiellement lent, est donc confié à un autre fil.
      *
-     * <p>An Exception is logged and does not stop the other notifications. An Error is never caught here, since the JVM
-     * may be in an inconsistent state: it is logged once, without its message, by what stops it. In a thread of the
-     * executor, that is UncaughtErrorConfig. Here, it is Spring, after the commit (FrameworkExceptionFilter), and the
-     * next notifications are not submitted.
+     * <p>An Exception is logged and does not stop the other notifications. An Error shuts the application down. In a
+     * thread of the executor, UncaughtErrorConfig does it. Here, it has to be done before throwing the Error again, since
+     * Spring stops it after the commit: it only logs it (FrameworkExceptionFilter). The next ones are not submitted.
      */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     void onOffersCreated(OffersCreatedEvent event) {
@@ -43,6 +45,9 @@ class OfferNotificationListener {
                 log.error("Envoi {} rejeté : file des notifications pleine ou arrêt en cours", notification.channel());
             } catch (Exception e) {
                 log.error("Envoi {} abandonné{}", notification.channel(), StackTraces.withoutMessages(e));
+            } catch (Error e) {
+                fatalErrors.shutDown("Notification " + notification.channel() + " not submitted", e);
+                throw e;
             }
         }
     }

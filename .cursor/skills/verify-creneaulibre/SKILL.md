@@ -73,8 +73,10 @@ GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31.
 - `SqlErrorLogTest`: `SqlExceptionHelper` logs the message of the database, or no longer logs the error. After an upgrade of Hibernate, check that it still logs a DEBUG event with the exception, which is where `SqlErrorMessageFilter` reads the type.
 - `HikariExceptionLogTest`: `FrameworkExceptionFilter` is not registered in `logback-spring.xml`, or HikariCP logs its exceptions differently. Never fix it by turning the logger off.
 - `NotificationExecutorTest`, `ScheduledTaskErrorTest`: an `Error` is swallowed. Let it through; never catch `Throwable` to make the test pass.
+- `FatalErrorShutdownTest`, `SendingErrorShutdownTest`, `FatalErrorInRequestTest`: an `Error` no longer shuts the application down, does it several times, or hangs; or an exception shuts it down. Look at `FatalErrorShutdown` and at its callers.
+- `TestJvmExitGuardTest`: a test could end its own JVM, or the real application would not exit. A context that does not start because `ApplicationExit` is missing needs the fake: `@Import(RecordingExit.Config.class)`, already in `@IntegrationTest`. Never use `SystemExit` in a test.
 - `UncaughtErrorLogTest`: the default handler of `UncaughtErrorConfig` is not installed, or an `Error` is logged twice or with its message.
-- `CancelNotificationTest#anErrorOfTheExecutorIsLoggedOnceWithoutAnyPatientData`: `FrameworkExceptionFilter` no longer covers the transaction callbacks of Spring. After an upgrade of Spring, check the name of that logger.
+- `CancelNotificationTest#anErrorOfTheExecutorIsLoggedWithoutAnyPatientData`: `FrameworkExceptionFilter` no longer covers the transaction callbacks of Spring. After an upgrade of Spring, check the name of that logger.
 - `SlowQueryLogTest`: the slow query log of Hibernate can be enabled again. Look at `SlowQueryLogConfig`.
 - `FrameworkLogLevelFloorTest`: `logback-spring.xml` is not loaded, writes elsewhere than to the console, or no longer stops the DEBUG and TRACE events of the frameworks. Fix the configuration or `FrameworkLogLevelFloorFilter`.
 
@@ -91,16 +93,23 @@ At DEBUG and TRACE, frameworks log patient data (bound SQL values, request bodie
 The message of an exception can quote patient data (`Duplicate entry '...'`). The first three protections are tested by `NoPatientPiiInLogsGuardTest`, the others by the test that they name:
 
 - **Application code**: log `StackTraces.withoutMessages(e)`, never `e` nor `e.getMessage()`. It keeps the types and the frames of the causes and of the suppressed exceptions, at any depth (`StackTracesTest`).
-- **Scheduled tasks**: `ScheduledTaskErrorConfig` replaces the error handler of the scheduler of Spring Boot, for all the `@Scheduled` methods, including new ones. After an exception, the task runs again; an `Error` is logged, then thrown again, and the task does not run again until the application restarts (`ScheduledTaskErrorTest`). A `TaskScheduler` bean declared by hand would bypass it.
+- **Scheduled tasks**: `ScheduledTaskErrorConfig` replaces the error handler of the scheduler of Spring Boot, for all the `@Scheduled` methods, including new ones. After an exception, the task runs again; an `Error` is logged, then thrown again, and the application shuts down (`ScheduledTaskErrorTest`, `FatalErrorShutdownTest`). A `TaskScheduler` bean declared by hand would bypass it.
 - **SQL errors of Hibernate**: `SqlErrorMessageFilter`, a TurboFilter on `org.hibernate.engine.jdbc.spi.SqlExceptionHelper`, denies the message of the database and logs `SQL Error: 1062, SQLState: 23000, type: java.sql.SQLIntegrityConstraintViolationException` instead, at ERROR. It holds whatever level is set on that logger, and must stay before `FrameworkLogLevelFloorFilter` in `logback-spring.xml`. Only `OFF` silences the errors: do not use it. An exception given as an argument, or without any message, is denied (`SqlErrorLogTest`).
 - **HikariCP**: it logs the full `SQLException` at WARN when a connection breaks during a query. `FrameworkExceptionFilter`, a TurboFilter on `com.zaxxer.hikari`, logs the same event with `StackTraces.withoutMessages` instead (`HikariExceptionLogTest`).
 - **Slow queries**: `hibernate.log_slow_query` logs the SQL with its values at INFO. `SlowQueryLogConfig` forces it to 0 (disabled), over any property or environment variable (`SlowQueryLogTest`). To look for slow queries, use the tools of the database.
-- **An `Error` is never swallowed**: the JVM may be in an inconsistent state. Catch `Exception`, never `Throwable`, and do not log an `Error` before letting it through: it is logged once, without its message, where it stops.
+- **An `Error` is never swallowed**: the JVM may be in an inconsistent state. Catch `Exception`, never `Throwable`, and let an `Error` through. Where it stops, `FatalErrorShutdown` logs it without its message and shuts the application down.
   - **In any thread**, including those of the notification executor: `UncaughtErrorConfig` installs the default handler of the JVM at startup. Without it, the JVM prints the message on the standard error stream, outside Logback (`UncaughtErrorLogTest`, `NotificationExecutorTest`). A thread or an executor with its own handler would bypass it.
-  - **When a notification is submitted**, after the commit: Spring stops the `Error` and logs it, in a message that quotes the whole event. `FrameworkExceptionFilter` also covers that logger, `TransactionSynchronizationUtils` (`CancelNotificationTest`).
-  - **In a scheduled task**: the `Error` ends in a `Future` that nobody reads, so `ScheduledTaskErrorConfig` logs it (see above).
+  - **When a notification is submitted**, after the commit: Spring stops the `Error` and logs it, in a message that quotes the whole event. `OfferNotificationListener` therefore starts the shutdown, then throws the `Error` again: it is logged twice. `FrameworkExceptionFilter` also covers that logger, `TransactionSynchronizationUtils` (`CancelNotificationTest`).
+  - **In a scheduled task**: the `Error` ends in a `Future` that nobody reads, so `ScheduledTaskErrorConfig` handles it (see above).
+  - **In a request**: Spring MVC wraps the `Error` of a controller, and `GlobalExceptionHandler` answers 500, then shuts the application down (`FatalErrorInRequestTest`).
 
-Not covered:
+## Shutdown after an Error
+
+`FatalErrorShutdown` closes the context, then ends the JVM with code 1, once, from its own thread. After 30 seconds, it halts the JVM. Railway then restarts the application, but **makes 5 attempts only** (`restartPolicyMaxRetries` in `backend/railway.json`): beyond that, the service stays stopped until someone restarts it. An alert on the service stopping belongs to Loops 2-3 (no silent failure) and does not exist today.
+
+The tests use `RecordingExit`, which records the calls. Nothing in the suite runs the real `System.exit` or `Runtime.halt`.
+
+Not covered by the protections against messages, by the shutdown, or by both:
 
 - the other loggers that log an exception themselves, such as Spring when a rollback fails or Tomcat when a filter throws;
 - the few events where HikariCP quotes `getMessage()` as text, when it opens, validates or configures a connection (`Failed to validate connection`, `Default transaction isolation level detection failed`...): no statement of the application is running then;

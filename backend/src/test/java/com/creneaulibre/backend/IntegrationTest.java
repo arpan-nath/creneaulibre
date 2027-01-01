@@ -1,5 +1,6 @@
 package com.creneaulibre.backend;
 
+import com.creneaulibre.backend.config.RecordingExit;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -15,6 +16,6 @@ import org.springframework.test.context.ActiveProfiles;
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Import({FixedClockConfig.class, TestData.class})
+@Import({FixedClockConfig.class, RecordingExit.Config.class, TestData.class})
 public @interface IntegrationTest {
 }

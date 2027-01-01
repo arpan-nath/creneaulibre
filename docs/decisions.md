@@ -100,9 +100,29 @@ One entry per choice settled by empirical research. Keep it short.
   - In a scheduled task, `ScheduledTaskErrorConfig` logs it, then throws it again. The executor keeps it in a `Future`, so no other handler sees it.
 - Why B: there is no state to maintain, and the JVM can throw the same `OutOfMemoryError` instance several times, so a mark on it could hide a later one. The channel (SMS, email) is no longer in the log, but the stack trace shows which sender failed.
 - Consequences, accepted with the rule:
-  - A scheduled task that throws an `Error` does not run again until the application restarts, while the rest of the application goes on. For the expiration task, the offers are no longer expired by it and the next waves are no longer sent.
+  - The application shuts down after any of these `Error`s: see the next entry.
   - When the submission fails, the next notifications of the same cancellation are not sent, although their offers exist.
 - Limits:
   - An `Error` in a request does not go up to the thread: Spring stops it after the commit, and `GlobalExceptionHandler` answers 500 otherwise. Both log it without its message.
-  - The JVM itself is not stopped. The others are listed in `verify-creneaulibre`.
-- Proof: `NotificationExecutorTest`, `UncaughtErrorLogTest`, `ScheduledTaskErrorTest`, `CancelNotificationTest#anErrorOfTheExecutorIsLoggedOnceWithoutAnyPatientData`, on H2 and on MySQL 8.4.6.
+  - The others are listed in `verify-creneaulibre`.
+- Proof: `NotificationExecutorTest`, `UncaughtErrorLogTest`, `ScheduledTaskErrorTest`, `CancelNotificationTest#anErrorOfTheExecutorIsLoggedWithoutAnyPatientData`, on H2 and on MySQL 8.4.6.
+
+## 2026-12-31 — An Error shuts the application down
+
+- Question: once an `Error` is logged, should the application go on? A scheduled task that threw one no longer ran, while the rest went on: nothing expired the offers any more, and nobody was told.
+- Options: A / go on without that task. B / shut down, and let Railway restart the application.
+- Choice: B, decided by Arpan: reliability comes first. `FatalErrorShutdown` logs the `Error` without its message, closes the context (`SpringApplication.exit`), then ends the JVM with code 1. It covers a sending thread and any other thread (`UncaughtErrorConfig`), the submission of a notification, a scheduled task, and a request (`GlobalExceptionHandler`, which still answers 500). An exception never shuts anything down.
+- Once only: an `AtomicBoolean`. The other `Error`s are logged, and start nothing.
+- No deadlock:
+  - Closing the context waits for the running requests, tasks and notifications, possibly for the thread that failed. That one only starts a dedicated thread, which closes and exits. It is not a daemon, so that the JVM does not end before it.
+  - A second thread, a daemon, calls `Runtime.halt(1)` after 30 seconds: `System.exit` can hang too, on a shutdown hook. 30 seconds is above the 20 that the queued notifications have to leave.
+  - If no thread can be created, which is itself an `OutOfMemoryError`, the JVM is halted at once.
+- The tests cannot end their JVM: the exit goes through `ApplicationExit`. Only `BackendApplication.main` registers the real one, and a context without any does not start.
+- Consequences:
+  - Railway restarts the application, and the scheduled tasks with it. The service is unavailable meanwhile.
+  - **Railway only makes 5 restart attempts** (`restartPolicyMaxRetries` in `backend/railway.json`). Beyond that, the service stays stopped until someone restarts it. An alert on the service stopping belongs to Loops 2-3 (no silent failure); it does not exist today.
+  - The notifications still queued when the JVM is halted are lost, although their offers exist.
+  - A request that always causes an `Error` can stop the service by being repeated.
+  - An `Error` at the submission is logged twice: by `FatalErrorShutdown`, then by Spring, since it is thrown again.
+- Measurement, in a separate JVM with the real exit and 5 simultaneous `Error`s (H2): code 1, nothing on the standard error stream, no message in the logs. With a shutdown hook that never ends: code 1 as well, after the 30 seconds.
+- Proof: `FatalErrorShutdownTest`, `SendingErrorShutdownTest`, `FatalErrorInRequestTest`, `NotificationExecutorTest`, `TestJvmExitGuardTest`; whole suite on H2 and on MySQL 8.4.6: 1197 tests, 0 failures, 0 skipped.

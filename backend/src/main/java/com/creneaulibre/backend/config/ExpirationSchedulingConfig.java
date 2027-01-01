@@ -18,7 +18,7 @@ class ExpirationSchedulingConfig {
         this.expiration = expiration;
     }
 
-    /** An exception is logged by ScheduledTaskErrorConfig, and does not prevent the next run; an Error does. */
+    /** An exception is logged by ScheduledTaskErrorConfig, and does not prevent the next run; an Error shuts the application down. */
     @Scheduled(fixedDelayString = "${app.expiration.interval}")
     void expireDue() {
         expiration.expireDue();
