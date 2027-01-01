@@ -48,7 +48,7 @@ Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the re
 ./scripts/check-no-skipped-tests.sh vitest
 ```
 
-The second command reads `frontend/coverage/vitest.json`, written by `npm test`, and requires at least 350 tests.
+The second command reads `frontend/coverage/vitest.json`, written by `npm test`, and requires at least 550 tests.
 
 The minimums (defaults of the script, used by CI) catch tests that never reach the reports, for example excluded with `@Tag` and `excludedGroups`. They leave a margin, so a smaller loss goes unnoticed: compare the count with the previous one, and raise the minimums as the suites grow. Locally, `mvn test` keeps the reports of deleted or excluded classes: remove `backend/target/surefire-reports` first for an exact count. Lowering a minimum weakens a protection.
 
@@ -61,7 +61,7 @@ Defined in `.github/workflows/ci.yml`:
 | `guards` | Guards (No Disabled Tests) | no test is disabled, skipped or focused; no build skips them |
 | `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 1300 tests |
 | `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 1300 tests |
-| `frontend` | Frontend (Next.js) | tests, 0 skipped or todo, at least 350 tests, lint, types and build |
+| `frontend` | Frontend (Next.js) | tests, 0 skipped or todo, at least 550 tests, lint, types and build |
 
 GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31. Check the four jobs before merging.
 
