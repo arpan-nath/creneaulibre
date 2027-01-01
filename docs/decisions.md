@@ -20,7 +20,7 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 ## 2027-01-01 — Delivery tracking on screen: 30 minutes, started again by each wave
 
 - Question: QA found that the tracking shown to the clinic froze after 2 minutes, whereas the API keeps trying a message again. How long, and how often, should the page read the deliveries of a slot?
-- Source: the backend measurements in PR #23, entry "Maximum notification delivery duration (with retries)" of its `docs/decisions.md`: a send takes at most about 11 minutes (10 min 58 s) without `Retry-After`, about 22 minutes (21 min 35 s) with `Retry-After`, and never goes past the offer deadline, 30 minutes by default.
+- Source: the backend measurements in PR #23, entry "Maximum notification delivery duration (with retries)" of its `docs/decisions.md`. The numbers are repeated here: a send takes at most about 11 minutes (10 min 58 s) without `Retry-After`, about 22 minutes (21 min 35 s) with `Retry-After`, and never goes past the offer deadline, 30 minutes by default.
 - Options:
   - A / every 5 seconds for 30 minutes: 360 reads for each slot left open.
   - B / every 5 seconds for 2 minutes, then every 30 seconds until 10 minutes, then every 60 seconds until 30 minutes: about 59 reads.
@@ -32,8 +32,9 @@ Newest first. Each entry says what was decided and why. One entry per choice set
   - Every 5 seconds during the first 2 minutes, every 30 seconds until 10 minutes, then every 60 seconds until 30 minutes.
   - No read while the tab is hidden, nor while a delayed read of the dashboard is coming.
   - If something is still in progress after 30 minutes, the page says that the tracking is paused, with a button to start it again. If everything is final before that, it just stops.
-- **The restart rule**: a new window, with an immediate read, starts when the user asks for it, when the status of the slot changes, when the whole dashboard is read again, or when the offers received change (ids or statuses), as with a new wave. Offers that could not be read change nothing.
-- **A busy API** (`503 SERVICE_BUSY` or `429`) is read again once, after its `Retry-After`, or 30 seconds after a `429` without one. A restart does not shorten that wait, unless the user asks for it.
+- **The restart rule**: the start of the window is kept across a new version and across failed reads, so a version change never extends the 30 minutes. A new version still reads at once: when the status of the slot changes, when the whole dashboard is read again, or when the offers received change (ids or statuses), as with a new wave. Offers that could not be read change nothing. Only the user, with « Actualiser » or « Réessayer » after the pause, starts a new window of 30 minutes. Before the pause, « Réessayer » reads at once, even during a `Retry-After` wait, and the window goes on.
+  - Until a read succeeds, the window starts at its first read, so failed reads always have an end.
+- **A busy API** (`503 SERVICE_BUSY` or `429`) is read again once, after its `Retry-After`, or 30 seconds after a `429` without one. The reads of the dashboard and of the offers hold for the same delay after a `429`. An action is never repeated. A restart does not shorten that wait, unless the user asks for it.
 - Proof: `DeliveryStatus.test.tsx`.
 
 ## 2027-01-01 — At the same microsecond, the opt-out stays; an unknown type is reported

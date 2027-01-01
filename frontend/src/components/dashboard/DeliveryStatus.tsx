@@ -83,7 +83,8 @@ const SUMMARY_ORDER: readonly Status[] = [
  */
 function shownStatus({ channel, status }: DeliveryItem): Status | null {
   if (!SUMMARY_ORDER.includes(status)) return null;
-  return channel === "EMAIL" && status === "DELIVERED" ? "SENT" : status;
+  // Only an SMS delivery is confirmed: any other channel stays shown as sent.
+  return channel !== "SMS" && status === "DELIVERED" ? "SENT" : status;
 }
 
 /** From the items: the summary of the API counts emails as delivered. */

@@ -598,7 +598,10 @@ describe("a response that does not follow the contract", () => {
       ["SMS", "DELIVERED"],
       ["SMS", "CANCELLED"],
       ["EMAIL", "SENT"],
-    ).items.map(({ errorCode, ...item }) => item);
+    ).items.map(({ errorCode, ...item }) => {
+      void errorCode;
+      return item;
+    });
     read.mockResolvedValue(
       raw({
         summary: { pending: 0, sent: 1, delivered: 1, failed: 0 },
@@ -619,7 +622,9 @@ describe("a response that does not follow the contract", () => {
       await open();
       await click(TEXTS.fr.show);
       const line = section().getByRole("listitem");
-      expect(within(line).getByText("Livré")).toBeVisible();
+      // Only an SMS can be shown as delivered.
+      expect(within(line).getByText("Envoyé")).toBeVisible();
+      expect(within(line).queryByText("Livré")).toBeNull();
       expect(line.querySelector(".sr-only")).toBeNull();
       // The first image is the icon of the channel, the other one is the badge.
       expect(line.querySelector("svg")).toBeEmptyDOMElement();
@@ -742,17 +747,45 @@ describe("polling", () => {
     expectReads(1);
   });
 
-  it("starts a new window for a new version", async () => {
+  it("does not start a new window for a new version", async () => {
     read.mockResolvedValue(answer(["SMS", "SENT"]));
     const update = await openAlone();
     await advance(DELIVERY_POLL_LIMIT_MS);
     expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
     read.mockClear();
+    // A new version reads once, but the window stays over until the user asks.
     await update("2");
+    expectReads(1);
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expectReads(1);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+
+    read.mockClear();
+    await click(TEXTS.fr.refresh);
     expectReads(1);
     expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
     await advance(DELIVERY_FAST_PHASE_MS);
     expectReads(25);
+  });
+
+  it("keeps its end when a new version is followed by failures", async () => {
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    const update = await openAlone();
+    await advance(60_000);
+    await update("2");
+    read.mockRejectedValue(down());
+    const before = read.mock.calls.length;
+    await advance(DELIVERY_POLL_LIMIT_MS - 60_000 - 1);
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+    await advance(1);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+    const reads = read.mock.calls.length - before;
+    // 12 reads left at 5 s, 16 at 30 s, then 20 at 60 s.
+    expect(reads).toBeLessThanOrEqual(48);
+    expect(reads).toBeGreaterThan(30);
+    const total = read.mock.calls.length;
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expectReads(total);
   });
 
   it("ignores an older answer that arrives after a newer one", async () => {
@@ -773,6 +806,26 @@ describe("polling", () => {
     expect(summary().textContent).toBe("1 livré");
     await advance(DELIVERY_POLL_MS);
     expectReads(2);
+  });
+
+  it("ignores an older failure that arrives after a newer answer", async () => {
+    let failLate: (error: unknown) => void = () => {};
+    read.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        failLate = reject;
+      }),
+    );
+    read.mockResolvedValue(answer(["SMS", "DELIVERED"]));
+    const update = await openAlone();
+    await update("2");
+    expect(summary().textContent).toBe("1 livré");
+    await act(async () => {
+      failLate(new ApiError(404, null, "Gone"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(summary().textContent).toBe("1 livré");
+    expect(screen.queryByText(TEXTS.fr.failed)).toBeNull();
+    expect(screen.queryByRole("button", { name: TEXTS.fr.retry })).toBeNull();
   });
 
   it("pauses while hidden, and reads at once when visible again", async () => {
@@ -896,6 +949,28 @@ describe("a busy API", () => {
     expectReads(2);
     expect(screen.queryByText(message)).toBeNull();
     expect(summary().textContent).toBe("1 livré");
+  });
+
+  it.each([
+    ["busy", () => busy(30)],
+    ["rate limited", () => limited(30)],
+  ] as const)("reads once when asked during a Retry-After wait (%s)", async (_, fail) => {
+    read.mockRejectedValue(fail());
+    await open();
+    // The automatic retry fails too: the button is left, and its wait starts again.
+    await advance(30_000);
+    expectReads(2);
+    await advance(1_000);
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    await click(TEXTS.fr.retry);
+    // Exactly one immediate read, although the wait is not over.
+    expectReads(3);
+    await advance(DELIVERY_POLL_MS - 1);
+    expectReads(3);
+    await advance(1);
+    expectReads(4);
+    await advance(DELIVERY_POLL_MS);
+    expectReads(5);
   });
 
   it("goes on after a rate limit while polling", async () => {

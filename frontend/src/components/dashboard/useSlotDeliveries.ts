@@ -98,6 +98,16 @@ export function useSlotDeliveries({
   const inProgressRef = useRef(false);
   /** No automatic read before this time, whatever the version. */
   const busyUntilRef = useRef(0);
+  /**
+   * Start of the window: its first successful read, or its first read if none
+   * succeeded yet. Kept across version changes and failed reads. Only the user,
+   * after the pause, starts another window.
+   */
+  const windowStartRef = useRef<number | null>(null);
+  /** The window ended while something was still in progress. */
+  const expiredRef = useRef(false);
+  /** A read of the window succeeded: its start is then that read. */
+  const succeededRef = useRef(false);
   const request = `${version}-${attempt}`;
 
   const isPaused = useEffectEvent(() => paused);
@@ -118,8 +128,6 @@ export function useSlotDeliveries({
     let next: Read | null = null;
     let current: { read: Read; controller: AbortController } | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    /** Null until the first successful read of the window. */
-    let windowStart: number | null = null;
 
     function plan(read: Read | null) {
       next = read;
@@ -135,7 +143,8 @@ export function useSlotDeliveries({
         return;
       }
       const now = Date.now();
-      const elapsed = windowStart === null ? 0 : now - windowStart;
+      const start0 = windowStartRef.current;
+      const elapsed = start0 === null ? 0 : now - start0;
       const delay =
         elapsed < DELIVERY_FAST_PHASE_MS
           ? DELIVERY_POLL_MS
@@ -143,8 +152,11 @@ export function useSlotDeliveries({
             ? DELIVERY_SLOW_POLL_MS
             : DELIVERY_LATER_POLL_MS;
       // Not later than the end of the window, to say so on time.
+      // A failed read never leaves the window without an end.
       const end =
-        windowStart === null ? Infinity : windowStart + DELIVERY_POLL_LIMIT_MS;
+        start0 === null
+          ? now + DELIVERY_POLL_LIMIT_MS
+          : start0 + DELIVERY_POLL_LIMIT_MS;
       plan({ kind: "poll", at: Math.min(now + delay, end) });
     }
 
@@ -170,12 +182,14 @@ export function useSlotDeliveries({
     }
 
     function start(read: Read) {
+      const windowStart = windowStartRef.current;
       if (
         read.kind === "poll" &&
         windowStart !== null &&
         Date.now() >= windowStart + DELIVERY_POLL_LIMIT_MS
       ) {
         next = null;
+        expiredRef.current = true;
         setResult((known) => known && { ...known, expired: true });
         return;
       }
@@ -184,6 +198,8 @@ export function useSlotDeliveries({
         return;
       }
       next = null;
+      // Until a read succeeds, the window starts at its first read.
+      windowStartRef.current ??= Date.now();
       const controller = new AbortController();
       const { signal } = controller;
       current = { read, controller };
@@ -196,7 +212,11 @@ export function useSlotDeliveries({
             fail(read, "deliveriesInvalid");
             return;
           }
-          windowStart ??= Date.now();
+          // The first success starts the window, once.
+          if (!succeededRef.current) {
+            succeededRef.current = true;
+            windowStartRef.current = Date.now();
+          }
           inProgressRef.current = items.some(isInProgress);
           setResult({
             request,
@@ -240,9 +260,17 @@ export function useSlotDeliveries({
     };
   }, [slotId, request]);
 
-  /** Asked by the user: reads at once, in a new window. */
+  /**
+   * Asked by the user: reads at once, even during a Retry-After wait. After the
+   * pause, it starts a new window; before, the window goes on.
+   */
   function restart() {
     busyUntilRef.current = 0;
+    if (expiredRef.current) {
+      expiredRef.current = false;
+      windowStartRef.current = null;
+      succeededRef.current = false;
+    }
     setResult((known) => known && { ...known, error: null });
     setAttempt((value) => value + 1);
   }

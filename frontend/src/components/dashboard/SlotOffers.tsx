@@ -138,7 +138,7 @@ export function SlotOffers({
         if (signal.aborted || order < appliedRef.current) return;
         const message = toMessage(error);
         if (isAccessDenied(error)) setDeniedRequest(request);
-        if (isServiceBusy(error)) {
+        if (isServiceBusy(error) || isRateLimited(error)) {
           busyUntilRef.current = Date.now() + busyDelayMs(error);
         }
         // Une relecture ratée n'efface pas les offres déjà affichées.
@@ -168,7 +168,7 @@ export function SlotOffers({
       } catch (error) {
         // Otherwise silent: the next poll is a new attempt.
         if (signal.aborted) return;
-        if (isServiceBusy(error)) {
+        if (isServiceBusy(error) || isRateLimited(error)) {
           busyUntilRef.current = Date.now() + busyDelayMs(error);
         }
         if (!isAccessDenied(error)) return;
