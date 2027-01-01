@@ -1,9 +1,16 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { WaitlistEntryDto } from "@/types/api";
 import {
+  ApiError,
+  attestWaitlistConsent,
+  channelConsent,
   getAdminStats,
   getAuditLogs,
   getCancelPreview,
   getMe,
+  getUnsubscribe,
+  rejectedContact,
+  unsubscribeEmail,
   updateClinicContact,
 } from "./api";
 
@@ -69,4 +76,95 @@ it("reads the admin statistics with the session cookie alone", async () => {
   const headers = new Headers(init.headers);
   expect(headers.get("Accept")).toBe("application/json");
   expect(headers.has("X-Admin-Token")).toBe(false);
+});
+
+it("attests the consent of a waitlist entry for one channel", async () => {
+  const fetchMock = stubFetch({ id: 7 });
+  await attestWaitlistConsent(1, 7, "SMS");
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.stringMatching(/\/api\/clinics\/1\/waitlist\/7\/consent$/),
+    expect.objectContaining({
+      method: "POST",
+      body: '{"channel":"SMS","consentAttested":true}',
+    }),
+  );
+});
+
+it.each([
+  ["GET", getUnsubscribe],
+  ["POST", unsubscribeEmail],
+] as const)("encodes the token to unsubscribe (%s)", async (method, call) => {
+  const answer = { clinicName: "Clinique", emailUnsubscribed: true };
+  const fetchMock = stubFetch(answer);
+  await expect(call("a/b")).resolves.toEqual(answer);
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.stringMatching(/\/api\/public\/unsubscribe\/a%2Fb$/),
+    expect.objectContaining({ method, body: undefined }),
+  );
+});
+
+describe("channelConsent", () => {
+  const consent = (entry: object) => {
+    const full = { patientPhone: "+15145550199", patientEmail: null, ...entry };
+    return channelConsent(full as WaitlistEntryDto, "SMS");
+  };
+
+  it.each(["OK", "NO_CONSENT", "OPTED_OUT", "UNAVAILABLE", "NOT_PROVIDED"])(
+    "keeps a known status: %s",
+    (smsStatus) => expect(consent({ smsStatus })).toBe(smsStatus),
+  );
+
+  it("keeps an unavailable email", () => {
+    const entry = { patientEmail: "marie@example.com" } as WaitlistEntryDto;
+    expect(
+      channelConsent({ ...entry, emailStatus: "UNAVAILABLE" }, "EMAIL"),
+    ).toBe("UNAVAILABLE");
+  });
+
+  it.each([undefined, null, "PAUSED"])(
+    "never takes %s for a consent",
+    (smsStatus) => {
+      expect(consent({ smsStatus, notifyChannel: "SMS" })).toBeNull();
+      expect(consent({ smsStatus, patientPhone: null })).toBe("NOT_PROVIDED");
+    },
+  );
+});
+
+describe("rejectedContact", () => {
+  const PHONE = "Le téléphone du patient est invalide.";
+  const EMAIL = "Le courriel du patient est invalide.";
+  const patientPhone = "+15145550199";
+  const patientEmail = "marie@example.com";
+  const both = { patientPhone, patientEmail };
+
+  it.each([
+    [PHONE, both, "SMS"],
+    [EMAIL, both, "EMAIL"],
+    [PHONE, { patientPhone }, "SMS"],
+    [EMAIL, { patientEmail }, "EMAIL"],
+    // Unknown message: the contact that was sent, the phone first.
+    ["Request failed with status 400", { patientPhone }, "SMS"],
+    ["Request failed with status 400", { patientEmail }, "EMAIL"],
+    ["Request failed with status 400", both, "SMS"],
+    // A contact that was not sent has no field to show the error on.
+    [PHONE, { patientEmail }, "EMAIL"],
+    [EMAIL, { patientPhone }, "SMS"],
+    [PHONE, {}, null],
+  ])("reads %j for %j", (message, sent, expected) => {
+    const error = new ApiError(400, "INVALID_CONTACT", message);
+    expect(rejectedContact(error, sent)).toBe(expected);
+  });
+
+  it("ignores any other error, whatever its message", () => {
+    for (const error of [
+      new ApiError(400, "VALIDATION_ERROR", PHONE),
+      new ApiError(400, "VALIDATION_ERROR", `Requête invalide : ${EMAIL}`),
+      new ApiError(400, "CONSENT_REQUIRED", PHONE),
+      new ApiError(500, "INTERNAL_ERROR", PHONE),
+      new ApiError(400, null, PHONE),
+      new Error(PHONE),
+    ]) {
+      expect(rejectedContact(error, both)).toBeNull();
+    }
+  });
 });

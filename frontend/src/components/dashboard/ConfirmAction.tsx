@@ -9,7 +9,8 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
-import { dangerButton, secondaryButton } from "../styles";
+import { CheckboxField } from "../fields";
+import { dangerButton, primaryButton, secondaryButton } from "../styles";
 import { useAction } from "./shared";
 
 interface ConfirmActionProps {
@@ -17,6 +18,11 @@ interface ConfirmActionProps {
   /** Élément visé, ajouté au nom accessible du bouton. */
   target: string;
   question: string;
+  /**
+   * The question is a statement to check before confirming, for an action that
+   * removes nothing.
+   */
+  attestation?: boolean;
   confirmLabel: string;
   pendingLabel: string;
   /** Bloque l'action, par exemple pendant celle d'un autre élément. */
@@ -30,6 +36,7 @@ export function ConfirmAction({
   label,
   target,
   question,
+  attestation = false,
   confirmLabel,
   pendingLabel,
   disabled = false,
@@ -37,14 +44,16 @@ export function ConfirmAction({
 }: ConfirmActionProps) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
+  const [attested, setAttested] = useState(false);
   const { pending, run } = useAction();
   const questionId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const checkboxRef = useRef<HTMLInputElement>(null);
   const restoreFocusRef = useRef(false);
 
   useEffect(() => {
-    if (open) confirmRef.current?.focus();
+    if (open) (checkboxRef.current ?? confirmRef.current)?.focus();
     else if (restoreFocusRef.current) triggerRef.current?.focus();
     restoreFocusRef.current = false;
   }, [open]);
@@ -79,7 +88,10 @@ export function ConfirmAction({
         type="button"
         disabled={disabled || pending}
         aria-label={`${label}, ${target}`}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setAttested(false);
+          setOpen(true);
+        }}
         className={`${secondaryButton} mt-3 w-full sm:w-auto`}
       >
         {label}
@@ -90,21 +102,34 @@ export function ConfirmAction({
   return (
     <div
       role="group"
-      aria-labelledby={questionId}
+      aria-labelledby={attestation ? undefined : questionId}
+      aria-label={attestation ? `${label}, ${target}` : undefined}
       onKeyDown={handleKeyDown}
-      className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3"
+      className={`mt-3 rounded-xl border p-3 ${attestation ? "border-stone-300 bg-stone-50" : "border-rose-200 bg-rose-50"}`}
     >
-      <p id={questionId} className="font-medium break-words text-stone-900">
-        {question}
-      </p>
+      {attestation ? (
+        <CheckboxField
+          ref={checkboxRef}
+          id={questionId}
+          name="attestation"
+          label={question}
+          checked={attested}
+          disabled={pending}
+          onChange={setAttested}
+        />
+      ) : (
+        <p id={questionId} className="font-medium break-words text-stone-900">
+          {question}
+        </p>
+      )}
       <div className="mt-3 flex flex-col gap-2 sm:flex-row">
         <button
           ref={confirmRef}
           type="button"
-          disabled={disabled || pending}
-          aria-describedby={questionId}
+          disabled={disabled || pending || (attestation && !attested)}
+          aria-describedby={attestation ? undefined : questionId}
           onClick={confirm}
-          className={dangerButton}
+          className={attestation ? primaryButton : dangerButton}
         >
           {pending ? pendingLabel : confirmLabel}
         </button>

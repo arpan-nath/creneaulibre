@@ -45,6 +45,7 @@ export function pageTitle(
     }
     if (pathname.startsWith("/claim/")) return titles.claim;
     if (pathname.startsWith("/waitlist/")) return titles.waitlist;
+    if (pathname.startsWith("/unsubscribe/")) return titles.unsubscribe;
     if (pathname.startsWith("/invite/")) return titles.invite;
     return titles.notFound;
   })();
