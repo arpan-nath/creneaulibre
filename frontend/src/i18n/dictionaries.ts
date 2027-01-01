@@ -187,6 +187,8 @@ const fr = {
     errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
     redirecting: "Ouverture du tableau de bord…",
     errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
+    errorBusy:
+      "Service momentanément occupé, réessayez dans quelques secondes.",
     errorSessionOpen:
       "Vos identifiants sont acceptés, mais votre session n'a pas pu s'ouvrir. Vérifiez votre connexion et que votre navigateur accepte les témoins (cookies), puis connectez-vous de nouveau.",
     sessionUnavailable:
@@ -234,6 +236,8 @@ const fr = {
     unconfirmed:
       "Votre tentative précédente n’a pas pu être confirmée. La place est toujours offerte\u00a0: vous pouvez réessayer.",
     errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
+    errorBusy:
+      "Service momentanément occupé, réessayez dans quelques secondes.",
     retry: "Réessayer",
   },
   publicWaitlist: {
@@ -280,6 +284,8 @@ const fr = {
       "Nous n'avons pas pu confirmer votre inscription. Vérifiez votre connexion et réessayez : si elle est déjà enregistrée, nous vous le dirons.",
     errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
     errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
+    errorBusy:
+      "Service momentanément occupé, réessayez dans quelques secondes.",
     reloadClinic: "Recharger la clinique",
     joinedTitle: "Vous êtes sur la liste d'attente",
     joinedTextEmail:
@@ -322,6 +328,8 @@ const fr = {
     errorSubmitText:
       "Nous n'avons pas pu confirmer votre désinscription. Vérifiez votre connexion et réessayez.",
     errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
+    errorBusy:
+      "Service momentanément occupé, réessayez dans quelques secondes.",
     retry: "Réessayer",
   },
   dashboard: {
@@ -349,6 +357,8 @@ const fr = {
     errorSubscription:
       "Cette action exige un abonnement actif. Consultez la page Facturation.",
     errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
+    errorBusy:
+      "Service momentanément occupé, réessayez dans quelques secondes.",
     subscriptionPastDue:
       "Votre dernier paiement a échoué. Régularisez-le pour continuer à offrir vos annulations à la liste d'attente.",
     subscriptionCanceled:
@@ -739,6 +749,8 @@ const fr = {
       "Nous n'avons pas pu confirmer la création de votre compte. Vérifiez votre connexion et réessayez : si le compte existe déjà, nous vous le dirons.",
     errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
     errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
+    errorBusy:
+      "Service momentanément occupé, réessayez dans quelques secondes.",
   },
   calendar: {
     title: "Calendrier",
@@ -1210,6 +1222,8 @@ const en: Dictionary = {
     errorGeneric: "Something went wrong. Try again in a moment.",
     redirecting: "Opening the dashboard…",
     errorRateLimited: "Too many attempts. Please try again in a moment.",
+    errorBusy:
+      "The service is busy right now. Please try again in a few seconds.",
     errorSessionOpen:
       "Your credentials were accepted, but your session could not be opened. Check your connection and that your browser accepts cookies, then sign in again.",
     sessionUnavailable:
@@ -1257,6 +1271,8 @@ const en: Dictionary = {
     unconfirmed:
       "Your previous attempt could not be confirmed. The slot is still being offered, so you can try again.",
     errorRateLimited: "Too many attempts. Please try again in a moment.",
+    errorBusy:
+      "The service is busy right now. Please try again in a few seconds.",
     retry: "Try again",
   },
   publicWaitlist: {
@@ -1302,6 +1318,8 @@ const en: Dictionary = {
       "We could not confirm that you joined. Check your connection and try again: if you are already on the list, we will let you know.",
     errorRateLimited: "Too many attempts. Please try again in a moment.",
     errorGeneric: "Something went wrong. Try again in a moment.",
+    errorBusy:
+      "The service is busy right now. Please try again in a few seconds.",
     reloadClinic: "Reload the clinic",
     joinedTitle: "You are on the waitlist",
     joinedTextEmail:
@@ -1343,6 +1361,8 @@ const en: Dictionary = {
     errorSubmitText:
       "We could not confirm that you are unsubscribed. Check your connection and try again.",
     errorRateLimited: "Too many attempts. Please try again in a moment.",
+    errorBusy:
+      "The service is busy right now. Please try again in a few seconds.",
     retry: "Try again",
   },
   dashboard: {
@@ -1369,6 +1389,8 @@ const en: Dictionary = {
     errorSubscription:
       "This action requires an active subscription. See the Billing page.",
     errorRateLimited: "Too many attempts. Please try again in a moment.",
+    errorBusy:
+      "The service is busy right now. Please try again in a few seconds.",
     subscriptionPastDue:
       "Your last payment failed. Update your payment to keep offering cancellations to your waitlist.",
     subscriptionCanceled:
@@ -1751,6 +1773,8 @@ const en: Dictionary = {
       "We could not confirm that your account was created. Check your connection and try again: if the account already exists, we will let you know.",
     errorRateLimited: "Too many attempts. Please try again in a moment.",
     errorGeneric: "Something went wrong. Try again in a moment.",
+    errorBusy:
+      "The service is busy right now. Please try again in a few seconds.",
   },
   calendar: {
     title: "Calendar",

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Lang } from "@/i18n/dictionaries";
 import { ApiError, claimOffer, getPublicOffer } from "@/lib/api";
 import { renderInLanguage } from "@/test/renderInLanguage";
+import { BUSY_TEXTS, SERVICE_BUSY_BODY } from "@/test/serviceBusy";
 import type { PublicOfferResponse } from "@/types/api";
 import { ClaimOffer } from "./ClaimOffer";
 
@@ -280,6 +281,94 @@ it("checks the outcome before claiming again after an unknown one", async () => 
   await settle();
   expect(heading()).toHaveTextContent(TEXTS.fr.confirmed);
   expect(claimOffer).toHaveBeenCalledTimes(1);
+});
+
+describe.each(LANGS)("claim answered 503 SERVICE_BUSY (%s)", (lang) => {
+  const text = TEXTS[lang];
+  const BUSY = new ApiError(503, "SERVICE_BUSY", SERVICE_BUSY_BODY.message, {
+    retryAfterSeconds: 2,
+  });
+  const retry = lang === "fr" ? "Réessayer" : "Try again";
+
+  beforeEach(async () => {
+    await open(lang);
+    vi.mocked(claimOffer).mockRejectedValue(BUSY);
+  });
+
+  it.each([
+    ["CLAIMED", text.confirmed],
+    ["SUPERSEDED", text.taken],
+    ["EXPIRED", text.expired],
+  ] as const)("shows the outcome read again (%s)", async (status, title) => {
+    vi.mocked(getPublicOffer).mockResolvedValue({ ...OFFER, status });
+    await claim(lang);
+    expect(getPublicOffer).toHaveBeenCalledTimes(2);
+    expect(heading()).toHaveTextContent(title);
+    expect(screen.queryByText(BUSY_TEXTS[lang])).toBeNull();
+    expect(claimOffer).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers a pending offer again, and only claims on a click", async () => {
+    const reading = Promise.withResolvers<PublicOfferResponse>();
+    vi.mocked(getPublicOffer).mockReturnValue(reading.promise);
+    await claim(lang);
+    // Nothing can be claimed until the offer is read again.
+    expect(getPublicOffer).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(BUSY_TEXTS[lang])).toBeNull();
+    expect(screen.queryByRole("button", { name: text.submit })).toBeNull();
+
+    reading.resolve(OFFER);
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent(BUSY_TEXTS[lang]);
+    expect(screen.getByRole("button", { name: text.submit })).toBeEnabled();
+
+    // Well past the Retry-After.
+    await settle(60_000);
+    expect(claimOffer).toHaveBeenCalledTimes(1);
+
+    vi.mocked(claimOffer).mockResolvedValue({
+      status: "CLAIMED",
+      slotId: 1,
+      startsAt: OFFER.startsAt,
+      clinicName: OFFER.clinicName,
+    });
+    await claim(lang);
+    expect(heading()).toHaveTextContent(text.confirmed);
+    expect(claimOffer).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["busy", BUSY],
+    ["offline", new ApiError(0, null, "network")],
+  ])(
+    "reads the offer before any new claim when it cannot be read again (%s)",
+    async (_, failure) => {
+      vi.mocked(getPublicOffer).mockRejectedValue(failure);
+      await claim(lang);
+      expect(screen.getByText(BUSY_TEXTS[lang])).toBeVisible();
+      expect(screen.queryByRole("button", { name: text.submit })).toBeNull();
+      await settle(60_000);
+      expect(getPublicOffer).toHaveBeenCalledTimes(2);
+
+      vi.mocked(getPublicOffer).mockResolvedValue({
+        ...OFFER,
+        status: "CLAIMED",
+      });
+      fireEvent.click(screen.getByRole("button", { name: retry }));
+      await settle();
+      expect(heading()).toHaveTextContent(text.confirmed);
+      expect(claimOffer).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
+it("does not take another 503 for an overload", async () => {
+  await open("fr");
+  vi.mocked(claimOffer).mockRejectedValue(new ApiError(503, null, "Down"));
+  await claim("fr");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Votre tentative précédente n’a pas pu être confirmée.",
+  );
 });
 
 describe("clinic contact details", () => {

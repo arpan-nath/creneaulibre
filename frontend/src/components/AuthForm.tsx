@@ -15,6 +15,7 @@ import { useLanguage } from "@/i18n/LanguageProvider";
 import {
   ApiError,
   isRateLimited,
+  isServiceBusy,
   loginClinic,
   registerClinic,
 } from "@/lib/api";
@@ -63,6 +64,7 @@ function validate(mode: Mode, values: Record<Field, string>): FieldErrors {
 function toMessageKey(error: unknown, mode: Mode): MessageKey {
   if (!(error instanceof ApiError)) return "errorGeneric";
   if (isRateLimited(error)) return "errorRateLimited";
+  if (isServiceBusy(error)) return "errorBusy";
   if (error.status === 0) return "errorNetwork";
   if (mode === "login" && (error.status === 401 || error.status === 403)) {
     return "errorCredentials";
@@ -183,9 +185,9 @@ export function AuthForm() {
     } catch (error) {
       // The account now exists, so trying again means signing in.
       setMode("login");
-      setFormError(
-        isRateLimited(error) ? "errorRateLimited" : "errorSessionOpen",
-      );
+      if (isRateLimited(error)) setFormError("errorRateLimited");
+      else if (isServiceBusy(error)) setFormError("errorBusy");
+      else setFormError("errorSessionOpen");
     }
   }
 

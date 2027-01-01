@@ -80,6 +80,7 @@ const countClaimed = (slots: SlotDto[]) =>
 const LOAD_ERRORS: readonly MessageKey[] = [
   "errorForbidden",
   "errorRateLimited",
+  "errorBusy",
 ];
 
 function ClinicDashboard({

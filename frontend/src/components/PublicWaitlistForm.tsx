@@ -14,6 +14,7 @@ import {
   ApiError,
   getPublicClinic,
   isRateLimited,
+  isServiceBusy,
   joinPublicWaitlist,
   rejectedContact,
 } from "@/lib/api";
@@ -43,7 +44,7 @@ type MessageKey = keyof Dictionary["publicWaitlist"];
 type WaitlistState =
   | { kind: "loading" }
   | { kind: "notFound" }
-  | { kind: "loadError"; rateLimited: boolean }
+  | { kind: "loadError"; message: MessageKey }
   /** Clinique trouvée ; sans service, l'inscription n'est pas ouverte. */
   | { kind: "ready"; clinic: PublicClinicDto }
   | {
@@ -144,11 +145,19 @@ function parse(
 function toMessageKey(error: unknown): MessageKey {
   if (!(error instanceof ApiError)) return "errorGeneric";
   if (isRateLimited(error)) return "errorRateLimited";
+  // Sending again is safe: the API tells if the patient already joined.
+  if (isServiceBusy(error)) return "errorBusy";
   // Sans réponse exploitable, l'inscription a pu être enregistrée.
   if (isUncertain(error)) return "errorUncertain";
   if (error.status === 404) return "errorNotFound";
   if (error.status === 400 || error.status === 422) return "errorInvalid";
   return "errorGeneric";
+}
+
+function toLoadErrorKey(error: unknown): MessageKey {
+  if (isRateLimited(error)) return "errorRateLimited";
+  if (isServiceBusy(error)) return "errorBusy";
+  return "loadErrorText";
 }
 
 function knownClinicName(state: WaitlistState): string | null {
@@ -186,7 +195,7 @@ export function PublicWaitlistForm({ clinicSlug }: { clinicSlug: string }) {
         settle(
           error instanceof ApiError && error.status === 404
             ? { kind: "notFound" }
-            : { kind: "loadError", rateLimited: isRateLimited(error) },
+            : { kind: "loadError", message: toLoadErrorKey(error) },
         ),
     );
     return () => controller.abort();
@@ -221,9 +230,7 @@ export function PublicWaitlistForm({ clinicSlug }: { clinicSlug: string }) {
             {p.loadErrorTitle}
           </h1>
           <div className="mt-4">
-            <FormAlert
-              message={state.rateLimited ? p.errorRateLimited : p.loadErrorText}
-            />
+            <FormAlert message={p[state.message]} />
           </div>
           <button
             type="button"

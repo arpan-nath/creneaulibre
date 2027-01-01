@@ -52,27 +52,43 @@ const BASE_URL = (
 /** Délai maximal d'une requête, lecture du corps comprise. */
 const TIMEOUT_MS = 15_000;
 
+interface ApiErrorOptions extends ErrorOptions {
+  retryAfterSeconds?: number | null;
+}
+
 export class ApiError extends Error {
   /** Statut HTTP, ou 0 sans réponse complète (réseau, annulation, délai). */
   readonly status: number;
   readonly code: ApiErrorCode | null;
+  /** Delay asked by the API (Retry-After), or null without a valid one. */
+  readonly retryAfterSeconds: number | null;
 
   constructor(
     status: number,
     code: ApiErrorCode | null,
     message: string,
-    options?: ErrorOptions,
+    options?: ApiErrorOptions,
   ) {
     super(message, options);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.retryAfterSeconds = options?.retryAfterSeconds ?? null;
   }
 }
 
 /** The request was refused before being processed: it is safe to retry. */
 export function isRateLimited(error: unknown): boolean {
   return error instanceof ApiError && error.status === 429;
+}
+
+/**
+ * The API is overloaded. Told by the code: billing answers 503 too. Unlike a
+ * rate limit, the request may have been processed: read the current state
+ * before repeating one that creates or claims something.
+ */
+export function isServiceBusy(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "SERVICE_BUSY";
 }
 
 /**
@@ -125,6 +141,14 @@ function anySignal(signals: AbortSignal[]): AbortSignal {
   return controller.signal;
 }
 
+/** Seconds only, the form that the API sends: an HTTP date gives null. */
+function parseRetryAfter(header: string | null): number | null {
+  const value = header?.trim() ?? "";
+  if (!/^\d+$/.test(value)) return null;
+  const seconds = Number(value);
+  return Number.isSafeInteger(seconds) ? seconds : null;
+}
+
 async function toApiError(
   response: Response,
   signal: AbortSignal,
@@ -144,7 +168,9 @@ async function toApiError(
     if (signal.aborted) throw cause;
     // Corps absent ou non JSON : on garde le message générique.
   }
-  return new ApiError(response.status, code, message);
+  return new ApiError(response.status, code, message, {
+    retryAfterSeconds: parseRetryAfter(response.headers.get("Retry-After")),
+  });
 }
 
 async function request<T>(

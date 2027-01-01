@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Dictionary } from "@/i18n/dictionaries";
 import { useLanguage } from "@/i18n/LanguageProvider";
-import { ApiError, isRateLimited } from "@/lib/api";
+import { ApiError, isRateLimited, isServiceBusy } from "@/lib/api";
 import { formatCadCents } from "@/lib/currency";
 import type { Session } from "@/lib/session";
 import type { NotifyChannel, ServiceDto } from "@/types/api";
@@ -55,6 +55,8 @@ export function toMessageKey(error: unknown): MessageKey {
   if (isRateLimited(error)) return "errorRateLimited";
   if (error.code === "WAITLIST_ENTRY_INELIGIBLE") return "errorIneligible";
   if (error.code === "CONSENT_REQUIRED") return "errorConsentRequired";
+  // Still uncertain: the dashboard reads its lists again (see isUncertain).
+  if (isServiceBusy(error)) return "errorBusy";
   if (isUncertain(error)) return "errorUncertain";
   if (error.status === 400 || error.status === 422) return "errorInvalid";
   if (error.status === 409) return "errorConflict";

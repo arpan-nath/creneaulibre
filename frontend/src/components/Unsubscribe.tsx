@@ -7,6 +7,7 @@ import {
   ApiError,
   getUnsubscribe,
   isRateLimited,
+  isServiceBusy,
   unsubscribeEmail,
 } from "@/lib/api";
 import { fill, useAction } from "./dashboard/shared";
@@ -30,6 +31,12 @@ function fromError(error: unknown, fallback: UnsubscribeState) {
   return error instanceof ApiError && error.status === 404
     ? ({ kind: "notFound" } as const)
     : fallback;
+}
+
+function toMessageKey(error: unknown, fallback: MessageKey): MessageKey {
+  if (isRateLimited(error)) return "errorRateLimited";
+  if (isServiceBusy(error)) return "errorBusy";
+  return fallback;
 }
 
 export function Unsubscribe({ token }: { token: string }) {
@@ -60,7 +67,7 @@ export function Unsubscribe({ token }: { token: string }) {
         settle(
           fromError(error, {
             kind: "loadError",
-            error: isRateLimited(error) ? "errorRateLimited" : "errorLoadText",
+            error: toMessageKey(error, "errorLoadText"),
           }),
         ),
     );
@@ -91,9 +98,7 @@ export function Unsubscribe({ token }: { token: string }) {
           fromError(error, {
             kind: "ready",
             clinicName,
-            error: isRateLimited(error)
-              ? "errorRateLimited"
-              : "errorSubmitText",
+            error: toMessageKey(error, "errorSubmitText"),
           }),
         );
       }
