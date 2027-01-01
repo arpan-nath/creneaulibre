@@ -221,16 +221,22 @@ public class InboundOptOuts {
                 .map(InboundOptOut::id).findFirst());
     }
 
-    /** @param oldestId of the requests of this type */
-    public record Overdue(Type type, int count, long oldestId) {
+    /** @param oldestId of the requests of this channel */
+    public record Overdue(ContactChannel channel, int count, long oldestId) {
     }
 
-    /** Claimed or not, by type, and never with their contacts. */
+    /**
+     * Claimed or not, by channel, and never with their contacts. The channel is that of the contact, as in
+     * {@link InboundOptOut#isAboutEmail}: an unknown type does not tell it.
+     */
     public List<Overdue> findReceivedBefore(Instant limit) {
         return newTransaction.execute(status -> jdbc.query("""
-                SELECT type, COUNT(*) AS requests, MIN(id) AS oldest FROM inbound_opt_outs
-                WHERE processed_at IS NULL AND received_at < ? GROUP BY type ORDER BY type""",
-                (rs, row) -> new Overdue(Type.of(rs.getString("type")), rs.getInt("requests"), rs.getLong("oldest")),
+                SELECT about_email, COUNT(*) AS requests, MIN(id) AS oldest
+                FROM (SELECT id, CASE WHEN contact_key IS NULL OR contact_key LIKE '%@%' THEN 1 ELSE 0 END AS about_email
+                    FROM inbound_opt_outs WHERE processed_at IS NULL AND received_at < ?) late
+                GROUP BY about_email ORDER BY about_email""",
+                (rs, row) -> new Overdue(rs.getInt("about_email") == 1 ? ContactChannel.EMAIL : ContactChannel.SMS,
+                        rs.getInt("requests"), rs.getLong("oldest")),
                 column(limit)));
     }
 

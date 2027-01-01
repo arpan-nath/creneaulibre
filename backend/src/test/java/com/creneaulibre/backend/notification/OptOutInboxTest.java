@@ -619,6 +619,39 @@ class OptOutInboxTest {
         verify(alerts, times(1)).recordFailure(Channel.SMS, "OPT_OUT_NOT_APPLIED");
     }
 
+    /**
+     * Nobody knows what the unknown request asks: a START received after it cancels neither it nor the STOP before it. Right
+     * before the sending, and however often the task runs.
+     */
+    @ParameterizedTest
+    @CsvSource({"UNKNOWN START, false", "UNKNOWN START, true", "STOP UNKNOWN START, false", "UNKNOWN STOP START, false"})
+    void aStartNeverCancelsAnUnknownTypeAboutAPhone(String sequence, boolean withClinic) {
+        WaitlistEntry elsewhere = marieInAnotherClinic();
+        for (String type : sequence.split(" ")) {
+            CLOCK.advance(Duration.ofSeconds(1));
+            if (type.equals("UNKNOWN")) {
+                receiveUnknown(PHONE, withClinic ? clinicId() : null);
+            } else {
+                inbox.recordSms(Type.valueOf(type), PHONE, null);
+            }
+        }
+
+        for (int run = 0; run < 3; run++) {
+            assertThat(send(marie)).as("before run " + run).isEqualTo(DeliveryResult.refused("SMS_UNAVAILABLE"));
+            assertThat(send(elsewhere)).as("before run " + run).isEqualTo(DeliveryResult.refused("SMS_UNAVAILABLE"));
+            job.applyDue();
+            // Beyond the lease: the unknown request is claimed again.
+            CLOCK.advance(Duration.ofSeconds(31));
+        }
+
+        assertThat(SENT).isEmpty();
+        assertThat(jdbc.queryForList("SELECT type FROM inbound_opt_outs ORDER BY id", String.class))
+                .as("the START still waits").contains("UNKNOWN").endsWith("START");
+        assertThat(audits("WAITLIST_SMS_OPTED_IN")).isZero();
+        // About the number only.
+        assertThat(email(marie, EMAIL)).isEqualTo(DeliveryResult.sent());
+    }
+
     private long receiveUnknown(String contact, Long clinicId) {
         jdbc.update("INSERT INTO inbound_opt_outs (type, contact_key, clinic_id, received_at) VALUES ('UNKNOWN', ?, ?, ?)",
                 contact, clinicId, LocalDateTime.ofInstant(CLOCK.instant(), ZoneOffset.UTC));
@@ -829,6 +862,84 @@ class OptOutInboxTest {
         verify(alerts, times(1)).recordFailure(Channel.EMAIL, "OPT_OUT_DELAYED");
         verifyNoMoreInteractions(alerts);
         assertThat(output).doesNotContain(PHONE, OTHER_PHONE, EMAIL, "555010");
+    }
+
+    /** The type does not tell the channel, the contact does, as for OPT_OUT_NOT_APPLIED: once for each of them. */
+    @Test
+    void aRequestOfAnUnknownTypeThatWaitsForTooLongIsReportedOnTheChannelOfItsContact(CapturedOutput output) {
+        receiveUnknown(EMAIL, clinicId());
+        receiveUnknown(EMAIL, null);
+        // An entry without a valid email.
+        receiveUnknown(null, clinicId());
+        CLOCK.advance(Duration.ofMinutes(5).plusSeconds(1));
+
+        job.applyDue();
+
+        verify(alerts, times(1)).recordFailure(Channel.EMAIL, "OPT_OUT_DELAYED");
+        verify(alerts, never()).recordFailure(Channel.SMS, "OPT_OUT_DELAYED");
+        assertThat(delayed(output)).singleElement().asString().contains("channel=EMAIL", "count=3");
+
+        // Of the same type, but about a phone: counted apart, with the other requests of its channel.
+        long phone = receiveUnknown(PHONE, null);
+        inbox.recordSms(Type.STOP, PHONE, null);
+        inbox.recordUnsubscription(marie.getId(), clinicId(), EMAIL, OptOutDeadline.start());
+        CLOCK.advance(Duration.ofMinutes(5).plusSeconds(1));
+        job.applyDue();
+
+        verify(alerts, times(1)).recordFailure(Channel.SMS, "OPT_OUT_DELAYED");
+        verify(alerts, times(2)).recordFailure(Channel.EMAIL, "OPT_OUT_DELAYED");
+        assertThat(delayed(output)).hasSize(3)
+                .anyMatch(line -> line.contains("channel=SMS count=2 oldestId=" + phone))
+                .anyMatch(line -> line.contains("channel=EMAIL count=4"));
+        assertThat(output).doesNotContain(PHONE, EMAIL, "555010");
+    }
+
+    /**
+     * The same unsubscription, repeated by the patient and at the same time by several requests: each one is a row, on
+     * purpose (docs/decisions.md). None is lost behind an unknown request, and together they change what a single one does.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aRepeatedUnsubscriptionChangesNothingMore(boolean behindAnUnknownOne) throws Exception {
+        WaitlistEntry elsewhere = marieInAnotherClinic();
+        long unknown = behindAnUnknownOne ? receiveUnknown(EMAIL, clinicId()) : 0;
+        inbox.recordUnsubscription(marie.getId(), clinicId(), EMAIL, OptOutDeadline.start());
+        CLOCK.advance(Duration.ofMinutes(1));
+        int repeated = 5;
+        CyclicBarrier start = new CyclicBarrier(repeated);
+        List<Future<?>> requests = new ArrayList<>();
+        for (int i = 0; i < repeated; i++) {
+            requests.add(threads.submit(() -> {
+                start.await();
+                inbox.recordUnsubscription(marie.getId(), clinicId(), EMAIL, OptOutDeadline.start());
+                return null;
+            }));
+        }
+        for (Future<?> request : requests) {
+            request.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(email(marie, EMAIL).outcome()).isEqualTo(DeliveryResult.Outcome.REFUSED);
+        assertThat(rows()).isEqualTo(1 + repeated + (behindAnUnknownOne ? 1 : 0));
+
+        if (behindAnUnknownOne) {
+            job.applyDue();
+            assertThat(rows()).as("all behind the unknown one").isEqualTo(2 + repeated);
+            // Corrected by an administrator (docs/DEPLOYMENT.md, section 7), and claimed again after the lease.
+            jdbc.update("UPDATE inbound_opt_outs SET type = 'UNSUBSCRIBE' WHERE id = ?", unknown);
+            CLOCK.advance(Duration.ofSeconds(31));
+        }
+        job.applyDue();
+
+        assertThat(rows()).as("all applied by a single run").isZero();
+        assertThat(entries.findById(marie.getId()).orElseThrow().getEmailUnsubscribedAt())
+                .as("the evidence is the first request").isEqualTo(NOW);
+        assertThat(audits("WAITLIST_EMAIL_UNSUBSCRIBED")).isEqualTo(1);
+        assertThat(email(marie, EMAIL)).isEqualTo(DeliveryResult.refused("OPTED_OUT"));
+        assertThat(email(elsewhere, EMAIL)).as("another clinic").isEqualTo(DeliveryResult.sent());
+    }
+
+    private static List<String> delayed(CapturedOutput output) {
+        return output.getOut().lines().filter(line -> line.contains("OPT_OUT_DELAYED")).toList();
     }
 
     /** A message is being sent to the contact: nothing is wrong, and the others go on. */

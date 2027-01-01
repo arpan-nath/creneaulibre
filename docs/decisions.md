@@ -17,6 +17,23 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 
 ## Entries
 
+## 2027-01-01 — A repeated unsubscription stays a second row
+
+- Question: a patient who clicks "unsubscribe" again adds another row to `inbound_opt_outs`, above all behind an unknown row, where the page answers "service busy" and offers to try again. Should the second one be skipped if the same contact already has a pending one in the same clinic?
+- Options:
+  - A / read the inbox, then the plain `INSERT` if nothing is found. Safe under concurrency: a pending row is only deleted once it is applied, nothing cancels an unsubscription, and two requests at once add two rows. But a second statement: each one can take a whole second of the last attempt, so the worst case goes from 13 to 14 seconds, for a limit of 15. And a failure of that read would prevent the `INSERT`.
+  - B / one conditional `INSERT ... SELECT ... WHERE NOT EXISTS`. It needs the binary comparison of `findDue`, since MySQL finds `marie@` and `marié@` equal: a mistake there loses the opt-out of another patient.
+  - C / keep the plain `INSERT`.
+- Choice: C. Receiving an opt-out stays a single `INSERT`, without any read, lock nor condition: it is the guarantee of rule 2, and A and B put a way to lose an opt-out in front of it, to save rows that do no harm.
+- What a duplicate costs: a row, deleted as soon as it is applied, 20 per minute and per link at most. It changes neither the date of the first request, which is the evidence, nor the audit log. Behind an unknown row, they all wait, then a single run applies them. They only make the `count` of `OPT_OUT_DELAYED` higher, which counts requests, not patients.
+- Proof: `OptOutInboxTest#aRepeatedUnsubscriptionChangesNothingMore`, with five requests at once, with and without an unknown row before them.
+
+**The other points of the same review:**
+
+- **`OPT_OUT_DELAYED` is counted on the channel of the contact**, like `OPT_OUT_NOT_APPLIED`: an unknown row about an email was counted in `SMS`. `InboundOptOuts#findReceivedBefore` now groups by contact (an `@`, or none at all, is an email) rather than by type. `OptOutInboxTest#aRequestOfAnUnknownTypeThatWaitsForTooLongIsReportedOnTheChannelOfItsContact`.
+- **A `START` after an unknown row about a phone does not enable the SMS again**: this was already so, but no test failed if the gate took the unknown row for an ordinary opt-out, which a `START` cancels. `OptOutInboxTest#aStartNeverCancelsAnUnknownTypeAboutAPhone`.
+- **Rollback, while the allowed origins are closed** (`docs/DEPLOYMENT.md`, section 7): the unsubscribe page is refused, but the one-click link works, since the CORS filter only looks at the requests that have an `Origin`. Tried on the previous version (`454e9dc`) with `https://closed.invalid`, and kept as `PublicUnsubscribeApiTest#theOneClickLinkDoesNotDependOnTheAllowedOriginsButThePageDoes`.
+
 ## 2027-01-01 — An unknown request is never shown as an unsubscription, and stays in its clinic
 
 - Question: a row of an unknown `type` in `inbound_opt_outs` made the unsubscribe page say "done" to a patient who had not unsubscribed, or whose unsubscription could not be applied. And it blocked its email in all the clinics, whatever its `clinic_id`.

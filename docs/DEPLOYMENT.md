@@ -191,6 +191,8 @@ The worker that applies the opt-outs is a task of the backend, without a switch 
 
 There is no flag that refuses the sendings, on purpose: it would not stop the `STOP` replies from arriving, which is what fills the inbox. (The **previous** version, which does not read the inbox, does run with its sendings disabled for a while: step 7.) The messages that the new version still sends meanwhile (retries, follow-up waves) are safe: it checks the inbox right before each one.
 
+**Prepare the acceptance check of step 8 before step 1**, while the dashboard still works: a waitlist entry with Arpan's own number, with his agreement, in an internal test clinic, with the SMS consent and not opted out.
+
 **The inbox query**, used at each step. Never select `contact_key`, which is a phone number or an email:
 
 ```sql
@@ -234,7 +236,9 @@ FROM inbound_opt_outs WHERE processed_at IS NULL GROUP BY type;
    - Nothing: go on.
    - Any row: **do not start the previous version.** Deploy the new one again, still without any public domain, and go back to step 2. If it cannot start, apply each row by hand (below).
 6. **List the replies once more** (step 3), for those received since the last list. Nothing runs any more: apply them by hand, with "An opt-out without a row" below.
-7. **Deploy the previous version, still without traffic and with its sendings disabled**, and keep the tables and columns of `V9`: it ignores them, and starts with them. Deploy its commit, rather than with the **Rollback** of Railway, which restores the variables of the old deployment. Note the current values, then set, for this deployment:
+7. **Deploy the previous version, still without traffic and with its sendings disabled.** **Needs Arpan's approval**, for the variables and for the deployment. Keep the tables and columns of `V9`: this version ignores them, and starts with them. Deploy its commit, rather than with the **Rollback** of Railway, which restores the variables of the old deployment.
+
+   **Set the variables BEFORE the deployment**: they must be there from the first start, since this version sends as soon as it runs, and does not read the inbox. Note the current values, set those below, and save them without deploying: hold **Alt** while clicking **Deploy** ([staged changes](https://docs.railway.com/deployments/staged-changes)). A plain **Deploy** would redeploy the service at once. Check that they are saved, and only then deploy the commit:
 
    ```env
    # No message can leave: .invalid never exists (RFC 2606), so every call to a provider fails.
@@ -250,13 +254,23 @@ FROM inbound_opt_outs WHERE processed_at IS NULL GROUP BY type;
    ```
 
    - Keep `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_FROM_NUMBER`: the token checks the signature of the replies, and without it every `STOP` would be refused. If `NOTIFICATION_WEBHOOK_URL` is set, give it the same `.invalid` address.
-   - This version tries a message once: one that fails here is lost, hence the last two locks. Check in the variables of the **active** deployment that all of them are there, before going on.
-8. **Reopen the network, so that the webhook receives the replies again**: undo step 1. The sendings are still disabled. Check `GET /api/health`, then that an unsigned request reaches the application: `curl -si -X POST https://api.creneaulibre.ca/api/webhooks/twilio/sms` must answer `403` with `INVALID_SIGNATURE` (a `403` of Cloudflare has no such code). Note the time in UTC: it is `T1`. From `T1` on, this version applies a `STOP` to the entries before it answers Twilio.
+   - This version tries a message once: one that fails here is lost, hence the last two locks. Check in the variables of the **active** deployment that all of them are there, before going on. If one is missing, **Remove** the deployment, and start this step again.
+   - **Until step 10, the unsubscribe page does not work**, like the rest of the frontend: its origin is refused (`403 CORS_REJECTED`), nothing is recorded, and the patient sees an error. **From step 8 on, the one-click link of the mail software works** (`List-Unsubscribe-Post`): its servers call the API directly with a `POST` without any `Origin`, which the CORS filter lets through, and this version applies it at once. A mail software that sends an `Origin` would be refused. Before step 8, neither works, since the network is closed. So keep these steps short: a patient refused here has to try again after step 10.
+8. **Reopen the network, so that the webhook receives the replies again**: undo step 1. **Needs Arpan's approval.** The sendings are still disabled. Check `GET /api/health`, then that an unsigned request reaches the application: `curl -si -X POST https://api.creneaulibre.ca/api/webhooks/twilio/sms` must answer `403` with `INVALID_SIGNATURE` (a `403` of Cloudflare has no such code). Note the time in UTC: it is `T1`. From `T1` on, this version applies a `STOP` to the entries before it answers Twilio.
+   - **This `403` only proves that the webhook can be reached**, neither that Twilio calls it, nor that its signature is accepted (`TWILIO_AUTH_TOKEN`, URL), nor that a `STOP` is applied.
+   - **The real acceptance check: a test `STOP` from Arpan's own number, with his agreement**, and no other number. Use the entry prepared before step 1. In one SQL session, set `SET @key = '+1514XXXXXXX';` (his number), and run the `still_notifiable` query of "Apply it by hand" below: it must give `1` or more. Arpan sends `STOP` to our Twilio number from his phone. Within a minute, check that:
+     - the same query gives `0`, without any `UPDATE` by hand;
+     - the logs show `SMS opt-out received: N waitlist entries updated`, with the same `N`;
+     - Monitor → Logs → Errors, in Twilio, shows no error for the webhook.
+
+     Arpan then replies `START`, and the query must give the first number again. Twilio answers both with its own confirmation SMS. In step 9, the last keyword of his number is thus an opt-in: nothing to apply.
+   - If the `STOP` is not applied, **do not go on**: the replies of the patients are not applied either. Find out why (signature, URL of the webhook in Twilio), fix it, take a new `T1`, and do this check again. If it cannot be done, nothing proves that a `STOP` is applied: tell Arpan, who decides whether to go on.
 9. **Only now, list the replies from `T0` minus 10 minutes until now** (step 3), at least one minute after `T1`, and apply by hand the opt-outs found, with "An opt-out without a row" below. This list leaves no gap: what was received before `T1` is in it, and what comes after is received by the webhook.
    - For each number, only the last keyword counts, as in step 3.
    - In Twilio, Monitor → Logs → Errors must show no error for the webhook (`11200`, or any other) since `T1`. Otherwise, fix it, take a new `T1`, and list again.
    - `still_notifiable` must be `0` for each number. **Do not go on before that**: the previous version does not read `inbound_opt_outs`.
-10. **Enable the sendings again**: put back the values noted in step 7 for the first four variables, and for `NOTIFICATION_WEBHOOK_URL` if you changed it (remove `TWILIO_BASE_URL` and `RESEND_BASE_URL` if they were not set), in a single deployment. The network stays open, and the two instances overlap: both write a `STOP` to the entries directly, and both read them before each message. Check `GET /api/health` and a login.
+   - **Catch up once more, right before step 10**, once its approval is given and nothing else is left to do: list the replies from `T1` minus 10 minutes until now (step 3), and look at the errors of the webhook again. Time has passed since the list above, and a reply that the webhook missed meanwhile would only be found after the first messages. Apply any missing opt-out by hand, with `still_notifiable` at `0`. If one was missing, find out why before going on.
+10. **Enable the sendings again. Needs Arpan's approval**: from here on, real patients receive messages. Only right after the last catch-up of step 9. Put back the values noted in step 7 for the first four variables, and for `NOTIFICATION_WEBHOOK_URL` if you changed it (remove `TWILIO_BASE_URL` and `RESEND_BASE_URL` if they were not set), in a single deployment. The network stays open, and the two instances overlap: both write a `STOP` to the entries directly, and both read them before each message. Check `GET /api/health` and a login.
 11. **Verify.** List the replies once more from `T1` minus 10 minutes, look for errors of the webhook in Twilio since `T1`, and apply any missing opt-out at once. Nothing should be missing. What is left is the risk of any deployment: a reply that Twilio could not deliver during the change of instance itself. Then remove the two `RAILWAY_DEPLOYMENT_*` variables, if they were not set before.
 
 The messages still `PENDING` in `notification_outbox` are not sent by the previous version. If the new one is deployed again, those whose offer has expired are not sent: they are reported as failures (`OFFER_EXPIRED`), or cancelled if they had become useless.
@@ -300,12 +314,26 @@ Meanwhile, a patient of this email who uses the unsubscribe link gets "service b
 
 Inspect it first: find out which version wrote it, and what it means. Then choose, **only with Arpan's approval** for any write in production:
 
-- **Correct its type, while the application runs**: it then applies the row by itself within a minute, with the audit log. Prefer this. Type `STOP` for a phone number, `UNSUBSCRIBE` for an email, which also needs its clinic:
+- **Correct its type, while the application runs**: it then applies the row by itself within a minute, with the audit log. Prefer this. Type `STOP` for a phone number, `UNSUBSCRIBE` for an email, which also needs its clinic.
+
+  **For an email whose row has no clinic: one row per clinic.** The row protects the patient in all the clinics, but once corrected, it is only about one. If its clinic is known for certain, correct it. If nobody knows, first add a row for each of the other clinics that hold this email, with this `INSERT`, and only then correct this one. The new rows wait behind it, so the patient is protected all along. In the other order, the other clinics could write to the patient again.
+
+  ```sql
+  -- A write: needs Arpan's approval. ONLY if the row has no clinic and nobody knows which one. Same session as step 1.
+  SELECT DISTINCT clinic_id FROM waitlist_entries WHERE LOWER(TRIM(patient_email)) = @key;
+  SET @right_clinic = 0;       -- any of them: the one for the row itself, below
+  INSERT INTO inbound_opt_outs (type, contact_key, clinic_id, received_at)
+  SELECT DISTINCT 'UNSUBSCRIBE', @key, clinic_id, @at FROM waitlist_entries
+  WHERE @clinic IS NULL AND @key LIKE '%@%' AND LOWER(TRIM(patient_email)) = @key AND clinic_id <> @right_clinic;
+  SELECT ROW_COUNT() AS added; -- Must be the number of clinics above, minus 1. Otherwise, stop.
+  ```
+
+  Then, in all the cases, the row itself:
 
   ```sql
   -- A write: needs Arpan's approval. @id comes from step 1.
   SET @right_type = 'STOP';    -- or 'UNSUBSCRIBE'
-  SET @right_clinic = NULL;    -- for an UNSUBSCRIBE: the id of its clinic, never NULL
+  SET @right_clinic = NULL;    -- for an UNSUBSCRIBE: the id of its clinic (or the one chosen above), never NULL
   UPDATE inbound_opt_outs SET type = @right_type, clinic_id = @right_clinic
   WHERE id = @id AND processed_at IS NULL
     AND (@right_type = 'STOP' AND contact_key LIKE '+%' AND @right_clinic IS NULL

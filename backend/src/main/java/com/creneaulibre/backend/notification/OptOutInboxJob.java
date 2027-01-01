@@ -19,7 +19,6 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -113,24 +112,23 @@ public class OptOutInboxJob {
     /** Only counts: an administrator has to find out why (docs/DEPLOYMENT.md). Each instance reports on its own. */
     private void reportDelayed() {
         Instant now = clock.instant();
-        Map<Channel, List<Overdue>> delayed = inbox.findReceivedBefore(now.minus(settings.alertAfter())).stream()
-                .collect(Collectors.groupingBy(overdue -> channelOf(overdue.type())));
-        reportedAt.keySet().retainAll(delayed.keySet());
-        delayed.forEach((channel, requests) -> {
+        List<Overdue> delayed = inbox.findReceivedBefore(now.minus(settings.alertAfter()));
+        reportedAt.keySet().retainAll(delayed.stream().map(overdue -> channelOf(overdue.channel())).toList());
+        for (Overdue overdue : delayed) {
+            Channel channel = channelOf(overdue.channel());
             Instant reported = reportedAt.get(channel);
             if (reported != null && now.isBefore(reported.plus(settings.alertAfter()))) {
-                return;
+                continue;
             }
             reportedAt.put(channel, now);
             log.error("{} channel={} count={} oldestId={}: not applied after {}", OPT_OUT_DELAYED, channel,
-                    requests.stream().mapToInt(Overdue::count).sum(),
-                    requests.stream().mapToLong(Overdue::oldestId).min().orElseThrow(), settings.alertAfter());
+                    overdue.count(), overdue.oldestId(), settings.alertAfter());
             alerts.recordFailure(channel, OPT_OUT_DELAYED);
-        });
+        }
     }
 
-    private static Channel channelOf(InboundOptOut.Type type) {
-        return type.channel() == ContactChannel.SMS ? Channel.SMS : Channel.EMAIL;
+    private static Channel channelOf(ContactChannel channel) {
+        return channel == ContactChannel.SMS ? Channel.SMS : Channel.EMAIL;
     }
 
     /** The safety net of {@link InboundOptOuts#delete}: no contact is kept longer, even if the application stopped. */
@@ -166,7 +164,7 @@ public class OptOutInboxJob {
             // Claimed until the end of the lease, then tried again. The next contacts must not wait for this one.
             log.error("{} id={} type={} {}", OPT_OUT_NOT_APPLIED, request.id(), request.type(),
                     e.getClass().getSimpleName());
-            alerts.recordFailure(channelOf(request.type()), OPT_OUT_NOT_APPLIED);
+            alerts.recordFailure(channelOf(request.type().channel()), OPT_OUT_NOT_APPLIED);
             return false;
         }
         if (changed.isEmpty()) {

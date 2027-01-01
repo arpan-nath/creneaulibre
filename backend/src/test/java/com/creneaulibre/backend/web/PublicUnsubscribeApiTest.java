@@ -1,6 +1,7 @@
 package com.creneaulibre.backend.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -15,6 +16,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.json.JsonCompareMode;
@@ -116,6 +118,27 @@ class PublicUnsubscribeApiTest extends ApiTestSupport {
 
         assertThat(jdbc.queryForObject("SELECT CAST(MIN(email_unsubscribed_at) AS CHAR(19)) FROM waitlist_entries",
                 String.class)).isEqualTo("2027-01-01 00:00:00");
+    }
+
+    /**
+     * The mail software calls the one-click link from its servers, without any Origin: it works whatever the allowed
+     * origins. The page of the frontend, from an origin that is not allowed, records nothing. The rollback of V9 closes
+     * them all for a while (docs/DEPLOYMENT.md, section 7).
+     */
+    @Test
+    void theOneClickLinkDoesNotDependOnTheAllowedOriginsButThePageDoes() throws Exception {
+        String path = path(tokenOf("clinique-rosemont"));
+
+        mockMvc.perform(get(path).header(HttpHeaders.ORIGIN, "https://not-allowed.example"))
+                .andExpect(error(403, "CORS_REJECTED"));
+        mockMvc.perform(post(path).header(HttpHeaders.ORIGIN, "https://not-allowed.example"))
+                .andExpect(error(403, "CORS_REJECTED"));
+        assertThat(pendingUnsubscriptions()).isZero();
+
+        assertAnswer(mockMvc.perform(post(path).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .content("List-Unsubscribe=One-Click")), true);
+        applyOptOuts();
+        assertThat(unsubscribed()).containsExactly("Marie");
     }
 
     @Test
