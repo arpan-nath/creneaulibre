@@ -967,6 +967,57 @@ describe("polling", () => {
     ).toBeNull();
   });
 
+  it("opens a new window for a new wave after Actualiser was followed only by failures", async () => {
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    const update = await openAlone();
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+
+    read.mockRejectedValue(down());
+    await click(TEXTS.fr.refresh);
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+
+    read.mockResolvedValue(withIds(answer(["SMS", "PENDING"]), 2));
+    await update("2");
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+    read.mockClear();
+    await advance(DELIVERY_POLL_MS);
+    expectReads(1);
+    await advance(DELIVERY_POLL_LIMIT_MS - DELIVERY_POLL_MS - 1);
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+    await advance(1);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+  });
+
+  it("counts Actualiser once when its answer brings new ids", async () => {
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    const update = await openAlone();
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+
+    // Window 2: the manual refresh and its new id are the same window.
+    read.mockResolvedValue(withIds(answer(["SMS", "PENDING"]), 2));
+    await click(TEXTS.fr.refresh);
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+
+    // Windows 3 to 10 are still available to new waves.
+    for (let wave = 3; wave <= DELIVERY_MAX_WINDOWS; wave++) {
+      await advance(DELIVERY_POLL_LIMIT_MS);
+      expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+      read.mockResolvedValue(withIds(answer(["SMS", "PENDING"]), wave));
+      await update(String(wave));
+      expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+    }
+
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    read.mockResolvedValue(
+      withIds(answer(["SMS", "PENDING"]), DELIVERY_MAX_WINDOWS + 1),
+    );
+    await update("last");
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+  });
+
   it("counts the windows opened by Actualiser toward the 10 windows", async () => {
     read.mockResolvedValue(answer(["SMS", "PENDING"]));
     const update = await openAlone();

@@ -219,6 +219,8 @@ export function useSlotDeliveries({
       ) {
         next = null;
         expiredRef.current = true;
+        // Even if every read of the manual window failed, a later wave opens one.
+        manualWindowRef.current = false;
         // Nothing is retried any more: the button is left.
         setResult(
           (known) =>
@@ -265,7 +267,9 @@ export function useSlotDeliveries({
             (seenIdsRef.current.size > 0 &&
               ids.some((id) => !seenIdsRef.current.has(id)));
           for (const id of ids) seenIdsRef.current.add(id);
-          const counted = manualWindowRef.current;
+          // A window that ended while the page was hidden no longer counts a
+          // later wave as part of its manual refresh.
+          const counted = manualWindowRef.current && !windowOver;
           manualWindowRef.current = false;
           if (
             newWave &&
@@ -273,6 +277,7 @@ export function useSlotDeliveries({
             windowsRef.current < DELIVERY_MAX_WINDOWS
           ) {
             windowsRef.current += 1;
+            manualWindowRef.current = false;
             windowStartRef.current = Date.now();
             succeededRef.current = true;
             expiredRef.current = false;
