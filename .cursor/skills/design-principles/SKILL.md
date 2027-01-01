@@ -7,7 +7,7 @@ description: CréneauLibre decision principles, untouchable rules and the action
 
 Priorities, in order: **reliability > 2-minute clinic onboarding > sales**.
 
-"Enforced by" names the test that fails if the rule is broken. Unless stated otherwise, backend tests run in both CI jobs `backend` (H2) and `backend-mysql` (MySQL 8).
+"Enforced by" names the test that fails if the rule is broken. Unless stated otherwise, backend tests run in the CI jobs `backend` (H2), `backend-mysql` (MySQL 8) and `backend-mysql-97` (MySQL 9.7.4, as in production).
 
 ## Untouchable rules
 
