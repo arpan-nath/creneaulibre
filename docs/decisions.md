@@ -17,6 +17,13 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 
 ## Entries
 
+## 2027-01-01 — At the same microsecond, the opt-out stays; an unknown type is reported
+
+- QA found that a `START` received at the same microsecond as the last opt-out cancelled it if its id was higher. An `INSERT` that is tried again gets a higher id, so the id does not tell the order of the patient. This replaces the tie-breaking of the entry below.
+- A `START` only applies if its `received_at` is **strictly later** than the last opt-out. The gate that reads the pending inbox (`InboundOptOuts#pendingOptOut`) follows the same rule, against the last pending opt-out. The worker still reads the rows in the order (`received_at`, `id`), which only determines the sequence of processing: whichever comes first, two requests of the same microsecond leave an opt-out in place. Emails still have no resubscription.
+- A row of an unknown `type` is reported as ERROR `OPT_OUT_NOT_APPLIED`, with its id only, and in the grouped alert, once per lease. It stays in the inbox, not processed, for inspection, and is not purged. The other contacts are applied. The later requests of the same contact wait behind it, and its contact receives no message.
+- Rollback: the `STOP` replies are recovered from 10 minutes before `T0`, and the last recovery is done before the traffic is reopened.
+
 ## 2027-01-01 — A late `START` never cancels a later `STOP`
 
 - Question: QA gave its GO for the send retries, with a hole in rule 2. A `START` whose `INSERT` is tried again for seconds can arrive in the inbox after a later `STOP` was applied and deleted. It then re-enabled the SMS. What should a `START` be compared with?

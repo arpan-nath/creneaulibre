@@ -60,6 +60,24 @@ abstract class ApiTestSupport {
         optOutInbox.applyDue();
     }
 
+    @Autowired
+    private JdbcTemplate fixtureJdbc;
+
+    /**
+     * For the webhook helpers: the clock of most tests does not move, but a START that follows an opt-out is received
+     * later. Each pending START is moved one microsecond forward. The equality itself is tested in OptOutInboxTest.
+     */
+    void applyRepliesOneMicrosecondApart() {
+        var starts = fixtureJdbc.query(
+                "SELECT id, received_at FROM inbound_opt_outs WHERE type = 'START' AND processed_at IS NULL",
+                (rs, n) -> Map.entry(rs.getLong("id"), rs.getObject("received_at", java.time.LocalDateTime.class)));
+        for (var start : starts) {
+            fixtureJdbc.update("UPDATE inbound_opt_outs SET received_at = ? WHERE id = ?",
+                    start.getValue().plusNanos(1_000), start.getKey());
+        }
+        applyOptOuts();
+    }
+
     @BeforeEach
     @AfterEach
     void clear() {

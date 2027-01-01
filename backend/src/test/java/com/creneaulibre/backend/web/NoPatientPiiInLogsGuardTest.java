@@ -932,7 +932,7 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
     private ResultActions receive(String from, String text) throws Exception {
         ResultActions answer = mockMvc.perform(reply(from, text).header("X-Twilio-Signature", TwilioSignatures.sign(
                 TWILIO_TOKEN, "http://localhost" + TWILIO_WEBHOOK, Map.of("From", from, "Body", text))));
-        applyOptOuts();
+        applyRepliesOneMicrosecondApart();
         return answer;
     }
 

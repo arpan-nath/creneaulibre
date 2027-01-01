@@ -9,7 +9,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
-import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.creneaulibre.backend.consent.InboundOptOut.Type;
 import com.creneaulibre.backend.consent.InboundOptOuts;

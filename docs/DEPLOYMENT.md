@@ -204,9 +204,9 @@ FROM inbound_opt_outs WHERE processed_at IS NULL GROUP BY type;
    - Check that `https://api.creneaulibre.ca/api/health` no longer answers from outside, **and** that the same deployment is still active in Railway, with no new start in its logs.
    - From now on, the frontend shows errors, and Twilio cannot deliver the replies (error [11200](https://www.twilio.com/docs/api/errors/11200)). It only retries a connection that it could not open, once, and never later ([connection overrides](https://www.twilio.com/docs/usage/webhooks/webhooks-connection-overrides)). Step 3 finds these replies.
 2. **Drain the inbox.** Run the query until it returns nothing, twice, 10 seconds apart. It normally takes a few seconds. If a row stays for more than a minute, search the logs for `OPT_OUT_NOT_APPLIED` and `OPT_OUT_DELAYED`, then see "A row that is never applied" below.
-3. **Recover the `STOP` replies received since `T0`**, from Twilio, read-only:
-   - **Console**: Monitor → Logs → Messaging, from `T0` to now, direction incoming ([messaging logs](https://www.twilio.com/docs/messaging/features/messaging-logs)). The list can be exported to CSV: it holds phone numbers and texts, so delete the file afterwards, and never commit nor send it.
-   - **Or the API**, with a `GET`, which changes nothing ([Message resource](https://www.twilio.com/docs/messaging/api/message-resource), [message history](https://www.twilio.com/docs/messaging/tutorials/how-to-retrieve-and-modify-message-history)). `To` is our number, so only the incoming messages are returned. No parameter filters the body: `jq` does it here. `DateSent` is a day, in GMT: start from the day of `T0`, then compare `date_sent` with `T0`.
+3. **Recover the `STOP` replies received since `T0` minus 10 minutes**, from Twilio, read-only. This margin of 10 minutes covers the clocks and a cut that began a little before the time noted. A duplicate is harmless: the same opt-out applied twice leaves the patient opted out (it is idempotent).
+   - **Console**: Monitor → Logs → Messaging, from `T0` minus 10 minutes to now, direction incoming ([messaging logs](https://www.twilio.com/docs/messaging/features/messaging-logs)). The list can be exported to CSV: it holds phone numbers and texts, so delete the file afterwards, and never commit nor send it.
+   - **Or the API**, with a `GET`, which changes nothing ([Message resource](https://www.twilio.com/docs/messaging/api/message-resource), [message history](https://www.twilio.com/docs/messaging/tutorials/how-to-retrieve-and-modify-message-history)). `To` is our number, so only the incoming messages are returned. No parameter filters the body: `jq` does it here. `DateSent` is a day, in GMT: start from the day of `T0` minus 10 minutes (the previous day, if that is before midnight), then compare `date_sent` with `T0` minus 10 minutes.
 
      ```bash
      curl -sG "https://api.twilio.com/2010-04-01/Accounts/$TWILIO_ACCOUNT_SID/Messages.json" \
@@ -221,7 +221,7 @@ FROM inbound_opt_outs WHERE processed_at IS NULL GROUP BY type;
 
      If there is a next page, call `https://api.twilio.com` followed by that path as well.
    - The keywords are those of `TwilioWebhookService` (`OPT_OUT` and `OPT_IN`). The message does not say what Advanced Opt-Out understood: **add the keywords customized in Twilio**, if any, and read the other replies, for example "stop please".
-   - For each number, only the last keyword counts. If it is an opt-in, do nothing: at worst the patient replies `START` again. If it is an opt-out, add it to the inbox **while the new version still runs**: it applies it, with the right clinic and the audit log. Number in E.164, `date_sent` in UTC. Repeating it is harmless.
+   - For each number, only the last keyword counts. If it is an opt-in, do nothing: at worst the patient replies `START` again. If it is an opt-out, add it to the inbox **while the new version still runs**: it applies it, with the right clinic and the audit log. Number in E.164, `date_sent` in UTC. Repeating it is harmless: a duplicate is safe, since the opt-out is idempotent.
 
      ```sql
      -- A write: needs Arpan's approval.
@@ -235,7 +235,8 @@ FROM inbound_opt_outs WHERE processed_at IS NULL GROUP BY type;
    - Any row: **do not start the previous version.** Deploy the new one again, still without any public domain, and go back to step 2. If it cannot start, apply each row by hand (below).
 6. **List the replies once more** (step 3), for those received since the last list. Nothing runs any more: apply them by hand, with "An opt-out without a row" below.
 7. **Deploy the previous version**, still without traffic, and keep the tables and columns of `V9`: it ignores them, and starts with them. Without traffic, it could still send the follow-up waves: deploy its commit with `EXPIRATION_ENABLED=false`, rather than with the **Rollback** of Railway, which restores the variables of the old deployment.
-8. **Restore the traffic**, check `GET /api/health`, a login and the Twilio webhook, then set `EXPIRATION_ENABLED` back. At once, list the replies a last time, up to the first one that the webhook received, and apply them by hand. Until then, a clinic that cancels a slot could reach one of these patients; Twilio itself blocks the keywords that it knows (`21610`), but not `ARRET` unless it was added to Advanced Opt-Out.
+8. **List the replies a last time**, before reopening the traffic (step 3), with the same margin, and apply by hand the opt-outs found, with "An opt-out without a row" below. Check that the opt-outs are applied to the entries: the previous version does not read `inbound_opt_outs`. Do not reopen the traffic before that.
+9. **Restore the traffic**, check `GET /api/health`, a login and the Twilio webhook, then set `EXPIRATION_ENABLED` back. Afterwards, only to verify, list the replies received between step 8 and the reopening, and apply any missing opt-out at once.
 
 The messages still `PENDING` in `notification_outbox` are not sent by the previous version. If the new one is deployed again, those whose offer has expired are not sent: they are reported as failures (`OFFER_EXPIRED`), or cancelled if they had become useless.
 
@@ -267,6 +268,8 @@ SELECT COUNT(*) FROM contact_send_locks;
 ```
 
 Also read the class of the exception after `OPT_OUT_NOT_APPLIED id=...` in the logs.
+
+A row whose `type` is unknown (log: `OPT_OUT_NOT_APPLIED id=... unknown type`) stays as it is, not processed, for inspection. It is reported again at each end of the lease. The other contacts are applied; the later requests of the same contact wait behind it, and the messages to this contact are refused. Inspect it first, then correct its type to the right one, or apply it by hand as a `STOP` or an `UNSUBSCRIBE`, **only with Arpan's approval** for any write in production.
 
 **2. Apply it by hand**, only if the cause cannot be fixed. **These are writes in production: they need Arpan's explicit approval**, after a backup, and on the result of the queries above.
 
