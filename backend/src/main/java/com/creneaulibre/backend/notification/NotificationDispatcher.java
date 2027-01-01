@@ -6,7 +6,6 @@ import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.SlotStatus;
 import com.creneaulibre.backend.notification.NotificationOutbox.Claim;
-import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.service.PublicLinks;
 import java.time.Clock;
@@ -36,13 +35,18 @@ public class NotificationDispatcher {
 
     /**
      * @param notification null if it must not be sent
-     * @param refusal why, as a code; otherwise null
+     * @param refusal why it is no longer wanted, as a code; otherwise null
+     * @param expired still wanted, but the offer ended before the message could leave
      * @param deadline the message is useless from then on
      */
-    private record Plan(OfferNotification notification, String refusal, Instant deadline) {
+    private record Plan(OfferNotification notification, String refusal, boolean expired, Instant deadline) {
 
         static Plan refused(String code) {
-            return new Plan(null, code, null);
+            return new Plan(null, code, false, null);
+        }
+
+        static Plan tooLate() {
+            return new Plan(null, null, true, null);
         }
     }
 
@@ -59,9 +63,14 @@ public class NotificationDispatcher {
     NotificationDispatcher(NotificationOutbox outbox, SlotOfferRepository offers, PublicLinks links,
             ConsentGatedNotificationSender gate, RetryProperties retry, NotificationProperties notifications,
             RetryBackoff backoff, OpsAlertService alerts, Clock clock, PlatformTransactionManager transactionManager) {
+        // Nothing else is covered: waiting for a database connection, reading the offer and the consent, recording the
+        // SMS, or a pause of the JVM. If the lease ends because of them, no message is received twice. Before start(),
+        // the claim is lost and nothing is sent. After it, the next worker finds SEND_STARTED: it gives up, or sends
+        // again only what the provider deduplicates. The price is a false AMBIGUOUS failure (docs/decisions.md).
         if (retry.claimLease().compareTo(notifications.connectTimeout().plus(notifications.readTimeout())) <= 0) {
             throw new IllegalArgumentException("app.notification.retry.claim-lease must be longer than "
-                    + "app.notifications.connect-timeout and read-timeout together: a message could be sent twice");
+                    + "app.notifications.connect-timeout and read-timeout together: a message being sent would be "
+                    + "taken over, and could be reported as failed");
         }
         this.outbox = outbox;
         this.offers = offers;
@@ -81,12 +90,12 @@ public class NotificationDispatcher {
     /** Does nothing if the message is not due, is over, or is being sent by another thread or instance. */
     void dispatch(long outboxId) {
         Instant now = clock.instant();
-        outbox.claim(outboxId, now, now.plus(retry.claimLease())).ifPresent(claim -> dispatch(claim, now));
+        outbox.claim(outboxId, now, now.plus(retry.claimLease())).ifPresent(this::dispatch);
     }
 
-    private void dispatch(Claim claim, Instant now) {
-        if (claim.interrupted() && claim.channel() == Channel.SMS) {
-            // Same choice as for a provider that does not answer: nothing would recognize a second SMS.
+    private void dispatch(Claim claim) {
+        if (claim.interrupted() && !gate.deduplicatesRetries(claim.channel())) {
+            // Same choice as for a provider that does not answer: nothing would recognize a second message.
             fail(claim, claim.attempts(), DeliveryResult.ambiguous("SEND_INTERRUPTED_AMBIGUOUS"));
             return;
         }
@@ -95,12 +104,17 @@ public class NotificationDispatcher {
             fail(claim, claim.attempts(), DeliveryResult.permanent("SEND_INTERRUPTED"));
             return;
         }
-        Plan plan = freshRead.execute(status -> plan(claim, now));
+        Plan plan = freshRead.execute(status -> plan(claim));
+        if (plan.expired()) {
+            // Nobody told the patient in time, whatever the reason: not a silent cancellation.
+            fail(claim, claim.attempts(), DeliveryResult.permanent("OFFER_EXPIRED"));
+            return;
+        }
         if (plan.refusal() != null) {
             cancel(claim, plan.refusal());
             return;
         }
-        if (!outbox.start(claim, now)) {
+        if (!outbox.start(claim, clock.instant())) {
             logLostClaim(claim);
             return;
         }
@@ -108,7 +122,7 @@ public class NotificationDispatcher {
     }
 
     /** The state of the offer may have changed since the message was created, or since the previous attempt. */
-    private Plan plan(Claim claim, Instant now) {
+    private Plan plan(Claim claim) {
         SlotOffer offer = offers.findForDelivery(claim.offerId()).orElse(null);
         if (offer == null) {
             return Plan.refused("OFFER_NOT_FOUND");
@@ -118,7 +132,12 @@ public class NotificationDispatcher {
         if (clinicId != claim.clinicId() || !clinicId.equals(offer.getWaitlistEntry().getClinic().getId())) {
             return Plan.refused(CLINIC_MISMATCH);
         }
-        if (offer.getStatus() != OfferStatus.PENDING) {
+        // Read after the claim and the offer, which may both have waited for the database.
+        Instant now = clock.instant();
+        // The expiration task may have closed the offer already. It is also closed when the patient leaves the waitlist.
+        boolean expired = offer.isDueAt(now) && (offer.getStatus() == OfferStatus.PENDING
+                || offer.getStatus() == OfferStatus.EXPIRED && !offer.getWaitlistEntry().isClosed());
+        if (offer.getStatus() != OfferStatus.PENDING && !expired) {
             return Plan.refused("OFFER_NOT_PENDING");
         }
         if (slot.getStatus() != SlotStatus.OPEN) {
@@ -127,23 +146,23 @@ public class NotificationDispatcher {
         if (slot.hasStartedAt(now)) {
             return Plan.refused("SLOT_STARTED");
         }
-        if (offer.isDueAt(now)) {
-            return Plan.refused("OFFER_EXPIRED");
+        if (expired) {
+            return Plan.tooLate();
         }
         // The creation date as well, in case the ids start again from 1 in a new database with the same Resend account.
         String key = "outbox-" + claim.id() + "-" + claim.createdAt().getEpochSecond();
         Instant deadline = slot.getStartsAt().isBefore(offer.getExpiresAt())
                 ? slot.getStartsAt() : offer.getExpiresAt();
-        return new Plan(OfferNotification.of(claim.channel(), offer, links, key), null, deadline);
+        return new Plan(OfferNotification.of(claim.channel(), offer, links, key), null, false, deadline);
     }
 
     private DeliveryResult send(Claim claim, OfferNotification notification) {
         try {
             return gate.send(notification);
         } catch (Exception e) {
-            // Not a failure known to the senders: the message may have left. Only an email is recognized when sent again.
+            // Not a failure known to the senders: the message may have left.
             log.error("Échec d'envoi {}{}", claim.channel(), StackTraces.withoutMessages(e));
-            return claim.channel() == Channel.EMAIL
+            return gate.deduplicatesRetries(claim.channel())
                     ? DeliveryResult.retryable("UNEXPECTED_ERROR")
                     : DeliveryResult.ambiguous("UNEXPECTED_ERROR_AMBIGUOUS");
         }
@@ -192,7 +211,7 @@ public class NotificationDispatcher {
         }
         log.error("NOTIFICATION_DELIVERY_FAILED {}{}", describe(claim, attempts, result.errorCode()),
                 result.outcome() == DeliveryResult.Outcome.AMBIGUOUS
-                        ? " : no answer, the message may have been delivered. Not sent again, to avoid a duplicate" : "");
+                        ? " : the message may have been delivered. Not sent again, to avoid a duplicate" : "");
         if (!TWILIO_OPTED_OUT.equals(result.errorCode())) {
             alerts.recordFailure(claim.channel(), result.errorCode());
         }

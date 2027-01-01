@@ -9,7 +9,9 @@ import java.util.Set;
  */
 final class DeliveryClassifier {
 
-    /** Too many requests at once: https://www.twilio.com/docs/api/errors/20429 */
+    private static final int TOO_MANY_REQUESTS = 429;
+
+    /** Too many requests at once, not processed: https://www.twilio.com/docs/api/errors/20429 */
     private static final int TWILIO_TOO_MANY_REQUESTS = 20429;
 
     /** 429 as well, but they do not go away before the end of an offer. */
@@ -33,28 +35,41 @@ final class DeliveryClassifier {
     private DeliveryClassifier() {
     }
 
-    /** Twilio has no idempotency key: once it may have received the SMS, without any answer, it is not sent again. */
+    /**
+     * Sending an SMS is not idempotent, and Twilio has no idempotency key: a second attempt after a 500 can deliver it
+     * twice (https://www.twilio.com/docs/api/errors/20500). Only what was certainly not processed is sent again: no
+     * connection, or too many requests.
+     */
     static DeliveryResult twilio(HttpReply reply) {
         // The codes of Twilio have five digits; anything else could be a part of a phone number.
         boolean known = reply.code() >= 10_000 && reply.code() <= 99_999;
-        return classify("TWILIO", reply, known ? String.valueOf(reply.code()) : null,
-                isTransient(reply.status()) || reply.code() == TWILIO_TOO_MANY_REQUESTS,
-                DeliveryResult.ambiguous("TWILIO_READ_TIMEOUT_AMBIGUOUS"));
+        return classifyWithoutKey("TWILIO", reply, known ? String.valueOf(reply.code()) : null,
+                reply.status() == TOO_MANY_REQUESTS || reply.code() == TWILIO_TOO_MANY_REQUESTS);
     }
 
     /** Resend recognizes a second attempt by its Idempotency-Key, for 24 hours. */
     static DeliveryResult resend(HttpReply reply) {
         String name = RESEND_ERRORS.contains(reply.name()) ? reply.name() : null;
         boolean isTransient = name != null && RESEND_CONCURRENT.contains(name)
-                || isTransient(reply.status()) && (name == null || !RESEND_QUOTAS.contains(name));
+                || (reply.status() == TOO_MANY_REQUESTS || mayHaveBeenProcessed(reply.status()))
+                        && (name == null || !RESEND_QUOTAS.contains(name));
         return classify("RESEND", reply, name == null ? null : name.toUpperCase(Locale.ROOT), isTransient,
                 DeliveryResult.retryable("RESEND_READ_TIMEOUT"));
     }
 
-    /** The key is sent, but nothing guarantees that the service behind the webhook uses it. */
+    /** As for Twilio: the key is sent, but nothing guarantees that the service behind the webhook uses it. */
     static DeliveryResult webhook(HttpReply reply) {
-        return classify("WEBHOOK", reply, null, isTransient(reply.status()),
-                DeliveryResult.ambiguous("WEBHOOK_READ_TIMEOUT_AMBIGUOUS"));
+        return classifyWithoutKey("WEBHOOK", reply, null, reply.status() == TOO_MANY_REQUESTS);
+    }
+
+    /** For a provider that would not recognize a second attempt. */
+    private static DeliveryResult classifyWithoutKey(
+            String provider, HttpReply reply, String error, boolean notProcessed) {
+        if (reply.state() == HttpReply.State.ANSWERED && !notProcessed && mayHaveBeenProcessed(reply.status())) {
+            return DeliveryResult.ambiguous(provider + "_HTTP_" + reply.status() + "_AMBIGUOUS");
+        }
+        return classify(provider, reply, error, notProcessed,
+                DeliveryResult.ambiguous(provider + "_READ_TIMEOUT_AMBIGUOUS"));
     }
 
     /** @param error code given by the provider, safe to store; null without any */
@@ -74,7 +89,8 @@ final class DeliveryClassifier {
         };
     }
 
-    private static boolean isTransient(int status) {
-        return status == 408 || status == 429 || status >= 500;
+    /** Temporary, but without saying whether the message left. */
+    private static boolean mayHaveBeenProcessed(int status) {
+        return status == 408 || status >= 500;
     }
 }

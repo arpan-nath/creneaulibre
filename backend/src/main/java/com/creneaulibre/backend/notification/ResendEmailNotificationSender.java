@@ -28,6 +28,12 @@ class ResendEmailNotificationSender implements NotificationSender {
         this.from = resend.fromEmail();
     }
 
+    /** By the Idempotency-Key, for 24 hours: https://resend.com/docs/dashboard/emails/idempotency-keys */
+    @Override
+    public boolean deduplicatesRetries(OfferNotification.Channel channel) {
+        return true;
+    }
+
     @Override
     public DeliveryResult send(OfferNotification notification) {
         String subject = ConsentTexts.offerEmailSubject(notification.clinicName());

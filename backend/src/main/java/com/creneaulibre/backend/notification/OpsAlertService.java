@@ -7,6 +7,7 @@ import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -18,11 +19,15 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
 /**
- * Tells the administrators (ADMIN_EMAILS) that messages could not be delivered: at most one email per window, with
- * counts and error codes only. The details are in the logs (NOTIFICATION_DELIVERY_FAILED).
+ * Tells the administrators (ADMIN_EMAILS) that messages could not be delivered: at most one email per window to each of
+ * them, with counts and error codes only. Each one gets their own email, and does not see the addresses of the others.
+ * The details are in the logs (NOTIFICATION_DELIVERY_FAILED).
  *
- * <p>It never uses the outbox, nor reports its own failures to itself: an alert that fails is logged, and that is all.
- * Otherwise, a failure of Resend would cause alerts about the alerts. The counts are in memory, for each instance.
+ * <p>It never uses the outbox, nor reports its own failures to itself: otherwise, a failure of Resend would cause alerts
+ * about the alerts. An alert that fails is logged, and its counts are in the alert of the next window.
+ *
+ * <p>The window and the counts are in memory, for each instance of the application: with two instances, an administrator
+ * can receive two alerts per window, each about the failures of one instance. A restart loses the counts, not the logs.
  */
 @Component
 public class OpsAlertService {
@@ -33,22 +38,22 @@ public class OpsAlertService {
     }
 
     private final Duration window;
-    private final List<String> recipients;
     private final NotificationProperties.Resend resend;
     private final boolean active;
     private final URI url;
     private final RestClient client;
     private final Clock clock;
 
-    /** "channel code" to the number of failures since the last alert. Guarded by this. */
-    private final Map<String, Integer> failures = new TreeMap<>();
+    /** For each recipient, "channel code" to the number of failures not reported to them yet. Guarded by this. */
+    private final Map<String, Map<String, Integer>> failures = new LinkedHashMap<>();
     /** Guarded by this. */
     private Instant lastAlertAt;
 
     OpsAlertService(OpsAlertProperties settings, NotificationProperties notifications, AdminProperties admin,
             RestClient.Builder builder, Clock clock) {
         this.window = settings.window();
-        this.recipients = List.copyOf(admin.normalizedEmails());
+        List<String> recipients = List.copyOf(admin.normalizedEmails());
+        recipients.forEach(recipient -> failures.put(recipient, new TreeMap<>()));
         this.resend = notifications.resend();
         this.clock = clock;
         boolean complete = !recipients.isEmpty() && resend.missingVariables().isEmpty();
@@ -67,34 +72,54 @@ public class OpsAlertService {
     /** Only counts: called by the threads that send the messages. */
     synchronized void recordFailure(Channel channel, String errorCode) {
         if (active) {
-            failures.merge(channel + " " + errorCode, 1, Integer::sum);
+            failures.values().forEach(counts -> counts.merge(channel + " " + errorCode, 1, Integer::sum));
         }
     }
 
     /** Called by the scheduler: the failures of a same cancellation are therefore in the same alert. */
     public void sendIfDue() {
-        Map<String, Integer> reported;
+        Map<String, Map<String, Integer>> due = new LinkedHashMap<>();
         synchronized (this) {
             Instant now = clock.instant();
-            if (failures.isEmpty() || lastAlertAt != null && now.isBefore(lastAlertAt.plus(window))) {
+            failures.forEach((recipient, counts) -> {
+                if (!counts.isEmpty()) {
+                    due.put(recipient, new TreeMap<>(counts));
+                }
+            });
+            if (due.isEmpty() || lastAlertAt != null && now.isBefore(lastAlertAt.plus(window))) {
                 return;
             }
-            reported = new TreeMap<>(failures);
-            // Before the call, and whatever becomes of it: a failed alert is not sent again.
-            failures.clear();
+            // Before the calls, and whatever becomes of them: a failed alert waits for the next window.
             lastAlertAt = now;
         }
+        due.forEach((recipient, reported) -> {
+            if (send(recipient, reported)) {
+                forget(recipient, reported);
+            }
+        });
+    }
+
+    /** Only once they are reported, and not the failures recorded during the call. */
+    private synchronized void forget(String recipient, Map<String, Integer> reported) {
+        Map<String, Integer> counts = failures.get(recipient);
+        reported.forEach((error, count) -> counts.computeIfPresent(
+                error, (key, current) -> current.equals(count) ? null : current - count));
+    }
+
+    private boolean send(String recipient, Map<String, Integer> reported) {
         int total = reported.values().stream().mapToInt(Integer::intValue).sum();
         DeliveryResult result = DeliveryClassifier.resend(NotificationHttp.send(client.post()
                 .uri(url)
                 .headers(headers -> headers.setBearerAuth(resend.apiKey()))
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(new Email(resend.fromEmail(), recipients,
+                .body(new Email(resend.fromEmail(), List.of(recipient),
                         "[CréneauLibre] " + total + " message(s) not delivered", text(total, reported))),
                 Channel.EMAIL, "Resend (ops alert)"));
         if (result.outcome() != Outcome.SENT) {
             log.error("OPS_ALERT_NOT_SENT failures={} errorCode={}", total, result.errorCode());
+            return false;
         }
+        return true;
     }
 
     private String text(int total, Map<String, Integer> reported) {
@@ -104,7 +129,8 @@ public class OpsAlertService {
         reported.forEach((error, count) -> text.append("- ").append(error).append(": ").append(count).append('\n'));
         return text.append("\nDetails: search the logs of the backend for NOTIFICATION_DELIVERY_FAILED.\n"
                         + "The codes that end in AMBIGUOUS are messages that may have been delivered.\n"
-                        + "At most one alert is sent every ").append(window.toMinutes()).append(" minutes.\n")
+                        + "Each instance of the backend sends at most one alert every ")
+                .append(window.toMinutes()).append(" minutes.\n")
                 .toString();
     }
 }

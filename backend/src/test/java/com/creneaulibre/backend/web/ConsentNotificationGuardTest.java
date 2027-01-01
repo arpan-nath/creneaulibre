@@ -55,6 +55,9 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
     private static final Pattern TWILIO_RECIPIENT = Pattern.compile("(?:^|&)To=([^&]*)");
     private static final List<String> RECIPIENTS = new CopyOnWriteArrayList<>();
     private static volatile String twilioError;
+    private static volatile int twilioErrorStatus;
+    /** In the thread of the provider, which has received the SMS and not answered yet. */
+    private static volatile Runnable duringTheSms;
     private static HttpServer server;
 
     /** Null: the messages are sent at once. */
@@ -86,10 +89,11 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
                 Matcher to = TWILIO_RECIPIENT.matcher(body);
                 RECIPIENTS.add(to.find() ? URLDecoder.decode(to.group(1), StandardCharsets.UTF_8) : "?");
                 error = twilioError;
+                duringTheSms.run();
             }
             byte[] response = (error == null ? "{}" : error).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(error == null ? 201 : 400, response.length);
+            exchange.sendResponseHeaders(error == null ? 201 : twilioErrorStatus, response.length);
             exchange.getResponseBody().write(response);
             exchange.close();
         });
@@ -129,6 +133,8 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         RECIPIENTS.clear();
         delayed = null;
         twilioError = null;
+        twilioErrorStatus = 400;
+        duringTheSms = () -> { };
         patients = 0;
         clinic = register("Clinique Rosemont", "admin@rosemont.ca");
     }
@@ -602,6 +608,91 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         stop(phone(1));
         getAs(b.token(), b.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OPTED_OUT"));
         getAs(a.token(), a.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("UNAVAILABLE"));
+    }
+
+    /** Beta sent the last SMS that the patient received: the STOP answers it, not the one that Alpha failed to send. */
+    @ParameterizedTest
+    @CsvSource({"400, 21211", "401, 20003", "429, 20429"})
+    void aStopIsNotAttributedToAClinicWhoseSmsFailed(int status, int code) throws Exception {
+        TwoClinics clinics = twoClinicsOfMarie();
+        gate.send(notification(Channel.SMS, clinics.betaEntry(), phone(1)));
+        smsFails(status, code);
+        gate.send(notification(Channel.SMS, clinics.alphaEntry(), phone(1)));
+
+        stop(phone(1));
+
+        assertSmsStatuses(clinics, "UNAVAILABLE", "OPTED_OUT");
+    }
+
+    /** The SMS of Alpha may have been delivered: it is the most likely origin of the STOP. */
+    @Test
+    void aStopIsAttributedToTheClinicWhoseSmsMayHaveBeenDelivered() throws Exception {
+        TwoClinics clinics = twoClinicsOfMarie();
+        gate.send(notification(Channel.SMS, clinics.betaEntry(), phone(1)));
+        smsFails(500, 20500);
+        gate.send(notification(Channel.SMS, clinics.alphaEntry(), phone(1)));
+
+        stop(phone(1));
+
+        assertSmsStatuses(clinics, "OPTED_OUT", "UNAVAILABLE");
+    }
+
+    /** A failed attempt does not erase the earlier SMS that the same patient did receive. */
+    @Test
+    void aFailedSmsLeavesTheEarlierOneOfTheSameClinic() throws Exception {
+        TwoClinics clinics = twoClinicsOfMarie();
+        gate.send(notification(Channel.SMS, clinics.betaEntry(), phone(1)));
+        gate.send(notification(Channel.SMS, clinics.alphaEntry(), phone(1)));
+        smsFails(429, 20429);
+        for (int attempt = 0; attempt < 3; attempt++) {
+            gate.send(notification(Channel.SMS, clinics.alphaEntry(), phone(1)));
+        }
+
+        stop(phone(1));
+
+        assertSmsStatuses(clinics, "OPTED_OUT", "UNAVAILABLE");
+    }
+
+    /** The SMS arrives, and the patient replies, before Twilio has even answered the application. */
+    @Test
+    void aStopReceivedDuringTheCallIsAttributedToItsClinic() throws Exception {
+        TwoClinics clinics = twoClinicsOfMarie();
+        gate.send(notification(Channel.SMS, clinics.betaEntry(), phone(1)));
+        List<Exception> errors = new CopyOnWriteArrayList<>();
+        duringTheSms = () -> {
+            try {
+                stop(phone(1));
+            } catch (Exception e) {
+                errors.add(e);
+            }
+        };
+        gate.send(notification(Channel.SMS, clinics.alphaEntry(), phone(1)));
+
+        assertThat(errors).isEmpty();
+        assertSmsStatuses(clinics, "OPTED_OUT", "UNAVAILABLE");
+    }
+
+    private record TwoClinics(Session alpha, long alphaEntry, Session beta, long betaEntry) {
+    }
+
+    private TwoClinics twoClinicsOfMarie() throws Exception {
+        Session alpha = register("Clinique Alpha", "alpha@example.ca");
+        Session beta = register("Clinique Beta", "beta@example.ca");
+        return new TwoClinics(
+                alpha, createdId(postAs(alpha.token(), alpha.path("/waitlist"), entry(alpha, "marie", "SMS", 1))),
+                beta, createdId(postAs(beta.token(), beta.path("/waitlist"), entry(beta, "marie", "SMS", 1))));
+    }
+
+    private static void smsFails(int status, int code) {
+        twilioErrorStatus = status;
+        twilioError = "{\"code\": " + code + "}";
+    }
+
+    private void assertSmsStatuses(TwoClinics clinics, String alpha, String beta) throws Exception {
+        getAs(clinics.alpha().token(), clinics.alpha().path("/waitlist")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].smsStatus").value(alpha));
+        getAs(clinics.beta().token(), clinics.beta().path("/waitlist")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].smsStatus").value(beta));
     }
 
     private record ResultActionsPreview(String body) {

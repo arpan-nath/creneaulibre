@@ -113,7 +113,7 @@ app:
       # Delay between two runs of the task.
       poll-interval: ${NOTIFICATION_RETRY_POLL_INTERVAL:15s}
       # After this time, an attempt that never ended is taken over. Must be longer than the connect and read timeouts
-      # together: the application refuses to start otherwise.
+      # together: the application refuses to start otherwise. Other delays are not covered (docs/decisions.md).
       claim-lease: ${NOTIFICATION_RETRY_CLAIM_LEASE:60s}
       # Longest delay accepted from the Retry-After header of a provider.
       max-retry-after: ${NOTIFICATION_RETRY_MAX_RETRY_AFTER:5m}
@@ -121,7 +121,8 @@ app:
     # OPS_ALERT_EMAIL_ENABLED: email to ADMIN_EMAILS, through Resend, when messages could not be delivered. Counts and
     # error codes only.
     email-enabled: ${OPS_ALERT_EMAIL_ENABLED:false}
-    # OPS_ALERT_WINDOW: at most one email per window, for all the failures meanwhile.
+    # OPS_ALERT_WINDOW: at most one email per window to each administrator, for all the failures meanwhile. Counted by
+    # each instance of the application.
     window: ${OPS_ALERT_WINDOW:15m}
   expiration:
     # EXPIRATION_ENABLED / EXPIRATION_INTERVAL : tâche qui expire offres et créneaux (délai entre deux passages).

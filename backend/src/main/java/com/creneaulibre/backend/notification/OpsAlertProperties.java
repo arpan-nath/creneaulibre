@@ -4,7 +4,10 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
-/** @param window at most one alert is sent per window, for all the failures meanwhile */
+/**
+ * @param window each instance of the application sends at most one alert per window to each administrator, for all the
+ *     failures meanwhile
+ */
 @ConfigurationProperties("app.ops-alert")
 record OpsAlertProperties(@DefaultValue("false") boolean emailEnabled, @DefaultValue("15m") Duration window) {
 

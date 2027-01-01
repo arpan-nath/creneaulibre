@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.core.task.TaskRejectedException;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -67,6 +68,14 @@ class OfferNotificationListener {
             log.error("Envoi {} abandonné{}", notification.channel(), StackTraces.withoutMessages(e));
         }
         return false;
+    }
+
+    /** Free places in the queue of the executor; other threads may take some of them meanwhile. */
+    int remainingCapacity() {
+        return executor instanceof ThreadPoolTaskExecutor pool
+                ? pool.getThreadPoolExecutor().getQueue().remainingCapacity()
+                // Without a queue, as in the tests.
+                : Integer.MAX_VALUE;
     }
 
     private void send(QueuedNotification notification) {

@@ -10,7 +10,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param maxAttempts including the first one
  * @param jitterFactor 0.25: each delay varies by 25% at most, in both directions
- * @param claimLease time after which an attempt that never ended, because the application stopped, can be taken over
+ * @param claimLease time after which an attempt that never ended, because the application stopped, can be taken over;
+ *     what it covers is explained in NotificationDispatcher
  * @param maxRetryAfter longest delay that a provider can impose with Retry-After
  */
 @ConfigurationProperties("app.notification.retry")

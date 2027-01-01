@@ -95,11 +95,16 @@ class DeliveryClassificationTest {
             "403|{}|PERMANENT|TWILIO_HTTP_403",
             "404|{\"code\": 20404}|PERMANENT|TWILIO_20404",
             "422|{}|PERMANENT|TWILIO_HTTP_422",
-            "408|{}|RETRYABLE|TWILIO_HTTP_408",
+            // Sending an SMS is not idempotent: https://www.twilio.com/docs/api/errors/20500
+            "408|{}|AMBIGUOUS|TWILIO_HTTP_408_AMBIGUOUS",
             "429|{\"code\": 20429}|RETRYABLE|TWILIO_20429",
             "429|{}|RETRYABLE|TWILIO_HTTP_429",
-            "500|{\"code\": 20500}|RETRYABLE|TWILIO_20500",
-            "503|<html>|RETRYABLE|TWILIO_HTTP_503"})
+            "503|{\"code\": 20429}|RETRYABLE|TWILIO_20429",
+            "500|{\"code\": 20500}|AMBIGUOUS|TWILIO_HTTP_500_AMBIGUOUS",
+            "500|{}|AMBIGUOUS|TWILIO_HTTP_500_AMBIGUOUS",
+            "502|<html>|AMBIGUOUS|TWILIO_HTTP_502_AMBIGUOUS",
+            "503|<html>|AMBIGUOUS|TWILIO_HTTP_503_AMBIGUOUS",
+            "504|{\"message\": \"+15145550199\"}|AMBIGUOUS|TWILIO_HTTP_504_AMBIGUOUS"})
     void classifiesTheAnswersOfTwilio(int status, String body, Outcome outcome, String code) throws Exception {
         assertClassified(Provider.TWILIO, status, body, outcome, code);
     }
@@ -126,6 +131,7 @@ class DeliveryClassificationTest {
             "429|{\"name\": \"daily_quota_exceeded\"}|PERMANENT|RESEND_DAILY_QUOTA_EXCEEDED",
             "429|{\"type\": \"daily_quota_exceeded\"}|PERMANENT|RESEND_DAILY_QUOTA_EXCEEDED",
             "429|{\"name\": \"monthly_quota_exceeded\"}|PERMANENT|RESEND_MONTHLY_QUOTA_EXCEEDED",
+            "500|{}|RETRYABLE|RESEND_HTTP_500",
             "500|{\"name\": \"application_error\"}|RETRYABLE|RESEND_APPLICATION_ERROR",
             "503|{\"name\": \"service_unavailable\"}|RETRYABLE|RESEND_SERVICE_UNAVAILABLE"})
     void classifiesTheAnswersOfResend(int status, String body, Outcome outcome, String code) throws Exception {
@@ -135,8 +141,8 @@ class DeliveryClassificationTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
             "204||SENT|", "302|{}|PERMANENT|WEBHOOK_HTTP_302", "400|{\"code\": 21610}|PERMANENT|WEBHOOK_HTTP_400",
-            "408|{}|RETRYABLE|WEBHOOK_HTTP_408", "429|{}|RETRYABLE|WEBHOOK_HTTP_429",
-            "503|{}|RETRYABLE|WEBHOOK_HTTP_503"})
+            "408|{}|AMBIGUOUS|WEBHOOK_HTTP_408_AMBIGUOUS", "429|{}|RETRYABLE|WEBHOOK_HTTP_429",
+            "500|{}|AMBIGUOUS|WEBHOOK_HTTP_500_AMBIGUOUS", "503|{}|AMBIGUOUS|WEBHOOK_HTTP_503_AMBIGUOUS"})
     void classifiesTheAnswersOfTheWebhook(int status, String body, Outcome outcome, String code) throws Exception {
         assertClassified(Provider.WEBHOOK, status, body == null ? "" : body, outcome, code);
     }
@@ -144,7 +150,7 @@ class DeliveryClassificationTest {
     @ParameterizedTest
     @EnumSource(Provider.class)
     void keepsTheRetryAfterOfTheProvider(Provider provider) throws Exception {
-        status = 503;
+        status = 429;
         retryAfter = "42";
 
         assertThat(send(provider, url()).retryAfter()).isEqualTo("42");
@@ -240,6 +246,28 @@ class DeliveryClassificationTest {
                 socket.close();
             }
         }
+    }
+
+    /** From its documentation only: the key is sent to the webhook too, but nothing proves that it uses it. */
+    @Test
+    void onlyResendDeduplicatesTheRetries() {
+        Twilio twilio = new Twilio("AC123", "secret", "+15005550006", url(), "");
+        RestClient client = RestClient.create();
+        NotificationSender sms = new TwilioSmsNotificationSender(client, URI.create(url()), twilio, optOuts);
+        NotificationSender webhook = new WebhookNotificationSender(client, URI.create(url()));
+        NotificationSender resend = new ResendEmailNotificationSender(
+                client, URI.create(url()), new Resend("re", "o@example.com", url()));
+
+        for (Channel channel : Channel.values()) {
+            assertThat(sms.deduplicatesRetries(channel)).isFalse();
+            assertThat(webhook.deduplicatesRetries(channel)).isFalse();
+            assertThat(new LogNotificationSender().deduplicatesRetries(channel)).isFalse();
+            assertThat(resend.deduplicatesRetries(channel)).isTrue();
+        }
+        NotificationSender both = new RoutingNotificationSender(sms, resend);
+        assertThat(both.deduplicatesRetries(Channel.SMS)).isFalse();
+        assertThat(both.deduplicatesRetries(Channel.EMAIL)).isTrue();
+        assertThat(new RoutingNotificationSender(sms, webhook).deduplicatesRetries(Channel.EMAIL)).isFalse();
     }
 
     @Test

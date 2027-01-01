@@ -60,7 +60,8 @@ TWILIO_FROM_NUMBER=<+1514xxxxxxx>
 # TWILIO_SMS_WEBHOOK_URL=https://api.creneaulibre.ca/api/webhooks/twilio/sms
 RESEND_API_KEY=<re_...>
 RESEND_FROM_EMAIL=CréneauLibre <offres@creneaulibre.ca>
-# Optional: email to ADMIN_EMAILS when messages could not be delivered, at most one per window (off by default).
+# Optional: email to each of ADMIN_EMAILS when messages could not be delivered, at most one per window and per instance
+# of the backend (off by default).
 # OPS_ALERT_EMAIL_ENABLED=true
 # ADMIN_EMAILS also gives access to the usage statistics: see the README before adding an address.
 # ADMIN_EMAILS=<admin@...>

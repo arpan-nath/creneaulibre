@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class NotificationRetryJob {
 
-    /** Per run. The others wait for the next one: the queue of the executor is also used by the new offers. */
+    /** Per run, at most. The others wait for the next one. */
     private static final int BATCH_SIZE = 200;
 
     private final NotificationOutbox outbox;
@@ -23,11 +23,18 @@ public class NotificationRetryJob {
         this.clock = clock;
     }
 
-    /** The messages are sent by the notification executor: a slow provider must not delay the other scheduled tasks. */
+    /**
+     * The messages are sent by the notification executor: a slow provider must not delay the other scheduled tasks. They
+     * take half of the free places of its queue at most, so that the job never fills it: the new offers use it too.
+     */
     public void dispatchDue() {
-        for (QueuedNotification notification : outbox.findDue(clock.instant(), BATCH_SIZE)) {
+        int limit = Math.min(BATCH_SIZE, submitter.remainingCapacity() / 2);
+        if (limit == 0) {
+            return;
+        }
+        for (QueuedNotification notification : outbox.findDue(clock.instant(), limit)) {
             if (!submitter.submit(notification)) {
-                // Full: the next ones would be refused as well.
+                // Full, because of new offers meanwhile, or shutting down: the next ones would be refused as well.
                 return;
             }
         }

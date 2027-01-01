@@ -3,6 +3,7 @@ package com.creneaulibre.backend.web;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
@@ -321,6 +322,8 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
             long sms = add(clinic, SMS_PATIENT);
             long email = add(clinic, EMAIL_PATIENT);
             long elsewhere = add(other, SMS_PATIENT);
+            // Otherwise no SMS leaves, and the STOP answers no clinic.
+            doReturn(DeliveryResult.sent()).when(sender).send(any());
             postAs(clinic.token(), clinic.path("/slots/" + bookedSlot(clinic) + "/cancel"), null)
                     .andExpect(status().isOk()).andExpect(jsonPath("$.offersSent").value(2));
             secrets.addAll(tokens());
@@ -413,6 +416,29 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
             assertThat(logs).anySatisfy(log -> assertThat(log)
                     .contains("Échec d'envoi " + channel, "ConsentGatedNotificationSender", "\tat ", "Caused by: "));
         }
+        assertNoneIn(logs, secrets);
+    }
+
+    /** The SMS was refused, and the database fails as well: the refusal is still what is stored. */
+    @Test
+    void aFailedUndoOfAnSmsDispatchLogsNoPatientData() throws Exception {
+        List<String> secrets = new ArrayList<>(allSecrets());
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            String token = unsubscribeTokenOf(add(clinic, SMS_PATIENT));
+            long slot = bookedSlot(clinic);
+            doReturn(DeliveryResult.permanent("TWILIO_21211")).when(sender).send(any());
+            doThrow(new IllegalStateException(quoting(SMS_PATIENT, token), cause(SMS_PATIENT)))
+                    .when(optOuts).undoSmsDispatch(anyLong());
+            postAs(clinic.token(), clinic.path("/slots/" + slot + "/cancel"), null).andExpect(status().isOk());
+            secrets.addAll(tokens());
+            secrets.addAll(unsubscribeTokens());
+        });
+
+        assertThat(jdbc.queryForObject("SELECT last_error_code FROM notification_outbox", String.class))
+                .isEqualTo("TWILIO_21211");
+        assertThat(logs).anyMatch(log -> log.contains("dispatch could not be undone"));
         assertNoneIn(logs, secrets);
     }
 

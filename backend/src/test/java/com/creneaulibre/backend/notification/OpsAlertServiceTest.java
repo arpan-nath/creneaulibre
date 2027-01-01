@@ -35,19 +35,25 @@ import org.springframework.web.client.RestClient;
 @ExtendWith(OutputCaptureExtension.class)
 class OpsAlertServiceTest {
 
+    private static final String ADMIN = "ops@example.com";
     private static final String ADMINS = "Ops@example.com, second@example.com";
 
     private final MutableClock clock = new MutableClock(FixedClockConfig.NOW);
     private final List<JsonNode> received = new CopyOnWriteArrayList<>();
     private volatile int status = 200;
+    /** The only administrator whose emails are refused, with a 503. */
+    private volatile String refused;
+    private volatile Runnable duringTheCall = () -> { };
     private HttpServer server;
 
     @BeforeEach
     void startServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/emails", exchange -> {
-            received.add(new ObjectMapper().readTree(exchange.getRequestBody().readAllBytes()));
-            exchange.sendResponseHeaders(status, -1);
+            JsonNode mail = new ObjectMapper().readTree(exchange.getRequestBody().readAllBytes());
+            received.add(mail);
+            duringTheCall.run();
+            exchange.sendResponseHeaders(mail.get("to").get(0).asText().equals(refused) ? 503 : status, -1);
             exchange.close();
         });
         server.start();
@@ -68,11 +74,9 @@ class OpsAlertServiceTest {
 
         alerts.sendIfDue();
 
-        assertThat(received).singleElement().satisfies(mail -> {
+        assertThat(received).hasSize(2).allSatisfy(mail -> {
             assertThat(mail.fieldNames()).toIterable().containsExactlyInAnyOrder("from", "to", "subject", "text");
             assertThat(mail.get("from").asText()).isEqualTo("offres@example.com");
-            assertThat(mail.get("to")).extracting(JsonNode::asText)
-                    .containsExactlyInAnyOrder("ops@example.com", "second@example.com");
             assertThat(mail.get("subject").asText()).contains("3");
             assertThat(mail.get("text").asText())
                     .contains("3 message(s)", "EMAIL RESEND_HTTP_503: 1", "SMS TWILIO_21211: 2")
@@ -80,9 +84,23 @@ class OpsAlertServiceTest {
         });
     }
 
+    /** One email each: nobody sees the addresses of the others. */
+    @Test
+    void neverShowsAnAdministratorToAnother() {
+        OpsAlertService alerts = alerts(true, ADMINS, "re_secret");
+        alerts.recordFailure(Channel.SMS, "TWILIO_21211");
+
+        alerts.sendIfDue();
+
+        assertThat(received).extracting(mail -> mail.get("to").toString())
+                .containsExactlyInAnyOrder("[\"ops@example.com\"]", "[\"second@example.com\"]");
+        assertThat(received).allSatisfy(mail -> assertThat(mail.toString().split("@example.com", -1))
+                .as("the sender and one recipient").hasSize(3));
+    }
+
     @Test
     void sendsAtMostOneAlertPerWindow() {
-        OpsAlertService alerts = alerts(true, ADMINS, "re_secret");
+        OpsAlertService alerts = alerts(true, ADMIN, "re_secret");
         // A failure every 15 seconds for 44 minutes, as often as the job runs.
         for (int i = 0; i < 4 * 44; i++) {
             alerts.recordFailure(Channel.SMS, "TWILIO_HTTP_503");
@@ -97,7 +115,7 @@ class OpsAlertServiceTest {
 
     @Test
     void sendsNothingWithoutAFailure() {
-        OpsAlertService alerts = alerts(true, ADMINS, "re_secret");
+        OpsAlertService alerts = alerts(true, ADMIN, "re_secret");
         alerts.sendIfDue();
         alerts.recordFailure(Channel.SMS, "TWILIO_21211");
         alerts.sendIfDue();
@@ -128,26 +146,87 @@ class OpsAlertServiceTest {
                 .doesNotContain("example.com", "re_secret");
     }
 
-    /** The alert about a failure must not cause another one. */
+    /** The alert about a failure must not cause another one, nor be attempted more than once per window. */
     @ParameterizedTest
     @ValueSource(ints = {302, 401, 429, 503})
-    void aFailedAlertIsLoggedAndNotRepeated(int status, CapturedOutput output) {
+    void aFailedAlertIsLoggedAndWaitsForTheNextWindow(int status, CapturedOutput output) {
         this.status = status;
-        OpsAlertService alerts = alerts(true, ADMINS, "re_secret");
+        OpsAlertService alerts = alerts(true, ADMIN, "re_secret");
         alerts.recordFailure(Channel.SMS, "TWILIO_21211");
 
+        // 50 minutes.
         for (int i = 0; i < 200; i++) {
             assertThatCode(alerts::sendIfDue).doesNotThrowAnyException();
             clock.advance(Duration.ofSeconds(15));
         }
 
-        assertThat(received).hasSize(1);
-        assertThat(output).contains("OPS_ALERT_NOT_SENT").doesNotContain("example.com", "re_secret");
+        assertThat(received).hasSize(4).allSatisfy(mail -> assertThat(mail.get("text").asText())
+                .contains("1 message(s)", "SMS TWILIO_21211: 1").doesNotContain("RESEND"));
+        assertThat(output).contains("OPS_ALERT_NOT_SENT failures=1 ").doesNotContain("example.com", "re_secret");
+    }
+
+    /** With the failures recorded during the call, then since. */
+    @Test
+    void theCountsOfAFailedAlertAreInTheNextOne() {
+        OpsAlertService alerts = alerts(true, ADMIN, "re_secret");
+        alerts.recordFailure(Channel.SMS, "TWILIO_21211");
+        alerts.recordFailure(Channel.SMS, "TWILIO_21211");
+        status = 503;
+        duringTheCall = () -> alerts.recordFailure(Channel.SMS, "TWILIO_21211");
+        alerts.sendIfDue();
+        duringTheCall = () -> { };
+        alerts.recordFailure(Channel.EMAIL, "RESEND_HTTP_503");
+
+        status = 200;
+        clock.advance(Duration.ofMinutes(15));
+        alerts.sendIfDue();
+        clock.advance(Duration.ofMinutes(15));
+        alerts.sendIfDue();
+
+        assertThat(received).hasSize(2);
+        assertThat(received.getLast().get("text").asText())
+                .contains("4 message(s)", "EMAIL RESEND_HTTP_503: 1", "SMS TWILIO_21211: 3");
+    }
+
+    /** A failure recorded while the alert is being sent is not in it, and must not be lost when it succeeds. */
+    @Test
+    void aFailureRecordedDuringASuccessfulAlertIsInTheNextOne() {
+        OpsAlertService alerts = alerts(true, ADMIN, "re_secret");
+        alerts.recordFailure(Channel.SMS, "TWILIO_21211");
+        duringTheCall = () -> alerts.recordFailure(Channel.SMS, "TWILIO_21211");
+        alerts.sendIfDue();
+        duringTheCall = () -> { };
+
+        clock.advance(Duration.ofMinutes(15));
+        alerts.sendIfDue();
+
+        assertThat(received).extracting(mail -> mail.get("subject").asText().replaceAll("\\D+", ""))
+                .containsExactly("1", "1");
+    }
+
+    /** The one who was told is not told again about the same failures; the other one misses nothing. */
+    @Test
+    void onlyTheAdministratorWhoWasNotAlertedGetsTheCountsAgain() {
+        OpsAlertService alerts = alerts(true, ADMINS, "re_secret");
+        refused = "second@example.com";
+        alerts.recordFailure(Channel.SMS, "TWILIO_21211");
+        alerts.sendIfDue();
+        assertThat(received).hasSize(2);
+
+        refused = null;
+        received.clear();
+        clock.advance(Duration.ofMinutes(15));
+        alerts.sendIfDue();
+
+        assertThat(received).singleElement().satisfies(mail -> {
+            assertThat(mail.get("to").get(0).asText()).isEqualTo("second@example.com");
+            assertThat(mail.get("text").asText()).contains("SMS TWILIO_21211: 1");
+        });
     }
 
     @Test
     void countsTheFailuresOfAllTheThreads() throws Exception {
-        OpsAlertService alerts = alerts(true, ADMINS, "re_secret");
+        OpsAlertService alerts = alerts(true, ADMIN, "re_secret");
         try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
             for (int i = 0; i < 1000; i++) {
                 pool.execute(() -> alerts.recordFailure(Channel.SMS, "TWILIO_21211"));

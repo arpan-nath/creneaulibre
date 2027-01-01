@@ -52,6 +52,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.convention.TestBean;
+import org.springframework.util.StringUtils;
 
 /**
  * Outbox and retries, from the cancellation of a slot to the HTTP requests received by local stand-ins for Twilio and
@@ -308,9 +309,9 @@ class NotificationRetryTest extends ApiTestSupport {
 
     @Test
     void aTransientFailureIsRetriedAfterTheBackoff() throws Exception {
-        RESPONSES.addAll(List.of(Response.of(503), Response.of(429)));
+        RESPONSES.addAll(List.of(new Response(429, "{\"code\": 20429}", null, Duration.ZERO), Response.of(429)));
         offer("SMS");
-        assertThat(rows()).containsExactly("SMS PENDING 1 TWILIO_HTTP_503");
+        assertThat(rows()).containsExactly("SMS PENDING 1 TWILIO_20429");
 
         CLOCK.set(NOW.plusSeconds(29));
         job.dispatchDue();
@@ -354,7 +355,7 @@ class NotificationRetryTest extends ApiTestSupport {
     @Test
     void givesUpLoudlyAfterTheLastAttempt(CapturedOutput output) throws Exception {
         for (int i = 0; i < 10; i++) {
-            RESPONSES.add(Response.of(503));
+            RESPONSES.add(Response.of(429));
         }
         offer("SMS");
         for (int minute = 0; minute < 29; minute++) {
@@ -363,8 +364,8 @@ class NotificationRetryTest extends ApiTestSupport {
         }
 
         assertThat(REQUESTS).hasSize(5);
-        assertThat(rows()).containsExactly("SMS FAILED 5 TWILIO_HTTP_503");
-        assertDeliveryFailureLogged(output, "SMS", 5, "TWILIO_HTTP_503");
+        assertThat(rows()).containsExactly("SMS FAILED 5 TWILIO_HTTP_429");
+        assertDeliveryFailureLogged(output, "SMS", 5, "TWILIO_HTTP_429");
     }
 
     @Test
@@ -389,6 +390,21 @@ class NotificationRetryTest extends ApiTestSupport {
         assertThat(rows()).containsExactly("SMS FAILED 1 TWILIO_READ_TIMEOUT_AMBIGUOUS");
         assertDeliveryFailureLogged(output, "SMS", 1, "TWILIO_READ_TIMEOUT_AMBIGUOUS");
         assertThat(output).contains("may have been delivered");
+    }
+
+    /** Same after these statuses (https://www.twilio.com/docs/api/errors/20500), unlike for Resend and its key. */
+    @ParameterizedTest
+    @ValueSource(ints = {408, 500, 502, 503, 504})
+    void anAmbiguousAnswerIsOnlyRetriedByEmail(int status, CapturedOutput output) throws Exception {
+        RESPONSES.addAll(List.of(Response.of(status),
+                new Response(status, "{\"code\": 20500, \"message\": \"" + PHONE + "\"}", "1", Duration.ZERO)));
+        offer("BOTH");
+        retryForAnHour();
+
+        assertThat(REQUESTS).extracting(Request::provider).containsExactly("RESEND", "TWILIO", "RESEND");
+        String code = "TWILIO_HTTP_" + status + "_AMBIGUOUS";
+        assertThat(rows()).containsExactly("EMAIL SENT 2 null", "SMS FAILED 1 " + code);
+        assertDeliveryFailureLogged(output, "SMS", 1, code);
     }
 
     @Test
@@ -424,7 +440,7 @@ class NotificationRetryTest extends ApiTestSupport {
     // Checks before each attempt
 
     private enum Event {
-        SLOT_CLAIMED("OFFER_NOT_PENDING"), OFFER_MARKED_EXPIRED("OFFER_NOT_PENDING"), OFFER_EXPIRED("OFFER_EXPIRED"),
+        SLOT_CLAIMED("OFFER_NOT_PENDING"), OFFER_MARKED_EXPIRED("OFFER_EXPIRED"), OFFER_EXPIRED("OFFER_EXPIRED"),
         SLOT_NOT_OPEN("SLOT_NOT_OPEN"), SLOT_STARTED("SLOT_STARTED"), OPTED_OUT("OPTED_OUT"),
         CONSENT_REMOVED("CONSENT_MISSING"), CONTACT_REMOVED("INVALID_CONTACT");
 
@@ -433,13 +449,24 @@ class NotificationRetryTest extends ApiTestSupport {
         Event(String code) {
             this.code = code;
         }
+
+        /** The patient was not told in time: a failure, unlike a message that became useless. */
+        private boolean isFailure() {
+            return code.equals("OFFER_EXPIRED");
+        }
+
+        private String[] rows(int attempts) {
+            String status = (isFailure() ? " FAILED " : " CANCELLED ") + attempts + " ";
+            // No SMS was accepted before the STOP: no clinic may be told that the patient replied it.
+            return new String[] {"EMAIL" + status + code, "SMS" + status + (this == OPTED_OUT ? "SMS_UNAVAILABLE" : code)};
+        }
     }
 
     /** Between the first attempt, which failed, and the second one. */
     @ParameterizedTest
     @EnumSource(Event.class)
     void nothingIsSentAgainOnceItIsNoLongerWanted(Event event, CapturedOutput output) throws Exception {
-        RESPONSES.addAll(List.of(Response.of(503), Response.of(503)));
+        RESPONSES.addAll(List.of(Response.of(503), Response.of(429)));
         long slot = offer("BOTH");
         assertThat(REQUESTS).hasSize(2);
         CLOCK.set(NOW.plusSeconds(30));
@@ -449,9 +476,9 @@ class NotificationRetryTest extends ApiTestSupport {
         retryForAnHour();
 
         assertThat(REQUESTS).hasSize(2);
-        assertThat(rows()).containsExactly("EMAIL CANCELLED 1 " + event.code, "SMS CANCELLED 1 " + event.code);
-        // Not a failure.
-        assertThat(output).doesNotContain("NOTIFICATION_DELIVERY_FAILED");
+        assertThat(rows()).containsExactly(event.rows(1));
+        assertThat(StringUtils.countOccurrencesOf(output.getAll(), "NOTIFICATION_DELIVERY_FAILED"))
+                .isEqualTo(event.isFailure() ? 2 : 0);
     }
 
     /** Same before the first attempt, when the message waited in the queue. */
@@ -466,7 +493,7 @@ class NotificationRetryTest extends ApiTestSupport {
         queued.forEach(Runnable::run);
 
         assertThat(REQUESTS).isEmpty();
-        assertThat(rows()).containsExactly("EMAIL CANCELLED 0 " + event.code, "SMS CANCELLED 0 " + event.code);
+        assertThat(rows()).containsExactly(event.rows(0));
     }
 
     private void happens(Event event, long slot) throws Exception {
@@ -496,7 +523,7 @@ class NotificationRetryTest extends ApiTestSupport {
     /** A STOP says nothing about the emails. */
     @Test
     void anOptOutOnlyCancelsItsChannel() throws Exception {
-        RESPONSES.addAll(List.of(Response.of(503), Response.of(503)));
+        RESPONSES.addAll(List.of(Response.of(503), Response.of(429)));
         offer("BOTH");
         stop();
 
@@ -504,7 +531,7 @@ class NotificationRetryTest extends ApiTestSupport {
         job.dispatchDue();
 
         assertThat(REQUESTS).extracting(Request::provider).containsExactly("RESEND", "TWILIO", "RESEND");
-        assertThat(rows()).containsExactly("EMAIL SENT 2 null", "SMS CANCELLED 1 OPTED_OUT");
+        assertThat(rows()).containsExactly("EMAIL SENT 2 null", "SMS CANCELLED 1 SMS_UNAVAILABLE");
     }
 
     @Test

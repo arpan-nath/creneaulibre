@@ -1,0 +1,399 @@
+package com.creneaulibre.backend.notification;
+
+import static com.creneaulibre.backend.FixedClockConfig.NOW;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+
+import com.creneaulibre.backend.IntegrationTest;
+import com.creneaulibre.backend.MutableClock;
+import com.creneaulibre.backend.TestData;
+import com.creneaulibre.backend.domain.NotifyChannel;
+import com.creneaulibre.backend.domain.OfferStatus;
+import com.creneaulibre.backend.domain.Slot;
+import com.creneaulibre.backend.domain.SlotOffer;
+import com.creneaulibre.backend.domain.SlotStatus;
+import com.creneaulibre.backend.notification.DeliveryResult.Outcome;
+import com.creneaulibre.backend.notification.NotificationOutbox.Claim;
+import com.creneaulibre.backend.notification.OfferNotification.Channel;
+import com.creneaulibre.backend.repository.SlotOfferRepository;
+import com.creneaulibre.backend.repository.WaitlistEntryRepository;
+import com.creneaulibre.backend.service.PublicLinks;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.convention.TestBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * What the dispatcher decides for one row of the real outbox, with a provider that the test controls. The real senders
+ * are covered by NotificationRetryTest and WebhookRetryTest.
+ */
+@IntegrationTest
+@ExtendWith(OutputCaptureExtension.class)
+class NotificationDispatchTest {
+
+    private static final Duration LEASE = Duration.ofSeconds(60);
+    private static final Instant OFFER_END = NOW.plus(Duration.ofMinutes(30));
+
+    private interface Provider {
+        DeliveryResult send(OfferNotification notification);
+    }
+
+    private static final MutableClock CLOCK = new MutableClock(NOW);
+    private static final List<OfferNotification> RECEIVED = new CopyOnWriteArrayList<>();
+    private static volatile Provider provider;
+    private static volatile boolean deduplicates;
+
+    @TestBean(name = "fixedClock")
+    private Clock clock;
+
+    static Clock clock() {
+        return CLOCK;
+    }
+
+    @TestBean
+    private NotificationSender sender;
+
+    static NotificationSender sender() {
+        return new NotificationSender() {
+            @Override
+            public DeliveryResult send(OfferNotification notification) {
+                RECEIVED.add(notification);
+                return provider.send(notification);
+            }
+
+            @Override
+            public boolean deduplicatesRetries(Channel channel) {
+                return deduplicates;
+            }
+        };
+    }
+
+    /** What is counted in the grouped alert. */
+    @MockitoBean
+    private OpsAlertService alerts;
+
+    @Autowired
+    private NotificationDispatcher dispatcher;
+
+    @Autowired
+    private NotificationOutbox outbox;
+
+    @Autowired
+    private ConsentGatedNotificationSender gate;
+
+    @Autowired
+    private TestData data;
+
+    @Autowired
+    private WaitlistEntryRepository entries;
+
+    @Autowired
+    private SlotOfferRepository offers;
+
+    @Autowired
+    private PublicLinks links;
+
+    @Autowired
+    private RetryProperties retry;
+
+    @Autowired
+    private NotificationProperties notifications;
+
+    @Autowired
+    private RetryBackoff backoff;
+
+    @Autowired
+    private PlatformTransactionManager transactions;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @BeforeEach
+    void reset() {
+        data.clear();
+        CLOCK.set(NOW);
+        RECEIVED.clear();
+        provider = notification -> DeliveryResult.sent();
+        deduplicates = false;
+    }
+
+    @AfterEach
+    void clear() {
+        data.clear();
+    }
+
+    // The lease
+
+    /**
+     * The first worker is so slow that its lease ends during the call, and another one takes the row over. Whatever the
+     * provider then answers to the first one, the row belongs to the second one: it is PENDING for both, and only
+     * claimed_until tells their claims apart.
+     */
+    @ParameterizedTest
+    @EnumSource(Outcome.class)
+    void aStaleWorkerChangesNothingOnceItsLeaseWasTakenOver(Outcome outcome, CapturedOutput output) {
+        long id = message(Channel.EMAIL);
+        AtomicReference<Claim> second = new AtomicReference<>();
+        AtomicReference<Map<String, Object>> takenOver = new AtomicReference<>();
+        provider = notification -> {
+            CLOCK.advance(LEASE.plusSeconds(1));
+            second.set(claim(id));
+            takenOver.set(row(id));
+            return new DeliveryResult(outcome, outcome == Outcome.SENT ? null : "STALE", null);
+        };
+
+        dispatcher.dispatch(id);
+
+        assertThat(takenOver.get()).containsEntry("status", "PENDING");
+        assertThat(row(id)).isEqualTo(takenOver.get());
+        assertThat(output).contains("NOTIFICATION_CLAIM_LOST outboxId=" + id + " ").doesNotContain("STALE");
+        verify(alerts, never()).recordFailure(any(), any());
+        // The second worker still holds the row.
+        assertThat(outbox.sent(second.get(), 2, CLOCK.instant())).isTrue();
+    }
+
+    /** Taken over before the message was handed to the provider: the first worker must not send it. */
+    @Test
+    void aStaleWorkerCannotStart() {
+        long id = message(Channel.SMS);
+        Claim first = claim(id);
+        CLOCK.advance(LEASE.plusSeconds(1));
+        Claim second = claim(id);
+
+        assertThat(outbox.start(first, CLOCK.instant())).isFalse();
+        assertThat(row(id)).containsEntry("attempt_count", 0).containsEntry("last_error_code", null);
+        assertThat(outbox.start(second, CLOCK.instant())).isTrue();
+    }
+
+    /**
+     * Why the lease only has to cover the HTTP timeouts: if anything else makes it end too early, the message is not
+     * received twice. Either it is not sent again, or the provider recognizes its key.
+     */
+    @ParameterizedTest
+    @CsvSource({"false, 1, FAILED, SEND_INTERRUPTED_AMBIGUOUS", "true, 2, SENT,"})
+    void aLeaseThatEndsTooEarlyCausesNoDuplicate(boolean deduplicates, int requests, String status, String code) {
+        NotificationDispatchTest.deduplicates = deduplicates;
+        long id = message(Channel.SMS);
+        provider = notification -> {
+            if (RECEIVED.size() == 1) {
+                CLOCK.advance(LEASE.plusSeconds(1));
+                dispatcher.dispatch(id);
+            }
+            return DeliveryResult.sent();
+        };
+
+        dispatcher.dispatch(id);
+
+        assertThat(RECEIVED).hasSize(requests).extracting(OfferNotification::idempotencyKey)
+                .containsOnly(RECEIVED.getFirst().idempotencyKey()).doesNotContainNull();
+        assertRow(id, status, requests, code);
+    }
+
+    /** The claim can wait for the database: what is checked next must not rely on the time before it. */
+    @Test
+    void theTimeIsReadAgainAfterTheClaim() {
+        long id = message(Channel.SMS);
+        Clock slowClaim = new Clock() {
+            private int reads;
+
+            @Override
+            public Instant instant() {
+                return reads++ == 0 ? NOW : OFFER_END;
+            }
+
+            @Override
+            public ZoneId getZone() {
+                return CLOCK.getZone();
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                throw new UnsupportedOperationException();
+            }
+        };
+
+        new NotificationDispatcher(outbox, offers, links, gate, retry, notifications, backoff, alerts, slowClaim,
+                transactions).dispatch(id);
+
+        assertThat(RECEIVED).isEmpty();
+        assertRow(id, "FAILED", 0, "OFFER_EXPIRED");
+    }
+
+    // Sent again or not: the provider decides, not the channel
+
+    @ParameterizedTest
+    @CsvSource({"SMS, false", "EMAIL, false", "SMS, true", "EMAIL, true"})
+    void anInterruptedMessageIsOnlySentAgainIfTheProviderDeduplicates(Channel channel, boolean deduplicates) {
+        NotificationDispatchTest.deduplicates = deduplicates;
+        long id = message(channel);
+        outbox.start(claim(id), NOW);
+        assertRow(id, "PENDING", 1, "SEND_STARTED");
+        CLOCK.advance(LEASE.plusSeconds(1));
+
+        dispatcher.dispatch(id);
+
+        if (deduplicates) {
+            assertThat(RECEIVED).hasSize(1);
+            assertRow(id, "SENT", 2, null);
+        } else {
+            assertThat(RECEIVED).isEmpty();
+            assertRow(id, "FAILED", 1, "SEND_INTERRUPTED_AMBIGUOUS");
+            verify(alerts).recordFailure(channel, "SEND_INTERRUPTED_AMBIGUOUS");
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"SMS, false", "EMAIL, false", "SMS, true", "EMAIL, true"})
+    void anUnexpectedErrorIsOnlyRetriedIfTheProviderDeduplicates(Channel channel, boolean deduplicates) {
+        NotificationDispatchTest.deduplicates = deduplicates;
+        long id = message(channel);
+        provider = notification -> {
+            throw new IllegalStateException("x");
+        };
+
+        dispatcher.dispatch(id);
+
+        if (deduplicates) {
+            assertRow(id, "PENDING", 1, "UNEXPECTED_ERROR");
+        } else {
+            assertRow(id, "FAILED", 1, "UNEXPECTED_ERROR_AMBIGUOUS");
+            verify(alerts).recordFailure(channel, "UNEXPECTED_ERROR_AMBIGUOUS");
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Channel.class)
+    void anAmbiguousAnswerIsAFailureThatIsAlerted(Channel channel, CapturedOutput output) {
+        long id = message(channel);
+        provider = notification -> DeliveryResult.ambiguous("TWILIO_HTTP_500_AMBIGUOUS");
+
+        dispatcher.dispatch(id);
+
+        assertRow(id, "FAILED", 1, "TWILIO_HTTP_500_AMBIGUOUS");
+        assertThat(output.getOut().lines().filter(line -> line.contains("NOTIFICATION_DELIVERY_FAILED")))
+                .singleElement().asString().contains("ERROR", "TWILIO_HTTP_500_AMBIGUOUS", "may have been delivered");
+        verify(alerts).recordFailure(channel, "TWILIO_HTTP_500_AMBIGUOUS");
+        verifyNoMoreInteractions(alerts);
+    }
+
+    // The end of the offer
+
+    /** Nobody told the patient in time, whether the expiration task has already closed the offer or not. */
+    @ParameterizedTest
+    @CsvSource({"0, PENDING", "0, EXPIRED", "1, PENDING", "1, EXPIRED"})
+    void anOfferThatExpiresBeforeAnyMessageLeavesIsAFailure(int attempts, OfferStatus status, CapturedOutput output) {
+        long id = message(Channel.SMS);
+        if (attempts == 1) {
+            provider = notification -> DeliveryResult.retryable("TWILIO_HTTP_429");
+            dispatcher.dispatch(id);
+            assertRow(id, "PENDING", 1, "TWILIO_HTTP_429");
+            RECEIVED.clear();
+        }
+        CLOCK.set(OFFER_END);
+        jdbc.update("UPDATE slot_offers SET status = ?", status.name());
+
+        dispatcher.dispatch(id);
+
+        assertThat(RECEIVED).isEmpty();
+        assertRow(id, "FAILED", attempts, "OFFER_EXPIRED");
+        assertThat(output).contains("NOTIFICATION_DELIVERY_FAILED outboxId=" + id + " ")
+                .doesNotContain("NOTIFICATION_CANCELLED");
+        verify(alerts).recordFailure(Channel.SMS, "OFFER_EXPIRED");
+    }
+
+    /** The offer is over as well, but the message had become useless for another reason: nothing failed. */
+    @ParameterizedTest
+    @CsvSource({"slots, CLAIMED, PENDING, SLOT_NOT_OPEN", "slots, CLAIMED, SUPERSEDED, OFFER_NOT_PENDING",
+            "slots, EXPIRED, PENDING, SLOT_NOT_OPEN", "slots, BOOKED, PENDING, SLOT_NOT_OPEN",
+            // The patient left the waitlist, which closes their offers.
+            "waitlist_entries, CANCELLED, EXPIRED, OFFER_NOT_PENDING"})
+    void anExpiredOfferThatWasNoLongerWantedIsCancelled(String table, String status, OfferStatus offer, String code,
+            CapturedOutput output) {
+        long id = message(Channel.SMS);
+        jdbc.update("UPDATE " + table + " SET status = ?", status);
+        jdbc.update("UPDATE slot_offers SET status = ?", offer.name());
+        CLOCK.set(OFFER_END);
+
+        dispatcher.dispatch(id);
+
+        assertThat(RECEIVED).isEmpty();
+        assertRow(id, "CANCELLED", 0, code);
+        assertThat(output).doesNotContain("NOTIFICATION_DELIVERY_FAILED");
+        verify(alerts, never()).recordFailure(any(), any());
+    }
+
+    /** The last answer says more than the end of the offer: its code is kept. */
+    @Test
+    void aFailureWithoutTimeForAnotherAttemptIsAlerted(CapturedOutput output) {
+        long id = message(Channel.SMS);
+        CLOCK.set(OFFER_END.minusSeconds(20));
+        provider = notification -> DeliveryResult.retryable("TWILIO_HTTP_429");
+
+        dispatcher.dispatch(id);
+
+        assertRow(id, "FAILED", 1, "TWILIO_HTTP_429");
+        assertThat(output).contains("NOTIFICATION_DELIVERY_FAILED outboxId=" + id + " ");
+        verify(alerts).recordFailure(Channel.SMS, "TWILIO_HTTP_429");
+    }
+
+    // The opt-outs
+
+    /** The code must not say that the patient replied STOP to another clinic. Nothing to repair: no alert. */
+    @ParameterizedTest
+    @CsvSource({"true, SMS_UNAVAILABLE", "false, OPTED_OUT"})
+    void anOptOutFromAnotherClinicHasItsOwnCode(boolean hidden, String code, CapturedOutput output) {
+        long id = message(Channel.SMS);
+        jdbc.update("UPDATE waitlist_entries SET sms_opted_out_at = created_at, sms_opt_out_hidden = ?", hidden);
+
+        dispatcher.dispatch(id);
+
+        assertThat(RECEIVED).isEmpty();
+        assertRow(id, "CANCELLED", 0, code);
+        assertThat(output).contains("NOTIFICATION_CANCELLED").doesNotContain("NOTIFICATION_DELIVERY_FAILED");
+        verify(alerts, never()).recordFailure(any(), any());
+    }
+
+    /** One message of the outbox, for a patient who consented, about a slot that is open for longer than the offer. */
+    private long message(Channel channel) {
+        Slot slot = data.slot(SlotStatus.OPEN);
+        SlotOffer offer = data.offer(slot, entries.save(TestData.consentingEntry(slot.getClinic(), slot.getService(),
+                "Marie", "marie@example.com", "+15145550101", NotifyChannel.BOTH, NOW)), OfferStatus.PENDING, OFFER_END);
+        return new TransactionTemplate(transactions).execute(status -> outbox.add(offer, channel, NOW)).outboxId();
+    }
+
+    private Claim claim(long id) {
+        Instant now = CLOCK.instant();
+        return outbox.claim(id, now, now.plus(LEASE)).orElseThrow();
+    }
+
+    private Map<String, Object> row(long id) {
+        return jdbc.queryForMap("SELECT * FROM notification_outbox WHERE id = ?", id);
+    }
+
+    private void assertRow(long id, String status, int attempts, String code) {
+        assertThat(row(id)).containsEntry("status", status).containsEntry("attempt_count", attempts)
+                .containsEntry("last_error_code", code);
+    }
+}

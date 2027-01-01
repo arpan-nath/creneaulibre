@@ -27,6 +27,8 @@ public class ConsentGatedNotificationSender {
 
     private static final String INVALID_CONTACT = "INVALID_CONTACT";
     private static final String OPTED_OUT = "OPTED_OUT";
+    /** The patient replied STOP, but not to this clinic: it must not learn it, not even from a code. */
+    private static final String SMS_UNAVAILABLE = "SMS_UNAVAILABLE";
 
     private final NotificationSender provider;
     private final WaitlistEntryRepository entries;
@@ -61,17 +63,45 @@ public class ConsentGatedNotificationSender {
                     + "{}", notification.waitlistEntryId(), notification.channel(), refusal.get());
             return DeliveryResult.refused(refusal.get());
         }
-        if (notification.channel() == OfferNotification.Channel.SMS) {
-            // Before the provider: a patient may reply STOP as soon as the message arrives.
-            try {
-                optOuts.recordSmsDispatch(notification.waitlistEntryId());
-            } catch (RuntimeException e) {
-                log.error("SMS not sent, its dispatch could not be recorded: entry {}, {}",
-                        notification.waitlistEntryId(), e.getClass().getSimpleName());
-                return DeliveryResult.retryable("SMS_DISPATCH_NOT_RECORDED");
-            }
+        return notification.channel() == OfferNotification.Channel.SMS
+                ? sendSms(notification) : provider.send(notification);
+    }
+
+    /** Whether the provider of this channel can be given a message again without the patient receiving it twice. */
+    boolean deduplicatesRetries(OfferNotification.Channel channel) {
+        return provider.deduplicatesRetries(channel);
+    }
+
+    /**
+     * The dispatch tells which clinic a STOP answers. It is recorded before the call: a patient may reply as soon as the
+     * message arrives, before the provider has answered, and a restart during the call must not lose it. It is then
+     * removed if the SMS certainly did not leave. If nobody knows (ambiguous answer, or exception), it stays.
+     */
+    private DeliveryResult sendSms(OfferNotification notification) {
+        long dispatch;
+        try {
+            dispatch = optOuts.recordSmsDispatch(notification.waitlistEntryId());
+        } catch (RuntimeException e) {
+            log.error("SMS not sent, its dispatch could not be recorded: entry {}, {}",
+                    notification.waitlistEntryId(), e.getClass().getSimpleName());
+            return DeliveryResult.retryable("SMS_DISPATCH_NOT_RECORDED");
         }
-        return provider.send(notification);
+        DeliveryResult result = provider.send(notification);
+        switch (result.outcome()) {
+            case SENT, AMBIGUOUS -> { }
+            case RETRYABLE, PERMANENT, REFUSED -> undoDispatch(dispatch, notification);
+        }
+        return result;
+    }
+
+    private void undoDispatch(long dispatch, OfferNotification notification) {
+        try {
+            optOuts.undoSmsDispatch(dispatch);
+        } catch (RuntimeException e) {
+            // The result of the sending matters more. Until the next SMS, a STOP could be attributed to this clinic.
+            log.error("SMS not sent, but its dispatch could not be undone: entry {}, {}",
+                    notification.waitlistEntryId(), e.getClass().getSimpleName());
+        }
     }
 
     /** @return why the message must not be sent, as a code; empty if it may be */
@@ -89,7 +119,8 @@ public class ConsentGatedNotificationSender {
         return switch (entry.consentStatus(channel)) {
             case NOT_PROVIDED -> Optional.of(INVALID_CONTACT);
             case NO_CONSENT -> Optional.of("CONSENT_MISSING");
-            case OPTED_OUT, UNAVAILABLE -> Optional.of(OPTED_OUT);
+            case OPTED_OUT -> Optional.of(OPTED_OUT);
+            case UNAVAILABLE -> Optional.of(SMS_UNAVAILABLE);
             case OK -> {
                 if (!isContactOf(entry, channel, notification.recipient())) {
                     yield Optional.of("CONSENT_MISSING");

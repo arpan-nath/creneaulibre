@@ -24,24 +24,27 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 - Choice: B. A loses everything on a restart. C adds a paid service. The migration `V9` only adds the table `notification_outbox`.
 - **Outbox**: one row per offer and channel, written in the transaction that creates the offer, never for a demo. The sending after the commit and the job (every 15 seconds) go through the same atomic claim, an `UPDATE` that only one thread of one instance can win. The claim expires after 60 seconds, so that a message survives a restart. The application refuses to start if this is not longer than the connect and read timeouts together.
 - **No patient data in the table**: the contact, the name and the link are read again for each attempt.
-- **Checked again before each attempt**: the offer is pending and not expired, the slot is open and has not started, the clinic is the same, then the consent and the opt-outs (`ConsentGatedNotificationSender`). Otherwise the message is `CANCELLED`.
+- **Checked again before each attempt**: the offer is pending and not expired, the slot is open and has not started, the clinic is the same, then the consent and the opt-outs (`ConsentGatedNotificationSender`). Otherwise the message is `CANCELLED`, except when the offer has expired (see "When it fails for good").
+- **Never fills the queue of the executor** (1000 places): each run of the job submits at most 200 messages, and at most half of the free places. The rest stays for the new offers.
 
 ### Which failures are retried
 
-| Answer | Twilio (SMS) | Resend (email) |
+| Answer | Twilio (SMS), webhook (SMS and email) | Resend (email) |
 | --- | --- | --- |
 | 2xx | sent | sent |
 | Connection never established | retried | retried |
-| 408, 5xx | retried | retried |
+| 408, 5xx | **ambiguous, never retried** (`TWILIO_HTTP_500_AMBIGUOUS`, `WEBHOOK_HTTP_408_AMBIGUOUS`...) | retried with the same key |
 | 429 | retried ([20429](https://www.twilio.com/docs/api/errors/20429): not processed, safe to retry) | retried, except `daily_quota_exceeded` and `monthly_quota_exceeded` |
 | 409 | final | `concurrent_idempotent_requests` and `resource_locked` retried; `invalid_idempotent_request` final |
 | Other 3xx and 4xx | final, such as [21211](https://www.twilio.com/docs/api/errors/21211) (invalid number) and [21610](https://www.twilio.com/docs/api/errors/21610) (STOP, recorded as an opt-out) | final |
 | No answer after the request was sent | **ambiguous, never retried** | retried with the same key |
 
 - Sources: [Twilio best practices](https://www.twilio.com/docs/usage/rest-api-best-practices) (exponential backoff; a 429 was not processed), [Resend errors](https://resend.com/docs/api-reference/errors), [Resend rate limit](https://resend.com/docs/api-reference/rate-limit) (`retry-after` in seconds), [Resend idempotency keys](https://resend.com/docs/dashboard/emails/idempotency-keys) (kept 24 hours; the same key and content are not sent again).
-- **Not in those sources, chosen here**: the Twilio page says nothing about the 5xx, the timeouts or an idempotency key for a POST. A 5xx is taken for a message that was not created, which is not guaranteed. The webhook follows the rules of Twilio: the key is sent to it, but nothing proves that it uses it.
-- **Twilio without an answer**: the SMS may have left. Patients must not receive it twice, so it ends as `FAILED` with `TWILIO_READ_TIMEOUT_AMBIGUOUS`, and someone is alerted. The same goes for an SMS interrupted by a restart during the call (`SEND_INTERRUPTED_AMBIGUOUS`). The price: some of these patients receive nothing by SMS.
-- **Email**: the `Idempotency-Key` is the same for all the attempts of a row, and holds its id and creation time only. All the attempts fit well within the 24 hours.
+- **Twilio after a 5xx or a 408**: the first version retried them, and QA refused it. The page of the [error 20500](https://www.twilio.com/docs/api/errors/20500) says that a `POST` that sends an SMS is not idempotent, and that sending it again after a 500 can deliver several messages. Only what was certainly not processed is retried: no connection, or a 429. The page is about the 500; the other 5xx and the 408, which do not say either whether the SMS left, follow the same rule.
+- **Twilio without an answer**: same reasoning (`TWILIO_READ_TIMEOUT_AMBIGUOUS`).
+- **An ambiguous message** ends as `FAILED`, and someone is alerted. The price: some of these patients receive nothing by SMS, when the message had not left.
+- **The provider decides, not the channel** (`NotificationSender#deduplicatesRetries`, false by default, true for Resend only). It applies to the answers above, to a message interrupted by a restart during the call (`SEND_INTERRUPTED_AMBIGUOUS`) and to an unexpected exception (`UNEXPECTED_ERROR_AMBIGUOUS`). An email sent through `NOTIFICATION_WEBHOOK_URL` is therefore treated like an SMS: the key is sent to the webhook, but nothing proves that it uses it.
+- **Resend**: the `Idempotency-Key` is the same for all the attempts of a row, and holds its id and creation time only. All the attempts fit well within the 24 hours.
 
 ### When
 
@@ -52,21 +55,45 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 | `jitter-factor` | 0.25 | a cancellation notifies everyone at once: the retries must not all come back together |
 | `max-retry-after` | 5 min | `Retry-After` can only lengthen the delay, up to this limit |
 | `poll-interval` | 15 s | small compared with the first delay |
-| `claim-lease` | 60 s | above the timeouts of a call |
+| `claim-lease` | 60 s | above the timeouts of a call; see below |
 
 No attempt is planned at or after the end of the offer or the start of the slot: the message is then `FAILED`. These values come from reasoning, not from a measurement of real failures.
+
+**What the lease covers.** At startup, it is only compared with the connect and read timeouts. Waiting for a database connection, reading the offer and the consent, recording the SMS, or a pause of the JVM can also take time, without a limit that could be added up. A longer lease would delay the recovery after a restart, and would still prove nothing. What prevents a duplicate is not the lease, but the state of the row:
+
+- taken over before the message is handed over: the first worker no longer owns the claim (`claimed_until` changed), and sends nothing;
+- taken over after it (`SEND_STARTED`): the second worker gives up (`SEND_INTERRUPTED_AMBIGUOUS`), or sends again only what the provider deduplicates;
+- in both cases, the late updates of the first worker change nothing, and are logged as `NOTIFICATION_CLAIM_LOST`.
+
+The price of a lease that ends too early is therefore a failure reported for a message that did leave, never a second message. Tests: `NotificationDispatchTest#aLeaseThatEndsTooEarlyCausesNoDuplicate`, `#aStaleWorkerChangesNothingOnceItsLeaseWasTakenOver`, `#aStaleWorkerCannotStart`.
 
 ### When it fails for good
 
 - The row becomes `FAILED`, and an ERROR `NOTIFICATION_DELIVERY_FAILED` gives the ids, the channel, the number of attempts and a code of the application. Never a text of the provider.
-- With `OPS_ALERT_EMAIL_ENABLED=true` (off by default), `ADMIN_EMAILS` receive one email per 15 minutes at most, through Resend, with counts by channel and code. A failed alert is logged (`OPS_ALERT_NOT_SENT`) and never causes another one.
+- **An offer that expires before its message left** is a failure too (`OFFER_EXPIRED`), whether an attempt was made or not: nobody told the patient. It applies to each channel, even if the other one was sent. It stays `CANCELLED`, without an alert, if the message had become useless: the slot is claimed, has started or is no longer open, or the patient left the waitlist. If the next attempt would come after the end of the offer, the message fails at once, with the code of its last answer.
+- With `OPS_ALERT_EMAIL_ENABLED=true` (off by default), each of the `ADMIN_EMAILS` receives one email per 15 minutes at most, through Resend, with counts by channel and code. They are separate emails: nobody sees the addresses of the others.
+- A failed alert is logged (`OPS_ALERT_NOT_SENT`) and never causes another one. Its counts are kept for that administrator, and added to those of the next window. If Resend had accepted it without answering, the same failures are reported twice: better than never.
 - 21610 is logged as a failure but not alerted: the patient chose it, and there is nothing to repair.
+- `SMS_UNAVAILABLE` (`CANCELLED`, no alert, for the same reason): the patient replied `STOP`, but not to this clinic. It is not `OPTED_OUT`, so that the outbox does not say more than the clinic may see.
+
+### Which clinic a STOP answers
+
+- Question: `sms_dispatches` tells which clinic sent the last SMS before a `STOP`. Written before each attempt, it also counted the SMS that never left: a clinic could be told that a patient opted out, although the patient was answering another one.
+- Options: A / record after the provider accepted. B / record before, and undo if the SMS did not leave.
+- Choice: B. With A, a `STOP` received before the answer of Twilio, or a restart in between, would be attributed to an earlier clinic, or to none.
+- Undone after a failure that is certain: no connection, 429, refusal, no provider. The previous SMS of the same patient is kept meanwhile, and counts again.
+- Kept after an ambiguous answer: the SMS may have been delivered, and is then the most likely origin of the `STOP`.
+- Limits: a `STOP` that answers an earlier SMS, received during the few seconds of a call that then fails, is attributed to the clinic of that call. If the database refuses to undo, the error is logged, and the record stays until the next SMS.
+- Without any provider (log fallback), no SMS leaves: a `STOP` is attributed to nobody, and every clinic sees `UNAVAILABLE`.
+- Tests: `ConsentNotificationGuardTest#aStopIsNotAttributedToAClinicWhoseSmsFailed`, `#aStopIsAttributedToTheClinicWhoseSmsMayHaveBeenDelivered`, `#aFailedSmsLeavesTheEarlierOneOfTheSameClinic`, `#aStopReceivedDuringTheCallIsAttributedToItsClinic`.
 
 ### Limits
 
-- The counts of the alerts are in memory, for each instance: a restart loses them, not the logs. If Resend itself is down, the alert does not leave either.
+- **The 15-minute window of the alerts is per instance**, like their counts, which are in memory: with two instances, an administrator can receive two alerts per window, each about a part of the failures. A restart loses the counts, not the logs. If Resend itself is down, the alert only leaves once it is back.
+- The provider is the one configured now, not the one of the previous attempt. After a switch between Resend and the webhook for the emails, an email in progress could be received twice: wait until no row is `PENDING`.
 - `NOTIFICATION_RETRY_ENABLED=false` also stops the alerts, and the messages that fail stay `PENDING`.
-- A message whose offer expires while the application is stopped is `CANCELLED` with a warning, without an alert.
+- A message whose offer expires while the application is stopped is only reported as `FAILED` once it has restarted. If the slot started or was claimed meanwhile, it is `CANCELLED`, with a warning only.
+- **Follow-up: `notification_outbox` is never purged.** It grows by one row per offer and channel, without any patient data. A purge would delete production data: it needs Arpan's green light, and a retention period.
 - The slot is checked right before the call, without a lock: a claim in between can still cross a message.
 - The status is not visible to the clinic, and nothing alerts when the service itself stops: Loop 3.
 - "Sent" means accepted by the provider, not received by the patient.
@@ -76,7 +103,7 @@ No attempt is planned at or after the end of the offer or the start of the slot:
   - Scope: V1-V8 alone, on 9.7.4, leave nothing after DELETE FROM clinics, DELETE FROM services, DELETE FROM slots or DELETE FROM waitlist_entries. The defect starts with V9.
   - Choice: V9 keeps fk_outbox_clinic and drops fk_outbox_offer. DELETE FROM clinics then removes the clinic, its offers and the outbox. A message whose offer is deleted while the clinic remains is no longer removed by the database; the application does not delete offers on their own, and a delivery whose offer is gone is cancelled (OFFER_NOT_FOUND). DemoClinicCleanupService deletes offers, slots and entries before the clinic, and left nothing even with the old foreign key.
   - Proof: SchemaMigrationTest#deletingAClinicLeavesNoOfferBehind, on MySQL 9.7.4: failed before this change (offers left after DELETE FROM clinics, expected 0), passed after.
-- Proof: `NotificationRetryTest`, `DeliveryClassificationTest`, `RetryBackoffTest`, `OpsAlertServiceTest`, `NotificationRetrySchedulingTest`, `SchemaMigrationTest`, `NoPatientPiiInLogsGuardTest`; `V8` to `V9` rehearsed with fake data on MySQL 8.0.44 and 9.7.4; whole suite: 1676 tests, 0 failures, 0 skipped, on H2, MySQL 8.0.44 and 9.7.4. Eight bugs planted on purpose, all caught: lease ignored, clinic not checked, interrupted SMS sent again, Twilio timeout retried, idempotency key removed, recipient logged, alert window removed, slot not checked again.
+- Proof: `NotificationRetryTest`, `NotificationDispatchTest`, `WebhookRetryTest`, `NotificationRetryJobTest`, `DeliveryClassificationTest`, `RetryBackoffTest`, `OpsAlertServiceTest`, `NotificationRetrySchedulingTest`, `SchemaMigrationTest`, `NoPatientPiiInLogsGuardTest`; `V8` to `V9` rehearsed with fake data on MySQL 8.0.44 and 9.7.4; whole suite of the first version: 1676 tests, 0 failures, 0 skipped, on H2, MySQL 8.0.44 and 9.7.4. Eight bugs planted on purpose, all caught: lease ignored, clinic not checked, interrupted SMS sent again, Twilio timeout retried, idempotency key removed, recipient logged, alert window removed, slot not checked again. After the fixes asked by QA (ambiguous answers, decision by provider, attribution of the `STOP`, expired offers, queue, alerts): 1752 tests, 0 failures, 0 skipped, on H2 and MySQL 9.7.4 (not run again locally on MySQL 8), and 13 other planted bugs, all caught.
 
 ## 2026-12-31 — The halt waits for the graceful shutdown, and for no log
 
@@ -199,7 +226,7 @@ This procedure requires Arpan's approval. Nothing in it is executed by the pull 
 
 ## 2026-12-31 — An SMS opt-out is not revealed to another clinic: `UNAVAILABLE`
 - The Twilio number is shared, so an incoming reply does not tell which clinic the patient answers. The opt-out is attributed deterministically:
-  - **`STOP`** (and the other opt-out keywords, and `OptOutType=STOP`): to the clinic that handed the most recent SMS to that number to a provider before the `STOP`. `ConsentGatedNotificationSender` records each such SMS in `sms_dispatches`, whose auto-increment id orders them even within the same second. V8 backfills earlier offers of real clinics to patients who chose SMS. Demo clinics never send SMS and are ignored.
+  - **`STOP`** (and the other opt-out keywords, and `OptOutType=STOP`): to the clinic that handed the most recent SMS to that number to a provider before the `STOP`. `ConsentGatedNotificationSender` records each such SMS in `sms_dispatches`, except those that certainly did not leave (see "Which clinic a STOP answers"), whose auto-increment id orders them even within the same second. V8 backfills earlier offers of real clinics to patients who chose SMS. Demo clinics never send SMS and are ignored.
   - **`21610`**: to the clinic whose SMS Twilio refused.
   - **No clinic can be determined**: every clinic sees `UNAVAILABLE`. This is the most protective choice for the patient: no clinic is told that the patient opted out, and no SMS is sent.
   - A repeated `STOP` or `21610` while the number is already opted out keeps the original attribution.

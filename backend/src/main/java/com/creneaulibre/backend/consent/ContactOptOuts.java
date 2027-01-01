@@ -11,6 +11,7 @@ import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository.IdentifiedContact;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository.SmsOptOut;
 import com.creneaulibre.backend.service.AuditService;
+import java.sql.PreparedStatement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -28,6 +29,7 @@ import java.util.stream.Stream;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -174,13 +176,36 @@ public class ContactOptOuts {
         }
     }
 
-    /** Remembers an SMS that the gate lets through, right before it is handed to the provider. */
-    public void recordSmsDispatch(Long entryId) {
-        newTransaction.executeWithoutResult(status -> {
-            jdbc.update("DELETE FROM sms_dispatches WHERE waitlist_entry_id = ?", entryId);
-            jdbc.update("INSERT INTO sms_dispatches (waitlist_entry_id, sent_at) VALUES (?, ?)", entryId,
-                    LocalDateTime.ofInstant(clock.instant().truncatedTo(ChronoUnit.SECONDS), ZoneOffset.UTC));
+    /**
+     * Remembers an SMS that the gate lets through, right before it is handed to the provider. The previous one of the
+     * entry is kept, since {@link #undoSmsDispatch} may be called; the older ones are useless.
+     *
+     * @return the id of the dispatch
+     */
+    public long recordSmsDispatch(Long entryId) {
+        return newTransaction.execute(status -> {
+            Long previous = jdbc.queryForObject(
+                    "SELECT MAX(id) FROM sms_dispatches WHERE waitlist_entry_id = ?", Long.class, entryId);
+            if (previous != null) {
+                jdbc.update("DELETE FROM sms_dispatches WHERE waitlist_entry_id = ? AND id < ?", entryId, previous);
+            }
+            GeneratedKeyHolder key = new GeneratedKeyHolder();
+            LocalDateTime now = LocalDateTime.ofInstant(clock.instant().truncatedTo(ChronoUnit.SECONDS), ZoneOffset.UTC);
+            jdbc.update(connection -> {
+                PreparedStatement insert = connection.prepareStatement(
+                        "INSERT INTO sms_dispatches (waitlist_entry_id, sent_at) VALUES (?, ?)", new String[] {"id"});
+                insert.setLong(1, entryId);
+                insert.setObject(2, now);
+                return insert;
+            }, key);
+            return key.getKey().longValue();
         });
+    }
+
+    /** Forgets an SMS that certainly did not leave: a STOP then answers the one before it. */
+    public void undoSmsDispatch(long dispatchId) {
+        newTransaction.executeWithoutResult(
+                status -> jdbc.update("DELETE FROM sms_dispatches WHERE id = ?", dispatchId));
     }
 
     /**
