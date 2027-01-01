@@ -75,6 +75,8 @@ GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31.
 - `RollbackFailureLogTest`: `FrameworkExceptionFilter` no longer covers the transactions of Spring (`TransactionTemplate`, `TransactionInterceptor`). After an upgrade of Spring, check the names of those loggers.
 - `NotificationExecutorTest`, `ScheduledTaskErrorTest`, `NativeProvidersTest#anErrorOfTheHttpClientIsNotSwallowed`: an `Error` is swallowed. Let it through; never catch `Throwable` to make the test pass.
 - `FatalErrorShutdownTest`, `SendingErrorShutdownTest`, `FatalErrorInRequestTest`: an `Error` no longer shuts the application down, does it several times, or hangs; or an exception shuts it down. Look at `FatalErrorShutdown` and at its callers.
+- `HaltTimeoutTest`: the JVM could be halted during a graceful shutdown. A phase, an executor or a longer timeout was added: update the formula of `ShutdownTimeouts`, not the test.
+- `StripeErrorShutdownTest`: an `Error` in a call to Stripe is answered by a 502 instead of shutting the application down.
 - `TestJvmExitGuardTest`: a test could end its own JVM, or the real application would not exit. A context that does not start because `ApplicationExit` is missing needs the fake: `@Import(RecordingExit.Config.class)`, already in `@IntegrationTest`. Never use `SystemExit` in a test.
 - `UncaughtErrorLogTest`: the default handler of `UncaughtErrorConfig` is not installed, or an `Error` is logged twice or with its message.
 - `CancelNotificationTest#anErrorOfTheExecutorIsLoggedWithoutAnyPatientData`: `FrameworkExceptionFilter` no longer covers the transaction callbacks of Spring. After an upgrade of Spring, check the name of that logger.
@@ -104,11 +106,11 @@ The message of an exception can quote patient data (`Duplicate entry '...'`). Th
   - **When a notification is submitted**, after the commit: Spring stops the `Error` and logs it, in a message that quotes the whole event. `OfferNotificationListener` therefore starts the shutdown, then throws the `Error` again: it is logged twice. `FrameworkExceptionFilter` also covers that logger, `TransactionSynchronizationUtils` (`CancelNotificationTest`).
   - **In a scheduled task**: the `Error` ends in a `Future` that nobody reads, so `ScheduledTaskErrorConfig` handles it (see above).
   - **In a request**: Spring MVC wraps the `Error` of a controller, and `GlobalExceptionHandler` answers 500, then shuts the application down (`FatalErrorInRequestTest`). That includes the Twilio webhook and the unsubscribe link (`NoPatientPiiInLogsGuardTest`).
-  - **In a call to a provider**: the HTTP client of Spring wraps the `Error` in an exception, so `NotificationHttp` takes it out and throws it again (`NativeProvidersTest`).
+  - **In a call to a provider**: the HTTP client of Spring wraps the `Error` in an exception, so `NotificationHttp` and `StripeClient` take it out and throw it again, with `WrappedErrors.throwIfError` (`NativeProvidersTest`, `StripeErrorShutdownTest`). Any new code that catches the exceptions of an HTTP client must do the same.
 
 ## Shutdown after an Error
 
-`FatalErrorShutdown` closes the context, then ends the JVM with code 1, once, from its own thread. After 30 seconds, it halts the JVM. Railway then restarts the application, but **makes 5 attempts only** (`restartPolicyMaxRetries` in `backend/railway.json`): beyond that, the service stays stopped until someone restarts it. An alert on the service stopping belongs to Loops 2-3 (no silent failure) and does not exist today.
+`FatalErrorShutdown` closes the context, then ends the JVM with code 1, once, from its own thread. If that hangs, another thread halts the JVM, after a timeout computed by `ShutdownTimeouts` from those of the graceful shutdown (150 seconds today; formula in `docs/decisions.md`). It is scheduled before the `Error` is logged, so that a log that blocks cannot prevent it. Railway then restarts the application, but **makes 5 attempts only** (`restartPolicyMaxRetries` in `backend/railway.json`): beyond that, the service stays stopped until someone restarts it. An alert on the service stopping belongs to Loops 2-3 (no silent failure) and does not exist today.
 
 The tests use `RecordingExit`, which records the calls. Nothing in the suite runs the real `System.exit` or `Runtime.halt`.
 

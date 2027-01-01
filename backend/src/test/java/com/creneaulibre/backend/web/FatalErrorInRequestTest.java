@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.creneaulibre.backend.config.FatalErrorShutdown;
 import com.creneaulibre.backend.config.RecordingExit;
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -40,7 +41,7 @@ class FatalErrorInRequestTest {
     private final RecordingExit exit = new RecordingExit(false);
     private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new Failing())
             .setControllerAdvice(new GlobalExceptionHandler(
-                    new FatalErrorShutdown(mock(ApplicationContext.class), exit)))
+                    new FatalErrorShutdown(mock(ApplicationContext.class), exit, Duration.ofMinutes(1))))
             .build();
 
     @Test

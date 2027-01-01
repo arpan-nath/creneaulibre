@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.notification;
 
+import com.creneaulibre.backend.config.WrappedErrors;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -55,20 +56,11 @@ final class NotificationHttp {
                 return errorCode(response.getBody());
             });
         } catch (RuntimeException e) {
-            throwIfError(e);
+            WrappedErrors.throwIfError(e);
             // Ni destinataire, ni lien, ni message d'exception : il contient l'URL, parfois secrète.
             Throwable cause = e.getCause() == null ? e : e.getCause();
             log.warn("Échec d'envoi {} par {} : {}", channel, provider, cause.getClass().getSimpleName());
             return NO_ERROR_CODE;
-        }
-    }
-
-    /** The HTTP client of Spring wraps an Error in an IOException. It must shut the application down, not be lost here. */
-    private static void throwIfError(RuntimeException e) {
-        for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
-            if (cause instanceof Error error) {
-                throw error;
-            }
         }
     }
 

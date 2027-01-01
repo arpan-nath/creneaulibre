@@ -4,7 +4,9 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.context.LifecycleProperties;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
 
@@ -26,50 +28,65 @@ public class FatalErrorShutdown {
 
     private static final int EXIT_CODE = 1;
 
-    /** Above the 20 seconds that the queued notifications have to leave (NotificationConfig). */
-    private static final Duration TIMEOUT = Duration.ofSeconds(30);
-
     private final ApplicationContext context;
     private final ApplicationExit exit;
-    private final Duration timeout;
+    private final Duration haltTimeout;
     private final AtomicBoolean started = new AtomicBoolean();
 
     @Autowired
-    public FatalErrorShutdown(ApplicationContext context, ApplicationExit exit) {
-        this(context, exit, TIMEOUT);
+    FatalErrorShutdown(ApplicationContext context, ApplicationExit exit, ObjectProvider<LifecycleProperties> lifecycle) {
+        // Computed now: as little as possible is done after an Error. Without the bean, the default of Spring Boot.
+        this(context, exit, ShutdownTimeouts.halt(
+                lifecycle.getIfAvailable(LifecycleProperties::new).getTimeoutPerShutdownPhase()));
     }
 
-    FatalErrorShutdown(ApplicationContext context, ApplicationExit exit, Duration timeout) {
+    /** For the tests. */
+    public FatalErrorShutdown(ApplicationContext context, ApplicationExit exit, Duration haltTimeout) {
         this.context = context;
         this.exit = exit;
-        this.timeout = timeout;
+        this.haltTimeout = haltTimeout;
     }
 
     /**
-     * Returns at once. Every error is logged, without its message, but only the first one starts the shutdown.
+     * Returns as soon as the error is logged. Every error is logged, without its message, but only the first one starts
+     * the shutdown.
+     *
+     * <p>The log can block forever, for example if nothing reads the standard output any more. The halt is therefore
+     * scheduled before it. The context is closed after it, so that the JVM does not end before the error is logged.
      *
      * @param where what failed, without any patient data
      */
     public void shutDown(String where, Error error) {
+        boolean first = started.compareAndSet(false, true);
+        // A daemon still runs during System.exit.
+        if (first && !startOrHalt("fatal-error-halt", true, this::haltAfterTimeout)) {
+            return;
+        }
         try {
             log.error("{}: the application shuts down{}", where, StackTraces.withoutMessages(error));
         } finally {
             // Even if the log fails, for example when the memory is exhausted.
-            if (started.compareAndSet(false, true)) {
-                startShutdown();
+            if (first) {
+                startOrHalt(THREAD_NAME, false, this::closeThenExit);
             }
         }
     }
 
-    private void startShutdown() {
+    /** @return false if the JVM was halted instead, which only returns in a test */
+    private boolean startOrHalt(String name, boolean daemon, Runnable task) {
         try {
-            // First, so that the shutdown never runs without a limit. A daemon still runs during System.exit.
-            start(Thread.ofPlatform().name("fatal-error-halt").daemon(true).unstarted(this::haltAfterTimeout));
-            start(Thread.ofPlatform().name(THREAD_NAME).daemon(false).unstarted(this::closeThenExit));
+            start(Thread.ofPlatform().name(name).daemon(daemon).unstarted(task));
+            return true;
         } catch (Error noThreadLeft) {
-            // "Unable to create native thread" is itself an OutOfMemoryError. Closing from here could be a deadlock.
+            // "Unable to create native thread" is itself an OutOfMemoryError. Closing from here could be a deadlock, and
+            // logging first could block without any limit.
             exit.halt(EXIT_CODE);
+            return false;
         }
+    }
+
+    Duration haltTimeout() {
+        return haltTimeout;
     }
 
     /** Overridden by a test. */
@@ -91,7 +108,7 @@ public class FatalErrorShutdown {
     /** Does not log: a log that blocks would prevent the halt. */
     private void haltAfterTimeout() {
         try {
-            Thread.sleep(timeout);
+            Thread.sleep(haltTimeout);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {

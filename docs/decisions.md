@@ -17,6 +17,24 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 
 ## Entries
 
+## 2026-12-31 — The halt waits for the graceful shutdown, and for no log
+
+- Question: after an `Error`, when to halt the JVM if the shutdown hangs? The halt came after 30 seconds, which could interrupt a shutdown that was going well. It was also scheduled after the log of the `Error`, so a log that blocked prevented it.
+- Measurement, in the code of Spring 6.2.19 and in the real application: the lifecycle phases stop one after the other, each with its own `spring.lifecycle.timeout-per-shutdown-phase` (30 seconds, the default of Spring Boot, not changed here). Four phases are waited for: the requests in progress, the web server, the executors with the scheduler, the logging system. Only then does the notification executor wait, 20 seconds at most.
+- Options: A / a fixed timeout above the sum. B / computed from the timeouts.
+- Choice: B, in `ShutdownTimeouts`, computed once at startup:
+  - **halt timeout = 4 phases × `spring.lifecycle.timeout-per-shutdown-phase` + 20 s (notification executor) + 10 s (margin) = 150 s today.**
+  - The executor takes its 20 seconds from the same constant. The margin is for the other beans, the database connections and the shutdown hooks.
+- Order: schedule the halt, log the `Error`, then close the context and exit. If the log blocks forever, nothing is closed, and the JVM is halted after the timeout. Closing comes after the log, so that the JVM does not end before the cause is logged.
+- Consequences:
+  - A shutdown that hangs lasts up to 150 seconds instead of 30 before Railway restarts the application. One that goes well is not slower.
+  - If the thread of the halt cannot be created, the JVM is halted at once, and the `Error` is no longer logged: without a timer, that log could block forever.
+- Limits:
+  - `spring.task.scheduling.shutdown.await-termination-period` is not in the formula, since it is not set. In `application.yml`, it makes `HaltTimeoutTest` fail if the margin does not cover it; in an environment variable of Railway, nothing detects it.
+  - With an unreachable database, closing the connections can exceed the margin. The requests and the notifications are over by then.
+- Same day: `StripeClient` turned an `Error` wrapped by the HTTP client into a 502. It now throws it again, as `NotificationHttp` does, with the same `WrappedErrors.throwIfError`.
+- Proof: `HaltTimeoutTest` (reads the timeouts from the beans of the real application), `FatalErrorShutdownTest#aLogThatBlocksForeverIsHalted`, `StripeErrorShutdownTest`.
+
 ## 2026-12-31 — An Error shuts the application down
 
 - Question: once an `Error` is logged, should the application go on? A scheduled task that threw one no longer ran, while the rest went on: nothing expired the offers any more, and nobody was told.
@@ -25,7 +43,7 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 - Once only: an `AtomicBoolean`. The other `Error`s are logged, and start nothing.
 - No deadlock:
   - Closing the context waits for the running requests, tasks and notifications, possibly for the thread that failed. That one only starts a dedicated thread, which closes and exits. It is not a daemon, so that the JVM does not end before it.
-  - A second thread, a daemon, calls `Runtime.halt(1)` after 30 seconds: `System.exit` can hang too, on a shutdown hook. 30 seconds is above the 20 that the queued notifications have to leave.
+  - A second thread, a daemon, calls `Runtime.halt(1)` after a timeout: `System.exit` can hang too, on a shutdown hook. It was 30 seconds at first; see the entry above for the current one.
   - If no thread can be created, which is itself an `OutOfMemoryError`, the JVM is halted at once.
 - The tests cannot end their JVM: the exit goes through `ApplicationExit`. Only `BackendApplication.main` registers the real one, and a context without any does not start.
 - Consequences:
@@ -34,7 +52,7 @@ Newest first. Each entry says what was decided and why. One entry per choice set
   - The notifications still queued when the JVM is halted are lost, although their offers exist.
   - A request that always causes an `Error` can stop the service by being repeated.
   - An `Error` at the submission is logged twice: by `FatalErrorShutdown`, then by Spring, since it is thrown again.
-- Measurement, in a separate JVM with the real exit and 5 simultaneous `Error`s (H2): code 1, nothing on the standard error stream, no message in the logs. With a shutdown hook that never ends: code 1 as well, after the 30 seconds.
+- Measurement, in a separate JVM with the real exit and 5 simultaneous `Error`s (H2): code 1, nothing on the standard error stream, no message in the logs. With a shutdown hook that never ends: code 1 as well, after the 30 seconds of that version.
 - Proof: `FatalErrorShutdownTest`, `SendingErrorShutdownTest`, `FatalErrorInRequestTest`, `NotificationExecutorTest`, `TestJvmExitGuardTest`; whole suite on H2 and on MySQL 8.4.6: 1197 tests, 0 failures, 0 skipped.
 
 ## 2026-12-31 — Consent and opt-outs: same rules for the Errors and the logs

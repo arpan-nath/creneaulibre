@@ -8,12 +8,15 @@ import static org.mockito.Mockito.verify;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.AppenderBase;
 import com.creneaulibre.backend.service.OfferExpirationService;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,6 +44,9 @@ class FatalErrorShutdownTest {
 
     private static final String PATIENT = "Marie, +15145550199, marie@example.com";
     private static final String[] SECRETS = {"Refused", "Marie", "+15145550199", "marie@example.com"};
+
+    /** Never reached. */
+    private static final Duration HALT_TIMEOUT = Duration.ofMinutes(1);
 
     private final OfferExpirationService expiration = mock(OfferExpirationService.class);
 
@@ -154,7 +160,7 @@ class FatalErrorShutdownTest {
         AtomicInteger shutdowns = new AtomicInteger();
         FatalErrorShutdown[] applications = new FatalErrorShutdown[rounds];
         for (int round = 0; round < rounds; round++) {
-            applications[round] = new FatalErrorShutdown(null, new RecordingExit(false)) {
+            applications[round] = new FatalErrorShutdown(null, new RecordingExit(false), HALT_TIMEOUT) {
                 @Override
                 void start(Thread thread) {
                     if (thread.getName().equals(THREAD_NAME)) {
@@ -237,6 +243,40 @@ class FatalErrorShutdownTest {
         }
     }
 
+    /** For example when nothing reads the standard output any more: the halt must not depend on any log. */
+    @Test
+    void aLogThatBlocksForeverIsHalted() throws Exception {
+        CountDownLatch logging = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AppenderBase<ILoggingEvent> blocking = new AppenderBase<>() {
+            @Override
+            protected void append(ILoggingEvent event) {
+                logging.countDown();
+                awaitQuietly(release);
+            }
+        };
+        blocking.start();
+        Logger logger = (Logger) LoggerFactory.getLogger(FatalErrorShutdown.class);
+        logger.addAppender(blocking);
+        RecordingExit exit = new RecordingExit(false);
+        FatalErrorShutdown shutdown =
+                new FatalErrorShutdown(mock(ApplicationContext.class), exit, Duration.ofMillis(200));
+        Thread failing = Thread.ofPlatform().daemon(true).unstarted(
+                () -> shutdown.shutDown("Test", new StackOverflowError()));
+        try {
+            failing.start();
+            assertThat(logging.await(10, TimeUnit.SECONDS)).isTrue();
+
+            exit.awaitCalls("halt 1");
+            assertThat(failing.isAlive()).as("still blocked by the log").isTrue();
+        } finally {
+            release.countDown();
+            logger.detachAppender(blocking);
+            failing.join(Duration.ofSeconds(10));
+            joinTheShutdownThreads();
+        }
+    }
+
     @Test
     void aContextThatCannotBeClosedDoesNotPreventTheExit(CapturedOutput output) {
         RecordingExit exit = new RecordingExit(false) {
@@ -248,7 +288,8 @@ class FatalErrorShutdownTest {
         };
         String errorStream = output.getErr();
 
-        new FatalErrorShutdown(mock(ApplicationContext.class), exit).shutDown("Test", new StackOverflowError());
+        new FatalErrorShutdown(mock(ApplicationContext.class), exit, HALT_TIMEOUT)
+                .shutDown("Test", new StackOverflowError());
 
         exit.awaitCalls("close 1", "exit 1");
         joinTheShutdownThreads();
@@ -260,7 +301,7 @@ class FatalErrorShutdownTest {
     @Test
     void withoutAnyThreadLeftTheJvmIsHaltedAtOnce() {
         RecordingExit exit = new RecordingExit(false);
-        FatalErrorShutdown shutdown = new FatalErrorShutdown(mock(ApplicationContext.class), exit) {
+        FatalErrorShutdown shutdown = new FatalErrorShutdown(mock(ApplicationContext.class), exit, HALT_TIMEOUT) {
             @Override
             void start(Thread thread) {
                 throw new OutOfMemoryError("unable to create native thread");

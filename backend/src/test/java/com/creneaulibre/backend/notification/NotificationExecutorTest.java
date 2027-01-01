@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mock;
 import com.creneaulibre.backend.config.FatalErrorShutdown;
 import com.creneaulibre.backend.config.RecordingExit;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
@@ -41,7 +42,8 @@ class NotificationExecutorTest {
             7L, null, null);
 
     private final RecordingExit exit = new RecordingExit(false);
-    private final FatalErrorShutdown fatalErrors = new FatalErrorShutdown(mock(ApplicationContext.class), exit);
+    private final FatalErrorShutdown fatalErrors =
+            new FatalErrorShutdown(mock(ApplicationContext.class), exit, Duration.ofMinutes(1));
 
     @Test
     void anUnexpectedFailureOfTheExecutorLeaksNothing(CapturedOutput output) {
