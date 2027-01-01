@@ -31,9 +31,11 @@ Database locks (`SlotRepository#findByIdForUpdate`, `PESSIMISTIC_WRITE`) plus a 
   - `#theGateIsTheOnlyWayToTheProviders`, `#theGateRefusesAChannelWithoutConsentOrOptedOut`, `#theGateRefusesWhatItCannotCheck`;
   - `#aCancellationOnlyNotifiesTheConsentingChannels`, `#theFollowingWavesOnlyNotifyTheConsentingChannels`;
   - `#anOptOutAppliesToTheMessagesAlreadyQueued`, `#aStopBlocksTheSmsOfAllTheClinics`, `#unsubscribingFromOneClinicDoesNotStopTheEmailsOfAnother`;
-  - an opt-out that arrives during a sending, which holds the locks of the contact until the provider has answered: `OptOutRaceTest#anOptOutCannotBeCommittedBetweenTheCheckAndTheEndOfTheCall`, `#anOptOutCommittedBeforeTheCheckPreventsTheSending`, `#nothingLeavesAfterAnOptOutThatWasBeingCommitted`, `#aStopCannotBeCommittedBetweenTheConsentAndTheDispatch`, `#anUnsubscriptionCannotBeCommittedDuringTheCheck`;
+  - an opt-out that arrives during a sending, which holds the lock of the contact until the provider has answered: `OptOutRaceTest#anOptOutCannotBeCommittedBetweenTheCheckAndTheEndOfTheCall`, `#anOptOutCommittedBeforeTheCheckPreventsTheSending`, `#nothingLeavesAfterAnOptOutThatWasBeingCommitted`, `#aStopCannotBeCommittedBetweenTheConsentAndTheDispatch`, `#anUnsubscriptionCannotBeCommittedDuringTheCheck`;
+  - the lock that excludes them, and its order with the locks of the claims: `ContactLockTest`;
   - at each retry: `NotificationRetryTest#nothingIsSentAgainOnceItIsNoLongerWanted`, `#anOptOutOnlyCancelsItsChannel`.
 - **STOP by SMS**, for all the clinics: `TwilioWebhookApiTest#anOptOutKeywordAppliesToTheNumberInAllTheClinics`, `#theOptOutTypeStopOptsOutWhateverTheText`, `#refusesAnUnsignedOrTamperedRequest`. Attributed to the clinic whose SMS the patient received: `ConsentNotificationGuardTest#aStopIsNotAttributedToAClinicWhoseSmsFailed`, `#aStopReceivedDuringTheCallIsAttributedToItsClinic`.
+- **A `STOP` is not lost when the database has no free connection**, or is reported (`STOP_NOT_RECORDED`): `StopUnderSaturationTest`, `OptOutRetryTest`.
 - **Unsubscribe link in emails**, for the clinic of the link: `PublicUnsubscribeApiTest#onlyUnsubscribesTheEmailFromTheClinicOfTheLink`, `#laterEntriesInheritTheUnsubscriptionInTheSameClinicOnly`, `#readingTheLinkChangesNothing`.
 - **Same contact, whatever the spelling**: `ContactNormalizerTest#normalizesPhonesToE164`, `#normalizesEmails`, `#rejectsInvalidEmails`, `#rejectsAnythingElse`.
 - **Consent texts**, identical in the backend and the frontend: `ConsentTextsSyncTest#theFrontendDisplaysTheTextsOfTheBackend`.
@@ -53,14 +55,15 @@ Database locks (`SlotRepository#findByIdForUpdate`, `PESSIMISTIC_WRITE`) plus a 
 
 ### 4. No offer once the slot is claimed, late patients are clearly informed, all eligible patients are notified at the same time
 
-- **No offer after the claim**, enforced by `Rule4OfferFairnessGuardTest#nothingIsOfferedOnceTheSlotIsClaimed`, `OfferWaveTest#aConcurrentClaimPreventsAnyWave`, `OfferWaveTest#noWaveUnlessTheSlotIsOpen`. A message still queued at the claim is cancelled: `NotificationRetryTest#nothingIsSentIfItIsNoLongerWanted`, `#nothingIsSentAgainOnceItIsNoLongerWanted`.
+- **No offer after the claim**, enforced by `Rule4OfferFairnessGuardTest#nothingIsOfferedOnceTheSlotIsClaimed`, `OfferWaveTest#aConcurrentClaimPreventsAnyWave`, `OfferWaveTest#noWaveUnlessTheSlotIsOpen`. A message still queued at the claim is cancelled: `NotificationRetryTest#nothingIsSentIfItIsNoLongerWanted`, `#nothingIsSentAgainOnceItIsNoLongerWanted`, including when the claim is committed while the message waits for another one to the same contact: `NotificationDispatchTest#nothingLeavesIfTheOfferEndsWhileWaitingForTheContact`.
+- **A claim never waits for a message**: `ClaimDuringSlowSendTest#aClaimIsCommittedInLessThanASecondWhileTwilioIsSlow`, `ContactLockTest#aSendingOnlyHoldsTheLockOfItsContact`, `#aClaimNeverWaitsForTheLockOfAContact`.
 - **Late patients**: `409 SLOT_ALREADY_CLAIMED` with a clear message, and the offer shown as `SUPERSEDED`. Enforced by `PublicOfferApiTest#theFirstClaimWinsAndTheOthersAreTold`, `#claimRefusalsFollowTheContractPriority`, `SlotClaimServiceTest#anExpiredOfferOnAClaimedSlotIsAlreadyClaimed`; screen in `ClaimOffer.test.tsx` (CI job `frontend`).
 - **Everyone at once**: a cancellation notifies all the eligible patients, with the same deadline and no size limit. Enforced by `Rule4OfferFairnessGuardTest#aCancellationNotifiesAllTheEligiblePatientsTogether`, `ClinicApiTest#cancelOffersTheSlotToWaitingPatientsOfTheSameClinicAndService`.
 
 How it works today, not to be overstated:
 
 - Follow-up waves are limited. Once every offer of an open slot has expired, patients who were never offered it (they joined or became available since) are notified `OFFER_WAVE_SIZE` at a time (3 by default), first come first served: `OfferWaveTest#wavesFollowEachOtherUntilNobodyIsLeft`.
-- Messages leave after the commit. The offer and the slot are checked again right before each attempt, but without a lock: a claim during the call to the provider can still cross a message. No test covers this.
+- Messages leave after the commit. The offer, the slot and the clinic are checked again right before the call, but nothing stops a claim meanwhile, on purpose: one committed during the call to the provider can still cross a message. No test covers this.
 
 ## No silent failures
 

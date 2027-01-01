@@ -9,7 +9,9 @@ import com.creneaulibre.backend.notification.NotificationOutbox.Claim;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.service.PublicLinks;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -29,6 +31,16 @@ public class NotificationDispatcher {
     private static final Logger log = LoggerFactory.getLogger(NotificationDispatcher.class);
 
     private static final String CLINIC_MISMATCH = "CLINIC_MISMATCH";
+    private static final String OFFER_EXPIRED = "OFFER_EXPIRED";
+
+    /**
+     * Of Twilio for its webhook, and of the frontend for the unsubscribe link: an opt-out waits for the message being sent
+     * to the same contact.
+     */
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
+
+    /** innodb_lock_wait_timeout, by default: MySQL then refuses the opt-out, which has to be tried again. */
+    private static final Duration LOCK_WAIT_TIMEOUT = Duration.ofSeconds(50);
 
     /** The patient had replied STOP: recorded as an opt-out, and nothing for the administrators to fix. */
     private static final String TWILIO_OPTED_OUT = "TWILIO_21610";
@@ -59,15 +71,18 @@ public class NotificationDispatcher {
     NotificationDispatcher(NotificationOutbox outbox, SlotOfferRepository offers, PublicLinks links,
             ConsentGatedNotificationSender gate, RetryProperties retry, NotificationProperties notifications,
             RetryBackoff backoff, OpsAlertService alerts, Clock clock, PlatformTransactionManager transactionManager) {
+        Duration call = notifications.connectTimeout().plus(notifications.readTimeout());
+        requireShorter(call, LOCK_WAIT_TIMEOUT, "50 seconds, the innodb_lock_wait_timeout of MySQL: an opt-out that "
+                + "waits for a message being sent would fail");
+        requireShorter(call, REQUEST_TIMEOUT, "15 seconds, after which Twilio gives up on its webhook: a STOP waits for "
+                + "the message being sent to the same phone");
         // Nothing else is covered: waiting for a database connection or for another message to the same patient, reading
-        // the offer and the consent, recording the SMS, or a pause of the JVM. If the lease ends because of them, no message is received twice. Before start(),
-        // the claim is lost and nothing is sent. After it, the next worker finds SEND_STARTED: it gives up, or sends
-        // again only what the provider deduplicates. The price is a false AMBIGUOUS failure (docs/decisions.md).
-        if (retry.claimLease().compareTo(notifications.connectTimeout().plus(notifications.readTimeout())) <= 0) {
-            throw new IllegalArgumentException("app.notification.retry.claim-lease must be longer than "
-                    + "app.notifications.connect-timeout and read-timeout together: a message being sent would be "
-                    + "taken over, and could be reported as failed");
-        }
+        // the offer and the consent, recording the SMS, or a pause of the JVM. If the lease ends because of them, no
+        // message is received twice. Before start(), the claim is lost and nothing is sent. After it, the next worker
+        // finds SEND_STARTED: it gives up, or sends again only what the provider deduplicates. The price is a false
+        // AMBIGUOUS failure (docs/decisions.md).
+        requireShorter(call, retry.claimLease(), "app.notification.retry.claim-lease: a message being sent would be "
+                + "taken over, and could be reported as failed");
         this.outbox = outbox;
         this.offers = offers;
         this.links = links;
@@ -81,6 +96,13 @@ public class NotificationDispatcher {
         this.freshRead.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.freshRead.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.freshRead.setReadOnly(true);
+    }
+
+    private static void requireShorter(Duration call, Duration limit, String reason) {
+        if (call.compareTo(limit) >= 0) {
+            throw new IllegalArgumentException("app.notifications.connect-timeout and read-timeout together must be "
+                    + "shorter than " + reason);
+        }
     }
 
     /** Does nothing if the message is not due, is over, or is being sent by another thread or instance. */
@@ -110,7 +132,7 @@ public class NotificationDispatcher {
             gate.refusalOf(plan.notification()).ifPresentOrElse(
                     refusal -> cancel(claim, refusal),
                     // Nobody told the patient in time, whatever the reason: not a silent cancellation.
-                    () -> fail(claim, claim.attempts(), DeliveryResult.permanent("OFFER_EXPIRED")));
+                    () -> fail(claim, claim.attempts(), DeliveryResult.permanent(OFFER_EXPIRED)));
             return;
         }
         if (!outbox.start(claim, clock.instant())) {
@@ -120,7 +142,10 @@ public class NotificationDispatcher {
         finish(claim, send(claim, plan.notification()), plan.deadline());
     }
 
-    /** The state of the offer may have changed since the message was created, or since the previous attempt. */
+    /**
+     * The state of the offer may have changed since the message was created, or since the previous attempt. Read without
+     * any lock, in a transaction of its own, then again in that of the gate, once it is the turn of the message.
+     */
     private Plan plan(Claim claim) {
         SlotOffer offer = offers.findForDelivery(claim.offerId()).orElse(null);
         if (offer == null) {
@@ -152,9 +177,14 @@ public class NotificationDispatcher {
         return new Plan(OfferNotification.of(claim.channel(), offer, links, key), null, expired, deadline);
     }
 
+    private Optional<String> offerRefusal(Claim claim) {
+        Plan plan = plan(claim);
+        return plan.expired() ? Optional.of(OFFER_EXPIRED) : Optional.ofNullable(plan.refusal());
+    }
+
     private DeliveryResult send(Claim claim, OfferNotification notification) {
         try {
-            return gate.send(notification);
+            return gate.send(notification, () -> offerRefusal(claim));
         } catch (Exception e) {
             // Not a failure known to the senders: the message may have left.
             log.error("Échec d'envoi {}{}", claim.channel(), StackTraces.withoutMessages(e));
@@ -195,6 +225,11 @@ public class NotificationDispatcher {
         } else if (reason.equals(CLINIC_MISMATCH)) {
             // Never expected, unlike the others.
             log.error("NOTIFICATION_CANCELLED {}", describe(claim, claim.attempts(), reason));
+        } else if (reason.equals(OFFER_EXPIRED)) {
+            // While the message waited for another one to the same contact. Nobody told the patient in time: logged and
+            // alerted like an offer that had expired before.
+            log.error("NOTIFICATION_DELIVERY_FAILED {}", describe(claim, claim.attempts(), reason));
+            alerts.recordFailure(claim.channel(), reason);
         } else {
             log.warn("NOTIFICATION_CANCELLED {}", describe(claim, claim.attempts(), reason));
         }

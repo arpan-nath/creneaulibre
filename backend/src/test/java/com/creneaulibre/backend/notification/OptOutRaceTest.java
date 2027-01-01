@@ -35,6 +35,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
@@ -164,7 +165,7 @@ class OptOutRaceTest {
         Future<?> optOut = threads.submit(() -> optOut(channel, entry));
         assertThat(written.await(20, TimeUnit.SECONDS)).isTrue();
 
-        Future<DeliveryResult> sending = threads.submit(() -> gate.send(notification(channel, entry)));
+        Future<DeliveryResult> sending = threads.submit(() -> gate.send(notification(channel, entry), Optional::empty));
         waitAtMost(sending, HEAD_START_MS);
         commit.countDown();
         optOut.get(20, TimeUnit.SECONDS);
@@ -195,13 +196,13 @@ class OptOutRaceTest {
             return call.callRealMethod();
         }).when(optOuts).recordSmsDispatch(any());
 
-        gate.send(notification(Channel.SMS, entry));
+        gate.send(notification(Channel.SMS, entry), Optional::empty);
         stop.get().get(20, TimeUnit.SECONDS);
 
         assertThat(committedBeforeTheDispatch).containsExactly(false);
         assertThat(RECEIVED).hasSize(1);
         assertThat(smsStatus(entry)).isEqualTo(ChannelConsentStatus.OPTED_OUT);
-        assertThat(gate.send(notification(Channel.SMS, entry)).errorCode()).isEqualTo("OPTED_OUT");
+        assertThat(gate.send(notification(Channel.SMS, entry), Optional::empty).errorCode()).isEqualTo("OPTED_OUT");
         assertThat(RECEIVED).hasSize(1);
     }
 
@@ -219,7 +220,7 @@ class OptOutRaceTest {
             return optedOut;
         }).when(optOuts).isOptedOut(any(), any(), anyString());
 
-        gate.send(notification(Channel.EMAIL, entry));
+        gate.send(notification(Channel.EMAIL, entry), Optional::empty);
         unsubscription.get().get(20, TimeUnit.SECONDS);
 
         assertThat(committedDuringTheCheck).containsExactly(false);
@@ -255,14 +256,14 @@ class OptOutRaceTest {
             return DeliveryResult.sent();
         };
 
-        assertThat(gate.send(notification(channel, entry))).isEqualTo(DeliveryResult.sent());
+        assertThat(gate.send(notification(channel, entry), Optional::empty)).isEqualTo(DeliveryResult.sent());
         optOut.get().get(20, TimeUnit.SECONDS);
 
         assertThat(committed).as("when the provider is called, then when it answers").containsExactly(false, false);
         assertThat(RECEIVED).hasSize(1);
         assertThat(entries.findById(entry.getId()).orElseThrow().consentStatus(channel.contact()))
                 .isEqualTo(ChannelConsentStatus.OPTED_OUT);
-        assertThat(gate.send(notification(channel, entry))).isEqualTo(DeliveryResult.refused("OPTED_OUT"));
+        assertThat(gate.send(notification(channel, entry), Optional::empty)).isEqualTo(DeliveryResult.refused("OPTED_OUT"));
         assertThat(RECEIVED).hasSize(1);
     }
 
@@ -274,7 +275,7 @@ class OptOutRaceTest {
         List<Long> before = dispatches();
         optOut(channel, entry);
 
-        assertThat(gate.send(notification(channel, entry))).isEqualTo(DeliveryResult.refused("OPTED_OUT"));
+        assertThat(gate.send(notification(channel, entry), Optional::empty)).isEqualTo(DeliveryResult.refused("OPTED_OUT"));
 
         assertThat(RECEIVED).isEmpty();
         assertThat(dispatches()).isEqualTo(before);
@@ -293,7 +294,7 @@ class OptOutRaceTest {
             throw new IllegalStateException("stopped");
         };
 
-        assertThatThrownBy(() -> gate.send(notification(Channel.SMS, entry))).hasMessage("stopped");
+        assertThatThrownBy(() -> gate.send(notification(Channel.SMS, entry), Optional::empty)).hasMessage("stopped");
 
         assertThat(duringTheCall).containsExactly(1);
         optOut(Channel.SMS, entry);
@@ -305,7 +306,7 @@ class OptOutRaceTest {
     void aStopDoesNotAnswerAnSmsThatStillWaits() throws Exception {
         WaitlistEntry received = marie(data.slot(SlotStatus.OPEN));
         WaitlistEntry waiting = marieInAnotherClinic();
-        gate.send(notification(Channel.SMS, received));
+        gate.send(notification(Channel.SMS, received), Optional::empty);
         CountDownLatch reserved = new CountDownLatch(1);
         CountDownLatch stopped = new CountDownLatch(1);
         doAnswer(call -> {
@@ -314,7 +315,7 @@ class OptOutRaceTest {
             stopped.await();
             return dispatch;
         }).when(optOuts).reserveSmsDispatch(any());
-        Future<DeliveryResult> sending = threads.submit(() -> gate.send(notification(Channel.SMS, waiting)));
+        Future<DeliveryResult> sending = threads.submit(() -> gate.send(notification(Channel.SMS, waiting), Optional::empty));
         assertThat(reserved.await(20, TimeUnit.SECONDS)).isTrue();
 
         optOut(Channel.SMS, received);
@@ -362,7 +363,7 @@ class OptOutRaceTest {
             return DeliveryResult.retryable("TWILIO_HTTP_429");
         };
 
-        DeliveryResult result = gate.send(notification(Channel.SMS, entry));
+        DeliveryResult result = gate.send(notification(Channel.SMS, entry), Optional::empty);
         settled.set(System.nanoTime());
 
         assertThat(result).isEqualTo(DeliveryResult.retryable("TWILIO_HTTP_429"));
@@ -388,7 +389,7 @@ class OptOutRaceTest {
             String phone = "+1514555011" + i;
             WaitlistEntry entry = entries.save(TestData.consentingEntry(slot.getClinic(), slot.getService(), "Marie",
                     EMAIL, phone, NotifyChannel.SMS, NOW));
-            sendings.add(threads.submit(() -> gate.send(notification(Channel.SMS, entry, phone))));
+            sendings.add(threads.submit(() -> gate.send(notification(Channel.SMS, entry, phone), Optional::empty)));
         }
 
         for (Future<DeliveryResult> sending : sendings) {
@@ -404,7 +405,7 @@ class OptOutRaceTest {
         doThrow(new CannotAcquireLockException("timeout")).when(optOuts)
                 .withoutConcurrentOptOut(any(), any(), anyString(), any());
 
-        assertThat(gate.send(notification(channel, entry))).isEqualTo(DeliveryResult.retryable("CONSENT_NOT_READ"));
+        assertThat(gate.send(notification(channel, entry), Optional::empty)).isEqualTo(DeliveryResult.retryable("CONSENT_NOT_READ"));
 
         assertThat(RECEIVED).isEmpty();
         assertThat(dispatches()).isEmpty();
@@ -416,7 +417,7 @@ class OptOutRaceTest {
         Error error = new LinkageError("planted");
         doThrow(error).when(optOuts).withoutConcurrentOptOut(any(), any(), anyString(), any());
 
-        assertThatThrownBy(() -> gate.send(notification(Channel.SMS, entry))).isSameAs(error);
+        assertThatThrownBy(() -> gate.send(notification(Channel.SMS, entry), Optional::empty)).isSameAs(error);
 
         assertThat(RECEIVED).isEmpty();
     }
@@ -432,7 +433,7 @@ class OptOutRaceTest {
             }
             throw new IllegalStateException("planted");
         };
-        assertThatThrownBy(() -> gate.send(notification(Channel.SMS, entry))).hasMessage("planted");
+        assertThatThrownBy(() -> gate.send(notification(Channel.SMS, entry), Optional::empty)).hasMessage("planted");
 
         threads.submit(() -> optOut(Channel.SMS, entry)).get(5, TimeUnit.SECONDS);
 
@@ -440,8 +441,8 @@ class OptOutRaceTest {
     }
 
     /**
-     * The gate locks the entries of a phone in the same order as the STOP, the claim and the cancellation. A claim also
-     * holds its slot and its offers, which the gate never locks.
+     * The gate only locks the contact, the STOP the contact then its entries, and the claim its slot, its offers, then the
+     * entries. ContactLockTest checks this order; here, all of them run at once.
      */
     @RepeatedTest(5)
     void sendingStopsAndClaimsDoNotDeadlock() throws Exception {
@@ -458,7 +459,7 @@ class OptOutRaceTest {
             for (Channel channel : Channel.values()) {
                 sendings.add(threads.submit(() -> {
                     start.await();
-                    return gate.send(notification(channel, entry));
+                    return gate.send(notification(channel, entry), Optional::empty);
                 }));
             }
         }
@@ -487,7 +488,7 @@ class OptOutRaceTest {
         RECEIVED.clear();
         for (WaitlistEntry entry : sameContact) {
             for (Channel channel : Channel.values()) {
-                gate.send(notification(channel, entry));
+                gate.send(notification(channel, entry), Optional::empty);
             }
         }
         assertThat(RECEIVED).isEmpty();
@@ -500,18 +501,18 @@ class OptOutRaceTest {
     @Test
     void failedAttemptsThatOverlapLeaveTheSmsThatWasReceived() throws Exception {
         WaitlistEntry entry = marie(data.slot(SlotStatus.OPEN));
-        gate.send(notification(Channel.SMS, entry));
+        gate.send(notification(Channel.SMS, entry), Optional::empty);
         long received = dispatches().getFirst();
         AtomicReference<Future<?>> overlapping = new AtomicReference<>();
         provider = first -> {
             provider = second -> DeliveryResult.retryable("TWILIO_HTTP_429");
             // In its own thread, as in the application: it waits for the end of this call.
-            overlapping.set(threads.submit(() -> gate.send(notification(Channel.SMS, entry))));
+            overlapping.set(threads.submit(() -> gate.send(notification(Channel.SMS, entry), Optional::empty)));
             waitAtMost(overlapping.get(), HEAD_START_MS);
             return DeliveryResult.retryable("TWILIO_HTTP_429");
         };
 
-        gate.send(notification(Channel.SMS, entry));
+        gate.send(notification(Channel.SMS, entry), Optional::empty);
         overlapping.get().get(20, TimeUnit.SECONDS);
 
         assertThat(RECEIVED).hasSize(3);
@@ -527,11 +528,11 @@ class OptOutRaceTest {
         Slot slot = data.slot(SlotStatus.OPEN);
         WaitlistEntry entry = marie(slot);
         WaitlistEntry other = marie(slot);
-        gate.send(notification(Channel.SMS, other));
+        gate.send(notification(Channel.SMS, other), Optional::empty);
         long ofTheOther = dispatches().getFirst();
         provider = notification -> new DeliveryResult(outcome, outcome.name(), null);
         for (int i = 0; i < 3; i++) {
-            gate.send(notification(Channel.SMS, entry));
+            gate.send(notification(Channel.SMS, entry), Optional::empty);
         }
 
         assertThat(dispatches()).hasSize(2).startsWith(ofTheOther);

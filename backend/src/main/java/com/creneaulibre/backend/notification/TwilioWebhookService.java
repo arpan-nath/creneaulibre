@@ -43,6 +43,9 @@ public class TwilioWebhookService {
     /** What the message means according to Twilio, when it matches a keyword of Advanced Opt-Out. */
     private static final String OPT_OUT_TYPE = "OptOutType";
 
+    /** In the logs and in the grouped alert. */
+    static final String STOP_NOT_RECORDED = "STOP_NOT_RECORDED";
+
     private enum Request { OPT_OUT, OPT_IN, NONE }
 
     private static final Pattern DIACRITICS = Pattern.compile("\\p{M}+");
@@ -51,14 +54,17 @@ public class TwilioWebhookService {
 
     private final TwilioSignatureVerifier signatures;
     private final ContactOptOuts optOuts;
+    private final OpsAlertService alerts;
     private final String authToken;
     private final String webhookUrl;
     private final String apiBaseUrl;
 
     TwilioWebhookService(NotificationProperties properties, TwilioSignatureVerifier signatures,
-            ContactOptOuts optOuts, @Value("${app.api-public-base-url:}") String apiBaseUrl) {
+            ContactOptOuts optOuts, OpsAlertService alerts,
+            @Value("${app.api-public-base-url:}") String apiBaseUrl) {
         this.signatures = signatures;
         this.optOuts = optOuts;
+        this.alerts = alerts;
         this.authToken = properties.twilio().authToken();
         this.webhookUrl = properties.twilio().webhookUrl();
         this.apiBaseUrl = apiBaseUrl.strip().replaceAll("/+$", "");
@@ -77,9 +83,24 @@ public class TwilioWebhookService {
         }
         String from = first(form, "From");
         switch (requestOf(form)) {
-            case OPT_OUT -> logIfAny("SMS opt-out received", optOuts.optOutSms(from, OptOutSource.TWILIO_WEBHOOK));
+            case OPT_OUT -> logIfAny("SMS opt-out received", optOut(from));
             case OPT_IN -> logIfAny("SMS opt-in received", optOuts.optInSms(from, OptOutSource.TWILIO_WEBHOOK));
             case NONE -> { }
+        }
+    }
+
+    /**
+     * {@link ContactOptOuts} has already tried again. Twilio does not: somebody has to know that the patient could still
+     * receive messages.
+     */
+    private int optOut(String from) {
+        try {
+            return optOuts.optOutSms(from, OptOutSource.TWILIO_WEBHOOK);
+        } catch (RuntimeException e) {
+            // Neither the number, the text nor the message of the exception, which could quote them.
+            log.error("{} {}", STOP_NOT_RECORDED, e.getClass().getSimpleName());
+            alerts.recordFailure(OfferNotification.Channel.SMS, STOP_NOT_RECORDED);
+            throw e;
         }
     }
 

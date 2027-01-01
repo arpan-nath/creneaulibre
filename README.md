@@ -46,7 +46,7 @@ sequenceDiagram
 ```
 
 ### Key Guarantees
-- **Global lock ordering** (`slots` → `slot_offers` → `waitlist_entries` sorted by ascending `id`) across all 4 concurrent flows (`claim`, `cancelSlot`, `cancelWaitlistEntry`, `OfferExpirationService`): prevents deadlock cycles.
+- **Global lock ordering** (`slots` → `slot_offers` → `waitlist_entries` sorted by ascending `id`) across all 4 concurrent flows (`claim`, `cancelSlot`, `cancelWaitlistEntry`, `OfferExpirationService`): prevents deadlock cycles. Messages and opt-outs exclude each other through a lock of their own (`contact_send_locks`), so a claim never waits for a call to Twilio or Resend.
 - **Strict claim refusal priority**: `404 OFFER_NOT_FOUND` → `409 SLOT_ALREADY_CLAIMED` (even if `expires_at` has passed) → `410 OFFER_EXPIRED` → `409 WAITLIST_ENTRY_INELIGIBLE`.
 - **`AFTER_COMMIT` notifications**: alerts are dispatched only after the SQL transaction commits, on a bounded async thread pool (provider failures are isolated, no PII, tokens or secrets in notification logs).
 - **Send retries**: each message is first written to an outbox, in the transaction that creates the offer. Temporary provider failures are retried with a backoff. A message that may already have left is only sent again through Resend, which deduplicates it: never an SMS, nor anything sent to `NOTIFICATION_WEBHOOK_URL`. Final failures are logged, and optionally emailed to `ADMIN_EMAILS` (`OPS_ALERT_EMAIL_ENABLED`, default `false`).
@@ -72,7 +72,7 @@ creneaulibre/
 ├── backend/                  # Spring Boot 3.5 API + Flyway + 705 tests + Dockerfile
 ├── frontend/                 # Next.js 16 App Router EN/FR app + Dockerfile
 ├── docs/
-│   ├── SCHEMA.sql            # Reference MySQL 8 schema (9 tables)
+│   ├── SCHEMA.sql            # Reference MySQL 8 schema (12 tables)
 │   └── API_CONTRACT.md       # REST API contract v1.5
 ├── .github/workflows/ci.yml  # GitHub Actions CI (Backend H2 + MySQL 8, Frontend)
 ├── docker-compose.yml        # Full stack: MySQL 8 + Backend + Frontend

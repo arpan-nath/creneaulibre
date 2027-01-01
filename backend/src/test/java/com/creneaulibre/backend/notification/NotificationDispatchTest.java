@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import com.creneaulibre.backend.IntegrationTest;
 import com.creneaulibre.backend.MutableClock;
 import com.creneaulibre.backend.TestData;
+import com.creneaulibre.backend.consent.ContactOptOuts;
 import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.NotifyChannel;
 import com.creneaulibre.backend.domain.OfferStatus;
@@ -27,6 +28,7 @@ import com.creneaulibre.backend.repository.ServiceRepository;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import com.creneaulibre.backend.service.PublicLinks;
+import com.creneaulibre.backend.service.SlotClaimService;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -35,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
@@ -143,6 +146,12 @@ class NotificationDispatchTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private ContactOptOuts optOuts;
+
+    @Autowired
+    private SlotClaimService claims;
 
     @BeforeEach
     void reset() {
@@ -441,6 +450,128 @@ class NotificationDispatchTest {
         assertRow(id, "CANCELLED", 0, code);
         assertThat(output).contains("NOTIFICATION_CANCELLED").doesNotContain("NOTIFICATION_DELIVERY_FAILED");
         verify(alerts, never()).recordFailure(any(), any());
+    }
+
+    // What changed while the message waited for its turn
+
+    /** What is committed while another message to the same contact is being sent. */
+    private enum Meanwhile {
+        CLAIMED_BY_ANOTHER_PATIENT("OFFER_NOT_PENDING"), CLAIMED_BY_THE_PATIENT("OFFER_NOT_PENDING"),
+        SLOT_NOT_OPEN("SLOT_NOT_OPEN"), SLOT_STARTED("SLOT_STARTED"), OFFER_DELETED("OFFER_NOT_FOUND"),
+        OTHER_CLINIC("CLINIC_MISMATCH"), OFFER_EXPIRED("OFFER_EXPIRED"),
+        /** The patient comes first: see anExpiredOfferOfAnUnsubscribedPatientIsCancelled. */
+        OPTED_OUT_AND_SLOT_NOT_OPEN("OPTED_OUT"), OPTED_OUT_AND_OFFER_EXPIRED("OPTED_OUT");
+
+        private final String code;
+
+        Meanwhile(String code) {
+            this.code = code;
+        }
+    }
+
+    /**
+     * Claim committed while waiting for the contact lock: the offer was still pending when the message was prepared, and
+     * no longer is when its turn comes. Nothing may leave for a slot that is taken.
+     */
+    @ParameterizedTest
+    @EnumSource(Meanwhile.class)
+    void nothingLeavesIfTheOfferEndsWhileWaitingForTheContact(Meanwhile event, CapturedOutput output)
+            throws Exception {
+        for (Channel channel : Channel.values()) {
+            data.clear();
+            long id = message(channel);
+            dispatchWhileTheContactIsBusy(id, channel, () -> happens(event));
+
+            assertThat(RECEIVED).as(channel.name()).isEmpty();
+            assertRow(id, "CANCELLED", 0, event.code);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sms_dispatches", Integer.class)).isZero();
+        }
+        if (event == Meanwhile.OFFER_EXPIRED) {
+            // Nobody told the patient in time: cancelled, but not silently. What the alert says to look for.
+            assertThat(output).contains("NOTIFICATION_DELIVERY_FAILED outboxId=");
+            verify(alerts).recordFailure(Channel.SMS, "OFFER_EXPIRED");
+            verify(alerts).recordFailure(Channel.EMAIL, "OFFER_EXPIRED");
+        } else {
+            assertThat(output).contains("NOTIFICATION_CANCELLED").doesNotContain("NOTIFICATION_DELIVERY_FAILED");
+            verify(alerts, never()).recordFailure(any(), any());
+        }
+    }
+
+    /** The control of the test above: waiting changes nothing by itself. */
+    @ParameterizedTest
+    @EnumSource(Channel.class)
+    void aMessageThatIsStillWantedLeavesAfterWaitingForTheContact(Channel channel) throws Exception {
+        long id = message(channel);
+
+        dispatchWhileTheContactIsBusy(id, channel, () -> { });
+
+        assertThat(RECEIVED).hasSize(1);
+        assertRow(id, "SENT", 1, null);
+    }
+
+    private void dispatchWhileTheContactIsBusy(long id, Channel channel, Runnable meanwhile) throws Exception {
+        WaitlistEntry entry = entries.findAll().getFirst();
+        CountDownLatch busy = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CompletableFuture<?> otherSending = CompletableFuture.runAsync(() -> optOuts.withoutConcurrentOptOut(
+                channel.contact(), entry.getId(), entry.contact(channel.contact()), () -> {
+                    busy.countDown();
+                    awaitLatch(release);
+                    return null;
+                }));
+        try {
+            assertThat(busy.await(20, TimeUnit.SECONDS)).isTrue();
+            CompletableFuture<Void> waiting = CompletableFuture.runAsync(() -> dispatcher.dispatch(id));
+            // Its offer was checked a first time, and it is about to wait, or already waits.
+            await().atMost(Duration.ofSeconds(20)).until(() -> (int) row(id).get("attempt_count") == 1);
+            Thread.sleep(500);
+            assertThat(waiting).isNotDone();
+            assertThat(RECEIVED).isEmpty();
+
+            CompletableFuture.runAsync(meanwhile).get(5, TimeUnit.SECONDS);
+
+            release.countDown();
+            waiting.get(20, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            otherSending.get(20, TimeUnit.SECONDS);
+        }
+    }
+
+    private void happens(Meanwhile event) {
+        switch (event) {
+            case CLAIMED_BY_ANOTHER_PATIENT -> {
+                Slot slot = offers.findForDelivery(offers.findAll().getFirst().getId()).orElseThrow().getSlot();
+                claims.claim(data.offer(slot, "Paul", OfferStatus.PENDING, OFFER_END).getToken());
+            }
+            case CLAIMED_BY_THE_PATIENT -> claims.claim(offers.findAll().getFirst().getToken());
+            case SLOT_NOT_OPEN -> jdbc.update("UPDATE slots SET status = 'CLAIMED'");
+            case SLOT_STARTED -> jdbc.update("UPDATE slots SET starts_at = '2027-01-15 12:00:00'");
+            case OFFER_DELETED -> jdbc.update("DELETE FROM slot_offers");
+            case OTHER_CLINIC -> jdbc.update("UPDATE slots SET clinic_id = ?",
+                    clinics.save(new Clinic("Clinique Laurier", "laurier", "admin@laurier.ca")).getId());
+            case OFFER_EXPIRED -> jdbc.update("UPDATE slot_offers SET expires_at = '2027-01-15 12:00:00'");
+            case OPTED_OUT_AND_SLOT_NOT_OPEN -> {
+                optOutEverywhere();
+                happens(Meanwhile.SLOT_NOT_OPEN);
+            }
+            case OPTED_OUT_AND_OFFER_EXPIRED -> {
+                optOutEverywhere();
+                happens(Meanwhile.OFFER_EXPIRED);
+            }
+        }
+    }
+
+    private void optOutEverywhere() {
+        jdbc.update("UPDATE waitlist_entries SET sms_opted_out_at = created_at, email_unsubscribed_at = created_at");
+    }
+
+    private static void awaitLatch(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** One message of the outbox, for a patient who consented, about a slot that is open for longer than the offer. */

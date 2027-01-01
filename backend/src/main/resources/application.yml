@@ -13,8 +13,12 @@ spring:
     password: ${DB_PASSWORD:creneaulibre}
     hikari:
       # The 10 of HikariCP by default for the requests, and one for each of the 8 threads that send the notifications:
-      # each keeps its own during the call to the provider (docs/decisions.md). DispatchConnections adds 2 more.
+      # each keeps its own during the call to the provider, for the lock of the contact (docs/decisions.md).
+      # DispatchConnections adds 2 more: 20 at most for each instance.
       maximum-pool-size: 18
+      # In milliseconds, instead of 30 seconds: Twilio and the frontend give up after 15. Shorter than that, a STOP can ask
+      # for a connection several times (ContactOptOuts).
+      connection-timeout: 3000
   jpa:
     open-in-view: false
     hibernate:
@@ -84,6 +88,8 @@ app:
     # NOTIFICATION_ALLOW_LOG_FALLBACK : opt-in temporaire. false par défaut : hors dev et test, un canal sans
     # fournisseur refuse toujours le démarrage. true : ce canal est seulement journalisé, avec un avertissement.
     allow-log-fallback: ${NOTIFICATION_ALLOW_LOG_FALLBACK:false}
+    # Together, they must be shorter than 15 seconds (a STOP waits for the call, and Twilio for the STOP), than 50 seconds
+    # (innodb_lock_wait_timeout) and than claim-lease below: the application refuses to start otherwise.
     connect-timeout: ${NOTIFICATION_CONNECT_TIMEOUT:2s}
     read-timeout: ${NOTIFICATION_READ_TIMEOUT:5s}
     # Un fournisseur est actif quand toutes ses variables sont définies. Configuration partielle : démarrage

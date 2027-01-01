@@ -12,9 +12,9 @@ import org.springframework.jdbc.support.SQLExceptionSubclassTranslator;
 import org.springframework.stereotype.Component;
 
 /**
- * Connections of its own for what must be committed while the locks of a contact are held, during a sending. With the
- * ones of the application, a sending could wait for a connection while opt-outs and claims hold all of them, waiting for
- * its locks.
+ * Connections of its own for what must be committed while the lock of a contact is held, during a sending. With the
+ * ones of the application, a sending could wait for a connection while opt-outs of this contact hold all of them, waiting
+ * for its lock. The claims no longer wait for it, but enough STOP replies, or unsubscriptions, still could.
  *
  * <p>Only for statements on sms_dispatches that need no lock on waitlist_entries: an UPDATE of another column than the
  * foreign key, or a DELETE, but no INSERT. They take a few milliseconds and wait for nobody, so two connections are
@@ -43,7 +43,7 @@ class DispatchConnections {
 
     /**
      * Committed on return. Without JdbcTemplate: it would keep the connection until the end of the transaction that holds
-     * the locks, and so during the call to the provider.
+     * the lock, and so during the call to the provider.
      *
      * @return the number of rows that changed
      */

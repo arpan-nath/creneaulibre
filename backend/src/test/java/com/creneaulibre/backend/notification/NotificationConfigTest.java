@@ -3,8 +3,11 @@ package com.creneaulibre.backend.notification;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 import com.creneaulibre.backend.consent.ContactOptOuts;
+import com.creneaulibre.backend.notification.NotificationProperties.Resend;
+import com.creneaulibre.backend.notification.NotificationProperties.Twilio;
 import java.time.Duration;
 import java.util.List;
 import java.util.stream.Stream;
@@ -24,6 +27,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.ContextConsumer;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /** Choix de l'expéditeur selon le profil, l'URL et les fournisseurs, avec le vrai application.yml. */
 @ExtendWith(OutputCaptureExtension.class)
@@ -203,6 +207,34 @@ class NotificationConfigTest {
         start("test", "", started -> assertThatThrownBy(() -> new NotificationDispatcher(null, null, null, null, retry,
                 started.getBean(NotificationProperties.class), null, null, null, null))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("claim-lease"));
+    }
+
+    /**
+     * A STOP waits for the call to the provider. Twilio gives up on its webhook after 15 seconds, like the frontend on
+     * the unsubscribe link, and MySQL on a lock after 50 seconds.
+     */
+    @ParameterizedTest
+    @CsvSource({"10, 5, webhook", "2, 13, webhook", "0, 49, webhook", "45, 5, innodb_lock_wait_timeout",
+            "2, 60, innodb_lock_wait_timeout"})
+    void refusesTimeoutsThatAStopCannotWaitFor(int connect, int read, String reason) {
+        assertThatThrownBy(() -> dispatcherWithTimeouts(connect, read)).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("connect-timeout").hasMessageContaining("read-timeout")
+                .hasMessageContaining(reason);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2, 5", "4, 10"})
+    void acceptsTimeoutsThatAStopCanWaitFor(int connect, int read) {
+        assertThatCode(() -> dispatcherWithTimeouts(connect, read)).doesNotThrowAnyException();
+    }
+
+    private static void dispatcherWithTimeouts(int connect, int read) {
+        // A lease long enough for any of them: only the other limits are tested.
+        RetryProperties retry = new RetryProperties(5, Duration.ofSeconds(30), Duration.ofMinutes(5), 0.25,
+                Duration.ofMinutes(10), Duration.ofMinutes(5));
+        new NotificationDispatcher(null, null, null, null, retry, new NotificationProperties("",
+                Duration.ofSeconds(connect), Duration.ofSeconds(read), new Twilio("", "", "", "", ""),
+                new Resend("", "", ""), false), null, null, null, mock(PlatformTransactionManager.class));
     }
 
     /** Les variables de l'hôte ne doivent provoquer aucun envoi réel pendant les tests. */

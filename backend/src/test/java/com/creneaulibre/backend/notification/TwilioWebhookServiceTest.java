@@ -100,6 +100,6 @@ class TwilioWebhookServiceTest {
     private TwilioWebhookService service(String authToken, String webhookUrl, String apiBaseUrl) {
         NotificationProperties properties = new NotificationProperties("", Duration.ZERO, Duration.ZERO,
                 new Twilio("", authToken, "", "", webhookUrl), new Resend("", "", ""), false);
-        return new TwilioWebhookService(properties, new TwilioSignatureVerifier(), optOuts, apiBaseUrl);
+        return new TwilioWebhookService(properties, new TwilioSignatureVerifier(), optOuts, mock(), apiBaseUrl);
     }
 }

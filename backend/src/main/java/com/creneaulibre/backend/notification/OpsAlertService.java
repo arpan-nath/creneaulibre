@@ -127,6 +127,11 @@ public class OpsAlertService {
                 .append(total).append(" message(s) to patients could not be delivered since the last alert, or since the "
                         + "application started.\n\nBy channel and error code:\n");
         reported.forEach((error, count) -> text.append("- ").append(error).append(": ").append(count).append('\n'));
+        if (reported.keySet().stream().anyMatch(error -> error.endsWith(" " + TwilioWebhookService.STOP_NOT_RECORDED))) {
+            text.append("\nSTOP_NOT_RECORDED is not a message, but a STOP reply that could not be recorded: this patient "
+                    + "can still receive SMS messages. Search the logs for STOP_NOT_RECORDED, then the messages received "
+                    + "at that time in the Twilio console.\n");
+        }
         return text.append("\nDetails: search the logs of the backend for NOTIFICATION_DELIVERY_FAILED.\n"
                         + "The codes that end in AMBIGUOUS are messages that may have been delivered.\n"
                         + "Each instance of the backend sends at most one alert every ")

@@ -9,6 +9,7 @@ import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -22,7 +23,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>No opt-out of the same contact can be committed from the check until the provider has answered (see
  * {@link ContactOptOuts#withoutConcurrentOptOut}): once an opt-out is committed, no message is handed over. The opt-out
- * waits for the call, and so at most for its timeouts.
+ * waits for the call, and so at most for its timeouts. A claim does not wait: the offer is only read again right before the
+ * call.
  *
  * <p>Deliberately not a {@link NotificationSender}, so that neither can be injected instead of the other.
  */
@@ -53,8 +55,14 @@ public class ConsentGatedNotificationSender {
         this.freshRead.setReadOnly(true);
     }
 
-    /** To be called for each attempt, not only the first one. */
-    public DeliveryResult send(OfferNotification notification) {
+    /**
+     * To be called for each attempt, not only the first one.
+     *
+     * @param offerRefusal why the offer is no longer worth announcing, as a code; empty if it still is. Called after the
+     *     check of the consent and right before the call to the provider, in a transaction that must lock nothing: another
+     *     message to the same contact may have been long, and a claim committed meanwhile
+     */
+    public DeliveryResult send(OfferNotification notification, Supplier<Optional<String>> offerRefusal) {
         if (isInvalid(notification)) {
             return refused(notification, INVALID_CONTACT);
         }
@@ -66,7 +74,7 @@ public class ConsentGatedNotificationSender {
                 return dispatchNotRecorded(notification, e);
             }
         }
-        Attempt attempt = new Attempt(notification, dispatch);
+        Attempt attempt = new Attempt(notification, dispatch, offerRefusal);
         DeliveryResult result;
         try {
             result = optOuts.withoutConcurrentOptOut(notification.channel().contact(), notification.waitlistEntryId(),
@@ -76,13 +84,13 @@ public class ConsentGatedNotificationSender {
                 // Unexpected from a provider: the message may have left, so its dispatch stays.
                 throw e;
             }
-            result = attempt.consentRead && dispatch != null
+            result = attempt.checked && dispatch != null
                     ? dispatchNotRecorded(notification, e) : consentNotRead(notification, e);
         }
         if (!attempt.handedOver && dispatch != null) {
             undoDispatch(dispatch, notification);
         }
-        // The locks are released: an opt-out reported by the provider can take them.
+        // The lock is released: an opt-out reported by the provider can take it.
         attempt.afterRelease.forEach(Runnable::run);
         return result;
     }
@@ -92,14 +100,16 @@ public class ConsentGatedNotificationSender {
 
         private final OfferNotification notification;
         private final Long dispatch;
+        private final Supplier<Optional<String>> offerRefusal;
         private final List<Runnable> afterRelease = new ArrayList<>();
-        private boolean consentRead;
+        private boolean checked;
         private boolean handedOver;
 
         /** @param dispatch reserved for an SMS; null for an email, or if the entry does not exist */
-        private Attempt(OfferNotification notification, Long dispatch) {
+        private Attempt(OfferNotification notification, Long dispatch, Supplier<Optional<String>> offerRefusal) {
             this.notification = notification;
             this.dispatch = dispatch;
+            this.offerRefusal = offerRefusal;
         }
 
         private DeliveryResult run() {
@@ -107,7 +117,12 @@ public class ConsentGatedNotificationSender {
             if (refusal.isPresent()) {
                 return refused(notification, refusal.get());
             }
-            consentRead = true;
+            // After the consent: what became of the offer does not concern a patient who opted out.
+            Optional<String> useless = offerRefusal.get();
+            if (useless.isPresent()) {
+                return DeliveryResult.refused(useless.get());
+            }
+            checked = true;
             if (notification.channel() == OfferNotification.Channel.SMS) {
                 optOuts.recordSmsDispatch(dispatch);
             }
@@ -156,7 +171,7 @@ public class ConsentGatedNotificationSender {
     /**
      * The dispatch tells which clinic a STOP answers. It is recorded before the call, so that a restart during the call
      * does not lose it. It is then removed if the SMS certainly did not leave. If nobody knows (ambiguous answer, or
-     * exception), it stays. Before the locks are released: a STOP that waited for them reads the right dispatches.
+     * exception), it stays. Before the lock is released: a STOP that waited for it reads the right dispatches.
      */
     private void settle(long dispatch, OfferNotification notification, DeliveryResult result) {
         switch (result.outcome()) {

@@ -55,6 +55,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -356,8 +357,8 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
             }
 
             // Messages that were already queued.
-            gate.send(message(Channel.SMS, sms, SMS_PATIENT));
-            gate.send(message(Channel.EMAIL, email, EMAIL_PATIENT));
+            gate.send(message(Channel.SMS, sms, SMS_PATIENT), Optional::empty);
+            gate.send(message(Channel.EMAIL, email, EMAIL_PATIENT), Optional::empty);
         });
 
         assertThat(logs).anyMatch(log -> log.contains("SMS opt-out received"))
@@ -412,6 +413,8 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
                     .contains(GlobalExceptionHandler.class.getName(), logger, "\tat ", "Caused by: "));
         }
         assertThat(logs).anyMatch(log -> log.contains("dispatch could not be recorded"));
+        // And alerted: StopUnderSaturationTest.
+        assertThat(logs).anyMatch(log -> log.contains("STOP_NOT_RECORDED IllegalStateException"));
         for (String channel : List.of("SMS", "EMAIL")) {
             assertThat(logs).anySatisfy(log -> assertThat(log)
                     .contains("Échec d'envoi " + channel, "ConsentGatedNotificationSender", "\tat ", "Caused by: "));

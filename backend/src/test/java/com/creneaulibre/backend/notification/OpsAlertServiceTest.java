@@ -84,6 +84,21 @@ class OpsAlertServiceTest {
         });
     }
 
+    /** Somebody has to opt the patient out: the alert says so, and where to look. */
+    @Test
+    void explainsAStopThatWasNotRecorded() {
+        OpsAlertService alerts = alerts(true, ADMIN, "re_secret");
+        alerts.recordFailure(Channel.SMS, "TWILIO_21211");
+        alerts.sendIfDue();
+        alerts.recordFailure(Channel.SMS, "STOP_NOT_RECORDED");
+        clock.advance(Duration.ofMinutes(15));
+        alerts.sendIfDue();
+
+        assertThat(received.getFirst().get("text").asText()).doesNotContain("STOP_NOT_RECORDED");
+        assertThat(received.getLast().get("text").asText())
+                .contains("SMS STOP_NOT_RECORDED: 1", "can still receive SMS", "Twilio console");
+    }
+
     /** One email each: nobody sees the addresses of the others. */
     @Test
     void neverShowsAnAdministratorToAnother() {

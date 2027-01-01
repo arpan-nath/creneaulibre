@@ -263,6 +263,23 @@ class SchemaMigrationTest {
     }
 
     /**
+     * Only a hash: no phone number nor email. No foreign key either: an opt-out is about a contact, whatever its entries,
+     * and a cascade could leave rows behind on MySQL 9.7.4.
+     */
+    @Test
+    void v9AddsTheContactLocksWithoutAnyPatientDataNorForeignKey() {
+        assertThat(columnsOf("contact_send_locks")).containsExactlyInAnyOrderEntriesOf(Map.of("contact_hash", "NO"));
+        assertThat(indexColumnsOf("contact_send_locks")).hasSize(1).containsValue(List.of("contact_hash"));
+        assertThat(jdbc.queryForObject("""
+                SELECT character_maximum_length FROM information_schema.columns
+                WHERE table_schema = SCHEMA() AND table_name = 'contact_send_locks'""", Integer.class)).isEqualTo(64);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.table_constraints
+                WHERE table_schema = SCHEMA() AND table_name = 'contact_send_locks'
+                    AND constraint_type = 'FOREIGN KEY'""", Integer.class)).isZero();
+    }
+
+    /**
      * MySQL 9.7.4 handles foreign keys in the SQL layer by default. A cascading foreign key from
      * notification_outbox to slot_offers made DELETE FROM clinics leave offers behind. V8 alone does not.
      */
@@ -415,6 +432,6 @@ class SchemaMigrationTest {
                 String.class))
                 .contains("clinics", "users", "services", "waitlist_entries", "slots", "slot_offers",
                         "staff_invitations", "audit_logs", "demo_session_daily", "sms_dispatches",
-                        "notification_outbox");
+                        "notification_outbox", "contact_send_locks");
     }
 }

@@ -182,3 +182,9 @@ CREATE TABLE notification_outbox (
   CONSTRAINT uk_outbox_offer_channel UNIQUE (offer_id, channel),
   INDEX idx_outbox_due (status, next_attempt_at, claimed_until)
 );
+
+-- One row to lock for each contact (V9): a message and an opt-out of the same contact go one after the other, and a claim
+-- waits for neither. SHA-256 of "SMS:<E.164 phone>" or "EMAIL:<clinic id>:<normalized email>", never the contact itself.
+CREATE TABLE contact_send_locks (
+  contact_hash CHAR(64) NOT NULL PRIMARY KEY
+);
