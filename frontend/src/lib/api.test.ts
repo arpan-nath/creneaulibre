@@ -4,7 +4,9 @@ import type { WaitlistEntryDto } from "@/types/api";
 import {
   ApiError,
   attestWaitlistConsent,
+  busyDelayMs,
   channelConsent,
+  DEFAULT_BUSY_DELAY_MS,
   getAdminStats,
   getAuditLogs,
   getCancelPreview,
@@ -64,13 +66,16 @@ describe("errors", () => {
   it.each([
     ["2", 2],
     ["0", 0],
-    [" 120 ", 120],
+    [" 12 ", 12],
+    ["30", 30],
+    ["31", 30],
+    [" 120 ", 30],
+    ["99999999999999999999", 30],
     ["", null],
     ["-1", null],
     ["1.5", null],
     ["1e3", null],
     ["soon", null],
-    ["99999999999999999999", null],
     ["Fri, 01 Jan 2027 00:00:00 GMT", null],
   ])("reads Retry-After: %j as %j", async (header, expected) => {
     const error = await failure(503, BUSY, { "Retry-After": header });
@@ -81,6 +86,16 @@ describe("errors", () => {
     const error = await failure(429, "<html>", { "Retry-After": "30" });
     expect(error).toMatchObject({ status: 429, code: null });
     expect(error.retryAfterSeconds).toBe(30);
+  });
+
+  it("gives the delay before reading again from a busy API", async () => {
+    const delay = async (headers?: Record<string, string>) =>
+      busyDelayMs(await failure(503, BUSY, headers));
+    expect(await delay({ "Retry-After": "2" })).toBe(2_000);
+    expect(await delay({ "Retry-After": "0" })).toBe(0);
+    expect(await delay({ "Retry-After": "600" })).toBe(30_000);
+    expect(await delay({ "Retry-After": "soon" })).toBe(DEFAULT_BUSY_DELAY_MS);
+    expect(await delay()).toBe(DEFAULT_BUSY_DELAY_MS);
   });
 
   it("has no delay without the header, nor by default", async () => {

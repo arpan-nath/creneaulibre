@@ -52,6 +52,12 @@ const BASE_URL = (
 /** Délai maximal d'une requête, lecture du corps comprise. */
 const TIMEOUT_MS = 15_000;
 
+/** Longest wait accepted from Retry-After. */
+const MAX_RETRY_AFTER_SECONDS = 30;
+
+/** Wait before reading again when a busy API gives no delay. */
+export const DEFAULT_BUSY_DELAY_MS = 2_500;
+
 interface ApiErrorOptions extends ErrorOptions {
   retryAfterSeconds?: number | null;
 }
@@ -60,7 +66,7 @@ export class ApiError extends Error {
   /** Statut HTTP, ou 0 sans réponse complète (réseau, annulation, délai). */
   readonly status: number;
   readonly code: ApiErrorCode | null;
-  /** Delay asked by the API (Retry-After), or null without a valid one. */
+  /** Delay asked by the API (Retry-After, 30 s at most), or null without a valid one. */
   readonly retryAfterSeconds: number | null;
 
   constructor(
@@ -89,6 +95,12 @@ export function isRateLimited(error: unknown): boolean {
  */
 export function isServiceBusy(error: unknown): boolean {
   return error instanceof ApiError && error.code === "SERVICE_BUSY";
+}
+
+/** How long to leave a busy API alone before reading from it again. */
+export function busyDelayMs(error: unknown): number {
+  const seconds = error instanceof ApiError ? error.retryAfterSeconds : null;
+  return seconds === null ? DEFAULT_BUSY_DELAY_MS : seconds * 1000;
 }
 
 /**
@@ -145,8 +157,7 @@ function anySignal(signals: AbortSignal[]): AbortSignal {
 function parseRetryAfter(header: string | null): number | null {
   const value = header?.trim() ?? "";
   if (!/^\d+$/.test(value)) return null;
-  const seconds = Number(value);
-  return Number.isSafeInteger(seconds) ? seconds : null;
+  return Math.min(Number(value), MAX_RETRY_AFTER_SECONDS);
 }
 
 async function toApiError(

@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useState } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
-import { getCancelPreview, isRateLimited } from "@/lib/api";
+import { getCancelPreview, isRateLimited, isServiceBusy } from "@/lib/api";
 import type { CancelPreviewResponse, SlotDto } from "@/types/api";
 import { FormAlert } from "../fields";
 import { dangerButton, infoBox, secondaryButton } from "../styles";
@@ -51,6 +51,8 @@ export function CancelPreview({
    */
   const toMessage = useEffectEvent((cause: unknown): MessageKey => {
     if (isAuthError(cause)) return onError(cause);
+    // The plain message: this is a read, so there is nothing to check.
+    if (isServiceBusy(cause)) return "errorBusy";
     return isRateLimited(cause) ? "errorRateLimited" : "previewFailed";
   });
 

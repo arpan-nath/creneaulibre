@@ -12,6 +12,7 @@ import {
   BUSY_TEXTS,
   SERVICE_BUSY_BODY,
 } from "@/test/serviceBusy";
+import type { SlotStatus } from "@/types/api";
 import { AcceptInvitation } from "./AcceptInvitation";
 import { ClaimOffer } from "./ClaimOffer";
 import { PublicWaitlistForm } from "./PublicWaitlistForm";
@@ -25,6 +26,8 @@ type Answer = { status: number; body: unknown };
 
 const ok = (body: unknown): Answer => ({ status: 200, body });
 const BUSY: Answer = { status: 503, body: SERVICE_BUSY_BODY };
+/** Longer than the Retry-After of the answers, which is 2 seconds. */
+const AFTER_DELAY = { timeout: 6_000 };
 const UNAUTHORIZED: Answer = {
   status: 401,
   body: { code: "UNAUTHORIZED", message: "No" },
@@ -117,6 +120,12 @@ const TEXTS = {
     attestConfirm: "Confirmer le consentement",
     clinicPhone: /^Téléphone de la clinique/,
     save: "Enregistrer",
+    editService: "Modifier, Nettoyage",
+    addSlot: "Ajouter un créneau",
+    practitioner: /^Praticien/,
+    viewOffers: /^Voir les offres, /,
+    offersEmpty: "Aucune offre pour ce créneau",
+    connection: /Vérifiez votre connexion/,
   },
   en: {
     retry: "Try again",
@@ -146,6 +155,12 @@ const TEXTS = {
     attestConfirm: "Confirm consent",
     clinicPhone: /^Clinic phone/,
     save: "Save",
+    editService: "Edit, Nettoyage",
+    addSlot: "Add slot",
+    practitioner: /^Practitioner/,
+    viewOffers: /^View offers, /,
+    offersEmpty: "No offers for this slot",
+    connection: /Check your connection/,
   },
 } as const;
 
@@ -338,7 +353,45 @@ describe.each(["fr", "en"] as const)("503 SERVICE_BUSY (%s)", (lang) => {
     });
   });
 
+  describe("RequireSession", () => {
+    const openDashboard = async () => {
+      await refreshSession();
+      visit("/dashboard");
+      renderInLanguage(lang, <DashboardPage />);
+    };
+
+    it("on load, without blaming the connection, then loads on demand", async () => {
+      answers["GET /auth/me"] = [BUSY, ok(ME)];
+      await openDashboard();
+      await expectBusy();
+      expect(screen.queryByText(text.connection)).toBeNull();
+      await click(text.retry);
+      await waitFor(() =>
+        expect(screen.queryByText(BUSY_TEXTS[lang])).toBeNull(),
+      );
+      expect(screen.queryByRole("button", { name: text.retry })).toBeNull();
+      expect(count("GET /clinics/1/slots")).toBe(1);
+    });
+
+    it("keeps the message about the connection for the other failures", async () => {
+      answers["GET /auth/me"] = [{ status: 500, body: {} }];
+      await openDashboard();
+      expect(await screen.findByText(text.connection)).toBeVisible();
+      expect(screen.queryByText(BUSY_TEXTS[lang])).toBeNull();
+    });
+  });
+
   describe("dashboard", () => {
+    const slot = (status: SlotStatus) => ({
+      id: 5,
+      clinicId: 1,
+      serviceId: 1,
+      practitionerName: "Dre Lavoie",
+      startsAt: new Date().toISOString(),
+      endsAt: new Date(Date.now() + 1_800_000).toISOString(),
+      status,
+    });
+
     beforeEach(async () => {
       answers["GET /auth/me"] = [ok(ME)];
       answers["GET /clinics/1/services"] = [ok([])];
@@ -373,11 +426,16 @@ describe.each(["fr", "en"] as const)("503 SERVICE_BUSY (%s)", (lang) => {
       await type(text.serviceName, "Nettoyage");
       await type(text.duration, "30");
       await click(text.addService);
-      await expectActionBusy("form");
-      // The service may exist: the list shows it before any new attempt.
-      await waitFor(() => expect(count("GET /clinics/1/services")).toBe(2));
+      await expectActionBusy("create");
+      // The service may exist: the list shows it before any new attempt, once
+      // the 2 seconds asked by the API have passed.
+      expect(count("GET /clinics/1/services")).toBe(1);
+      await waitFor(
+        () => expect(count("GET /clinics/1/services")).toBe(2),
+        AFTER_DELAY,
+      );
       expect(count("POST /clinics/1/services")).toBe(1);
-    });
+    }, 15_000);
 
     it("on submission, with the plain message for the reading that follows", async () => {
       answers["POST /clinics/1/services"] = [BUSY];
@@ -387,26 +445,93 @@ describe.each(["fr", "en"] as const)("503 SERVICE_BUSY (%s)", (lang) => {
       await type(text.serviceName, "Nettoyage");
       await type(text.duration, "30");
       await click(text.addService);
-      await expectActionBusy("form");
-      await expectBusy();
+      await expectActionBusy("create");
+      expect(
+        await screen.findByText(BUSY_TEXTS[lang], undefined, AFTER_DELAY),
+      ).toBeVisible();
       expect(count("POST /clinics/1/services")).toBe(1);
+    }, 15_000);
+
+    it("when editing a service, without the mention of a duplicate", async () => {
+      answers["GET /clinics/1/services"] = [
+        ok([{ id: 1, clinicId: 1, name: "Nettoyage", durationMinutes: 30 }]),
+      ];
+      answers["PUT /clinics/1/services/1"] = [BUSY];
+      open();
+      await click(text.editService);
+      const form = screen
+        .getByDisplayValue("Nettoyage")
+        .closest("form") as HTMLElement;
+      await userEvent.click(
+        within(form).getByRole("button", { name: text.save }),
+      );
+      await expectActionBusy("edit");
+      expect(screen.queryByText(BUSY_ACTION_TEXTS[lang].create)).toBeNull();
+      expect(count("PUT /clinics/1/services/1")).toBe(1);
+    });
+
+    it("when adding a slot", async () => {
+      answers["GET /clinics/1/services"] = [
+        ok([{ id: 1, clinicId: 1, name: "Nettoyage", durationMinutes: 30 }]),
+      ];
+      answers["POST /clinics/1/slots"] = [BUSY];
+      visit("/dashboard");
+      open();
+      await click(text.addSlot);
+      await userEvent.selectOptions(
+        screen.getByRole("combobox", { name: "Service" }),
+        "Nettoyage",
+      );
+      await type(text.practitioner, "Dre Lavoie");
+      await userEvent.type(
+        screen.getByLabelText(text.practitioner),
+        "{Enter}",
+      );
+      await expectActionBusy("create");
+      expect(count("POST /clinics/1/slots")).toBe(1);
+    });
+
+    it("when reading the preview of a cancellation, with the plain message", async () => {
+      answers["GET /clinics/1/slots"] = [ok([slot("BOOKED")])];
+      answers["GET /clinics/1/slots/5/cancel-preview"] = [
+        BUSY,
+        ok({
+          slotId: 5,
+          serviceId: 1,
+          serviceName: "Nettoyage",
+          waveSize: 3,
+          totalEligible: 0,
+          recipients: [],
+        }),
+      ];
+      visit("/dashboard");
+      open();
+      await click(text.cancelSlot);
+      await expectBusy();
+      // Nothing was changed: the lists are not read again.
+      expect(count("GET /clinics/1/slots")).toBe(1);
+      await click(text.retry);
+      expect(
+        await screen.findByRole("button", { name: text.cancelConfirm }),
+      ).toBeVisible();
+      expect(screen.queryByText(BUSY_TEXTS[lang])).toBeNull();
+    });
+
+    it("when reading the offers of a slot, with the plain message", async () => {
+      answers["GET /clinics/1/slots"] = [ok([slot("EXPIRED")])];
+      answers["GET /clinics/1/slots/5/offers"] = [BUSY, ok([])];
+      visit("/dashboard");
+      open();
+      await click(text.viewOffers);
+      await expectBusy();
+      expect(count("GET /clinics/1/slots")).toBe(1);
+      await click(text.retry);
+      expect(await screen.findByText(text.offersEmpty)).toBeVisible();
+      expect(screen.queryByText(BUSY_TEXTS[lang])).toBeNull();
     });
 
     it("when cancelling a slot", async () => {
-      const now = Date.now();
-      answers["GET /clinics/1/slots"] = [
-        ok([
-          {
-            id: 5,
-            clinicId: 1,
-            serviceId: 1,
-            practitionerName: "Dre Lavoie",
-            startsAt: new Date(now).toISOString(),
-            endsAt: new Date(now + 1_800_000).toISOString(),
-            status: "BOOKED",
-          },
-        ]),
-      ];
+      answers["GET /clinics/1/slots"] = [ok([slot("BOOKED")])];
       answers["GET /clinics/1/slots/5/cancel-preview"] = [
         ok({
           slotId: 5,

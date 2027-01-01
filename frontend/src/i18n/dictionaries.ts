@@ -360,7 +360,10 @@ const fr = {
     errorBusy:
       "Service momentanément occupé, réessayez dans quelques secondes.",
     errorBusyUncertain:
-      "Service momentanément occupé, réessayez dans quelques secondes. Vérifiez la liste avant de réessayer, pour éviter un doublon.",
+      "Service momentanément occupé. Vérifiez la liste pour éviter un doublon, puis réessayez dans quelques secondes.",
+    /** After an edit, which cannot create a duplicate. */
+    editBusy:
+      "Service momentanément occupé. Vérifiez la liste, puis réessayez dans quelques secondes.",
     subscriptionPastDue:
       "Votre dernier paiement a échoué. Régularisez-le pour continuer à offrir vos annulations à la liste d'attente.",
     subscriptionCanceled:
@@ -428,7 +431,7 @@ const fr = {
     cancelUncertain:
       "Nous n'avons pas pu confirmer l'annulation. Vérifiez votre connexion, puis le statut du créneau avant de réessayer.",
     cancelBusy:
-      "Service momentanément occupé, réessayez dans quelques secondes. Vérifiez le statut du créneau avant de réessayer.",
+      "Service momentanément occupé. Vérifiez le statut du créneau, puis réessayez dans quelques secondes.",
     offersLoading: "Chargement des offres…",
     offersEmpty: "Aucune offre pour ce créneau",
     offersFailed:
@@ -492,7 +495,7 @@ const fr = {
       "Nous n'avons pas pu confirmer le retrait. Vérifiez votre connexion, puis le statut du patient avant de réessayer.",
     /** After a removal or the confirmation of a consent. */
     patientBusy:
-      "Service momentanément occupé, réessayez dans quelques secondes. Vérifiez le statut du patient avant de réessayer.",
+      "Service momentanément occupé. Vérifiez le statut du patient, puis réessayez dans quelques secondes.",
     addEntry: "Ajouter un patient",
     addingEntry: "Ajout du patient…",
     entryAdded: "Le patient est ajouté à la liste d'attente.",
@@ -627,7 +630,7 @@ const fr = {
     contactUncertain:
       "Nous n'avons pas pu confirmer l'enregistrement. Vérifiez votre connexion et réessayez.",
     contactBusy:
-      "Service momentanément occupé, réessayez dans quelques secondes. Vérifiez les coordonnées enregistrées de la clinique avant de réessayer.",
+      "Service momentanément occupé. Vérifiez les coordonnées enregistrées de la clinique, puis réessayez dans quelques secondes.",
     contactForbidden:
       "Seul le propriétaire de la clinique peut modifier ces coordonnées.",
   },
@@ -1401,7 +1404,9 @@ const en: Dictionary = {
     errorBusy:
       "The service is busy right now. Please try again in a few seconds.",
     errorBusyUncertain:
-      "The service is busy right now. Please try again in a few seconds. Check the list before trying again, to avoid a duplicate.",
+      "The service is busy right now. Check the list to avoid a duplicate, then try again in a few seconds.",
+    editBusy:
+      "The service is busy right now. Check the list, then try again in a few seconds.",
     subscriptionPastDue:
       "Your last payment failed. Update your payment to keep offering cancellations to your waitlist.",
     subscriptionCanceled:
@@ -1469,7 +1474,7 @@ const en: Dictionary = {
     cancelUncertain:
       "We could not confirm the cancellation. Check your connection, then check the slot's status before trying again.",
     cancelBusy:
-      "The service is busy right now. Please try again in a few seconds. Check the slot's status before trying again.",
+      "The service is busy right now. Check the slot's status, then try again in a few seconds.",
     offersLoading: "Loading offers…",
     offersEmpty: "No offers for this slot",
     offersFailed:
@@ -1530,7 +1535,7 @@ const en: Dictionary = {
     removeUncertain:
       "We could not confirm the removal. Check your connection, then check the patient's status before trying again.",
     patientBusy:
-      "The service is busy right now. Please try again in a few seconds. Check the patient's status before trying again.",
+      "The service is busy right now. Check the patient's status, then try again in a few seconds.",
     addEntry: "Add a patient",
     addingEntry: "Adding patient…",
     entryAdded: "The patient has been added to the waitlist.",
@@ -1664,7 +1669,7 @@ const en: Dictionary = {
     contactUncertain:
       "We could not confirm that this was saved. Check your connection and try again.",
     contactBusy:
-      "The service is busy right now. Please try again in a few seconds. Check the clinic's saved contact details before trying again.",
+      "The service is busy right now. Check the clinic's saved contact details, then try again in a few seconds.",
     contactForbidden: "Only the clinic owner can change these details.",
   },
   nav: {

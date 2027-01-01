@@ -39,9 +39,11 @@ export function RequireSession({
 
   return (
     <div className={pageShell}>
-      {status === "error" ? (
+      {state.status === "error" ? (
         <div className={card}>
-          <FormAlert message={t.auth.sessionUnavailable} />
+          <FormAlert
+            message={state.busy ? t.auth.errorBusy : t.auth.sessionUnavailable}
+          />
           <button
             type="button"
             onClick={() => void refreshSession()}

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { ClinicContactResponse, MeResponse } from "@/types/api";
-import { ApiError, getMe, logout } from "./api";
+import { ApiError, getMe, isServiceBusy, logout } from "./api";
 
 export type Session = MeResponse;
 
@@ -15,8 +15,11 @@ export type SessionState =
   | { status: "loading" }
   | AuthenticatedState
   | { status: "anonymous" }
-  /** The API could not tell (network, 5xx): retry with refreshSession(). */
-  | { status: "error" };
+  /**
+   * The API could not tell (network, 5xx): retry with refreshSession().
+   * busy: it answered that it is overloaded, so the connection is fine.
+   */
+  | { status: "error"; busy?: boolean };
 
 const LOADING: SessionState = { status: "loading" };
 
@@ -55,7 +58,7 @@ async function fetchSession(controller: AbortController): Promise<void> {
       setState({ status: "anonymous" });
     } else if (state.status !== "authenticated") {
       // A failed background refresh keeps the known session.
-      setState({ status: "error" });
+      setState({ status: "error", busy: isServiceBusy(error) });
     }
     throw error;
   } finally {

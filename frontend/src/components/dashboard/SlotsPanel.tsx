@@ -85,6 +85,8 @@ interface SlotsPanelProps extends PanelProps {
   slots: SlotDto[];
   /** Change quand les offres affichées doivent être relues. */
   offersVersion: number;
+  /** A delayed read of the dashboard is coming: no polling until then. */
+  pollingPaused: boolean;
   onSaved: (slot: SlotDto) => void;
   /** Relit les listes, dont le statut a changé côté serveur. */
   onRefresh: () => void;
@@ -96,6 +98,7 @@ export function SlotsPanel({
   services,
   slots,
   offersVersion,
+  pollingPaused,
   onError,
   onSaved,
   onRefresh,
@@ -473,6 +476,7 @@ export function SlotsPanel({
                 slot={panelSlot}
                 serviceName={serviceName(panelSlot.serviceId)}
                 version={offersVersion}
+                paused={pollingPaused}
                 onError={onError}
               />
             </div>

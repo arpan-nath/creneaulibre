@@ -12,19 +12,23 @@ export const BUSY_TEXTS = {
 /** After a dashboard action, which may have been processed. */
 export const BUSY_ACTION_TEXTS = {
   fr: {
-    form: "Service momentanément occupé, réessayez dans quelques secondes. Vérifiez la liste avant de réessayer, pour éviter un doublon.",
-    slot: "Service momentanément occupé, réessayez dans quelques secondes. Vérifiez le statut du créneau avant de réessayer.",
+    create:
+      "Service momentanément occupé. Vérifiez la liste pour éviter un doublon, puis réessayez dans quelques secondes.",
+    edit: "Service momentanément occupé. Vérifiez la liste, puis réessayez dans quelques secondes.",
+    slot: "Service momentanément occupé. Vérifiez le statut du créneau, puis réessayez dans quelques secondes.",
     patient:
-      "Service momentanément occupé, réessayez dans quelques secondes. Vérifiez le statut du patient avant de réessayer.",
+      "Service momentanément occupé. Vérifiez le statut du patient, puis réessayez dans quelques secondes.",
     contact:
-      "Service momentanément occupé, réessayez dans quelques secondes. Vérifiez les coordonnées enregistrées de la clinique avant de réessayer.",
+      "Service momentanément occupé. Vérifiez les coordonnées enregistrées de la clinique, puis réessayez dans quelques secondes.",
   },
   en: {
-    form: "The service is busy right now. Please try again in a few seconds. Check the list before trying again, to avoid a duplicate.",
-    slot: "The service is busy right now. Please try again in a few seconds. Check the slot's status before trying again.",
+    create:
+      "The service is busy right now. Check the list to avoid a duplicate, then try again in a few seconds.",
+    edit: "The service is busy right now. Check the list, then try again in a few seconds.",
+    slot: "The service is busy right now. Check the slot's status, then try again in a few seconds.",
     patient:
-      "The service is busy right now. Please try again in a few seconds. Check the patient's status before trying again.",
+      "The service is busy right now. Check the patient's status, then try again in a few seconds.",
     contact:
-      "The service is busy right now. Please try again in a few seconds. Check the clinic's saved contact details before trying again.",
+      "The service is busy right now. Check the clinic's saved contact details, then try again in a few seconds.",
   },
 } as const;

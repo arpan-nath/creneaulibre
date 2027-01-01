@@ -1,0 +1,362 @@
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import DashboardLayout from "@/app/(site)/dashboard/layout";
+import DashboardPage from "@/app/(site)/dashboard/page";
+import type { Lang } from "@/i18n/dictionaries";
+import {
+  ApiError,
+  createService,
+  DEFAULT_BUSY_DELAY_MS,
+  getBilling,
+  getServices,
+  listSlotOffers,
+  listSlots,
+  listWaitlist,
+} from "@/lib/api";
+import { refreshSession, useSession } from "@/lib/session";
+import { OFFER_POLL_MS } from "@/lib/useOfferPolling";
+import { visit } from "@/test/navigation";
+import { renderInLanguage } from "@/test/renderInLanguage";
+import {
+  BUSY_ACTION_TEXTS,
+  BUSY_TEXTS,
+  SERVICE_BUSY_BODY,
+} from "@/test/serviceBusy";
+import type { SlotDto } from "@/types/api";
+
+// When the dashboard reads again after a SERVICE_BUSY. The clock is stopped:
+// time only passes with advance().
+vi.mock("next/navigation", () => import("@/test/navigation"));
+vi.mock("next/link", () => import("@/test/navigation"));
+vi.mock("@/lib/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/session")>()),
+  useSession: vi.fn(),
+  refreshSession: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  createService: vi.fn(),
+  getBilling: vi.fn(),
+  getServices: vi.fn(),
+  listSlotOffers: vi.fn(),
+  listSlots: vi.fn(),
+  listWaitlist: vi.fn(),
+}));
+
+const busy = (retryAfterSeconds: number | null = 2) =>
+  new ApiError(503, "SERVICE_BUSY", SERVICE_BUSY_BODY.message, {
+    retryAfterSeconds,
+  });
+
+const NOW = new Date("2026-12-29T15:15:00Z");
+const OPEN_SLOT: SlotDto = {
+  id: 1,
+  clinicId: 1,
+  serviceId: 1,
+  practitionerName: "Dre Lavoie",
+  startsAt: "2026-12-29T19:00:00Z",
+  endsAt: "2026-12-29T19:30:00Z",
+  status: "OPEN",
+};
+
+const TEXTS = {
+  fr: {
+    retry: "Réessayer",
+    refresh: "Actualiser",
+    name: "Nom du service",
+    duration: "Durée en minutes",
+    add: "Ajouter un service",
+  },
+  en: {
+    retry: "Try again",
+    refresh: "Refresh",
+    name: "Service name",
+    duration: "Duration in minutes",
+    add: "Add a service",
+  },
+} as const;
+
+let visibility: DocumentVisibilityState;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.useFakeTimers({ now: NOW });
+  visibility = "visible";
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(
+    () => visibility,
+  );
+  vi.mocked(useSession).mockReturnValue({
+    status: "authenticated",
+    epoch: 1,
+    session: {
+      clinicId: 1,
+      clinicSlug: "clinique-test",
+      clinicName: "Clinique Test",
+      email: "test@example.com",
+      role: "OWNER",
+      subscriptionPlan: "SOLO",
+      subscriptionStatus: "ACTIVE",
+      trialEndsAt: null,
+      address: null,
+      phone: null,
+    },
+  });
+  vi.mocked(getBilling).mockReturnValue(new Promise(() => {}));
+  vi.mocked(createService).mockReset();
+  vi.mocked(getServices).mockReset().mockResolvedValue([]);
+  vi.mocked(listSlots).mockReset().mockResolvedValue([]);
+  vi.mocked(listWaitlist).mockReset().mockResolvedValue([]);
+  vi.mocked(listSlotOffers).mockReset().mockResolvedValue([]);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const setVisibility = (next: DocumentVisibilityState) =>
+  act(async () => {
+    visibility = next;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+const click = (name: string) =>
+  act(async () => fireEvent.click(screen.getByRole("button", { name })));
+/** Each full read of the lists reads the services once; a poll does not. */
+const expectReads = (times: number) =>
+  expect(getServices).toHaveBeenCalledTimes(times);
+
+async function open(lang: Lang = "fr", url = "/dashboard?tab=services") {
+  visit(url);
+  renderInLanguage(
+    lang,
+    <DashboardLayout>
+      <DashboardPage />
+    </DashboardLayout>,
+  );
+  await advance(0);
+}
+
+async function addService(lang: Lang = "fr") {
+  const text = TEXTS[lang];
+  for (const [label, value] of [
+    [text.name, "Nettoyage"],
+    [text.duration, "30"],
+  ]) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+  await click(text.add);
+}
+
+describe.each(["fr", "en"] as const)("a busy read (%s)", (lang) => {
+  const text = TEXTS[lang];
+
+  it("is done again once, after the delay asked", async () => {
+    vi.mocked(listSlots).mockRejectedValueOnce(busy(4));
+    await open(lang);
+    expect(screen.getByText(BUSY_TEXTS[lang])).toBeVisible();
+    await advance(3_999);
+    expectReads(1);
+    await advance(1);
+    expectReads(2);
+    expect(screen.queryByText(BUSY_TEXTS[lang])).toBeNull();
+    expect(screen.getByRole("button", { name: text.add })).toBeVisible();
+    await advance(60_000);
+    expectReads(2);
+  });
+
+  it("stops if it is still busy, and leaves the button", async () => {
+    vi.mocked(listSlots).mockRejectedValue(busy());
+    await open(lang);
+    await advance(2_000);
+    expectReads(2);
+    await advance(120_000);
+    expectReads(2);
+    expect(screen.getByText(BUSY_TEXTS[lang])).toBeVisible();
+
+    // Asking again is a new attempt, with its own automatic one.
+    await click(text.retry);
+    expectReads(3);
+    await advance(2_000);
+    expectReads(4);
+    await advance(120_000);
+    expectReads(4);
+  });
+});
+
+describe("a busy read", () => {
+  it("waits for a short default delay without Retry-After", async () => {
+    vi.mocked(listSlots).mockRejectedValueOnce(busy(null));
+    await open();
+    await advance(DEFAULT_BUSY_DELAY_MS - 1);
+    expectReads(1);
+    await advance(1);
+    expectReads(2);
+  });
+
+  it("is not done twice when the button is used first", async () => {
+    vi.mocked(listSlots).mockRejectedValueOnce(busy());
+    await open();
+    await advance(500);
+    await click("Réessayer");
+    expectReads(2);
+    await advance(60_000);
+    expectReads(2);
+  });
+
+  it("is not done again for another failure", async () => {
+    vi.mocked(listSlots).mockRejectedValueOnce(new ApiError(503, null, "Down"));
+    await open();
+    await advance(60_000);
+    expectReads(1);
+  });
+
+  it("is not done again after leaving the page", async () => {
+    vi.mocked(listSlots).mockRejectedValueOnce(busy());
+    await open();
+    cleanup();
+    await advance(60_000);
+    expectReads(1);
+  });
+
+  it("waits for the page to be visible, then for the time left", async () => {
+    vi.mocked(listSlots).mockRejectedValueOnce(busy());
+    await open();
+    await advance(500);
+    await setVisibility("hidden");
+    await advance(60_000);
+    expectReads(1);
+    await setVisibility("visible");
+    await advance(1_499);
+    expectReads(1);
+    await advance(1);
+    expectReads(2);
+    await advance(60_000);
+    expectReads(2);
+  });
+});
+
+describe.each(["fr", "en"] as const)("a busy action (%s)", (lang) => {
+  it("is never repeated, and is followed by a single delayed read", async () => {
+    vi.mocked(createService).mockRejectedValue(busy(3));
+    await open(lang);
+    vi.mocked(listSlots).mockRejectedValue(busy());
+    await addService(lang);
+    expect(screen.getByText(BUSY_ACTION_TEXTS[lang].create)).toBeVisible();
+    await advance(2_999);
+    expectReads(1);
+    expect(refreshSession).not.toHaveBeenCalled();
+    await advance(1);
+    expectReads(2);
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+
+    // That read was busy too: its plain message, and nothing more by itself.
+    expect(screen.getByText(BUSY_TEXTS[lang])).toBeVisible();
+    expect(screen.getByText(BUSY_ACTION_TEXTS[lang].create)).toBeVisible();
+    await advance(120_000);
+    expectReads(2);
+    expect(createService).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a busy action", () => {
+  beforeEach(() => {
+    vi.mocked(createService).mockRejectedValue(busy());
+  });
+
+  it("keeps a single timer when it fails twice", async () => {
+    await open();
+    await addService();
+    await advance(1_500);
+    await addService();
+    expect(createService).toHaveBeenCalledTimes(2);
+    await advance(1_999);
+    expectReads(1);
+    await advance(1);
+    expectReads(2);
+    await advance(60_000);
+    expectReads(2);
+  });
+
+  it("is followed by no other read when refreshing by hand", async () => {
+    await open();
+    await addService();
+    await advance(500);
+    await click("Actualiser");
+    expectReads(2);
+    await advance(60_000);
+    expectReads(2);
+  });
+
+  it("still shows its outcome when the page was hidden", async () => {
+    await open();
+    await addService();
+    await setVisibility("hidden");
+    await advance(60_000);
+    expectReads(1);
+    await setVisibility("visible");
+    await advance(1_999);
+    expectReads(1);
+    await advance(1);
+    expectReads(2);
+  });
+
+  it("makes an uncertain failure wait for the same delay", async () => {
+    await open();
+    await addService();
+    vi.mocked(createService).mockRejectedValue(new ApiError(500, null, "Oops"));
+    await advance(500);
+    await addService();
+    expectReads(1);
+    await advance(2_000);
+    expectReads(2);
+    await advance(60_000);
+    expectReads(2);
+    // Without a busy answer, the lists are read at once, as before.
+    await addService();
+    expectReads(3);
+  });
+
+  it("holds the polling until the delayed read", async () => {
+    vi.mocked(createService).mockRejectedValue(busy(30));
+    vi.mocked(listSlots).mockResolvedValue([OPEN_SLOT]);
+    // The offers of the slot are open too, as on desktop.
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: true }),
+    );
+    try {
+      await open();
+      await addService();
+      vi.mocked(listSlots).mockClear();
+      vi.mocked(listSlotOffers).mockClear();
+      await advance(29_000);
+      await setVisibility("hidden");
+      await setVisibility("visible");
+      expect(listSlots).not.toHaveBeenCalled();
+      expect(listSlotOffers).not.toHaveBeenCalled();
+      await advance(1_000);
+      expect(listSlots).toHaveBeenCalledTimes(1);
+      expect(listSlotOffers).toHaveBeenCalledTimes(1);
+      await advance(OFFER_POLL_MS);
+      expect(listSlots).toHaveBeenCalledTimes(2);
+      expect(listSlotOffers).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+it("polls again no earlier than a busy poll allows", async () => {
+  vi.mocked(listSlots).mockResolvedValue([OPEN_SLOT]);
+  await open();
+  vi.mocked(listSlots).mockClear();
+  vi.mocked(listSlots).mockRejectedValueOnce(busy(30));
+  await advance(OFFER_POLL_MS);
+  expect(listSlots).toHaveBeenCalledTimes(1);
+  await advance(OFFER_POLL_MS * 2);
+  expect(listSlots).toHaveBeenCalledTimes(1);
+  await advance(OFFER_POLL_MS);
+  expect(listSlots).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(BUSY_TEXTS.fr)).toBeNull();
+});
