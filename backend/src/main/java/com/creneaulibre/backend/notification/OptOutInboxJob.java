@@ -143,6 +143,13 @@ public class OptOutInboxJob {
 
     /** @return whether the request is over */
     private boolean apply(InboundOptOut request) {
+        if (request.type() == InboundOptOut.Type.UNKNOWN) {
+            // Not processed, and never deleted here: kept for inspection. Claimed until the end of the lease, so that it is
+            // not reported at each run. The stored value is not logged: it could contain anything.
+            log.error("{} id={}: unknown type, kept for inspection", OPT_OUT_NOT_APPLIED, request.id());
+            alerts.recordFailure(request.clinicId() != null ? Channel.EMAIL : Channel.SMS, OPT_OUT_NOT_APPLIED);
+            return false;
+        }
         OptionalInt changed;
         try {
             changed = optOuts.tryApply(request);
@@ -180,6 +187,7 @@ public class OptOutInboxJob {
                 case START -> "SMS opt-in received";
                 case CARRIER_21610 -> "SMS opt-out reported by Twilio";
                 case UNSUBSCRIBE -> "Email unsubscription received";
+                case UNKNOWN -> throw new IllegalStateException("Unknown type");
             }, entries);
         }
     }

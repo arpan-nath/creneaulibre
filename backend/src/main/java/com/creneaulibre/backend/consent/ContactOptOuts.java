@@ -187,6 +187,9 @@ public class ContactOptOuts {
         if (pending.isEmpty()) {
             return ChannelConsentStatus.OK;
         }
+        if (pending.get().type() == InboundOptOut.Type.UNKNOWN) {
+            return ChannelConsentStatus.UNAVAILABLE;
+        }
         boolean known = channel == ContactChannel.EMAIL
                 || clinicOfSmsOptOut(pending.get(), idsOfPhone(normalized)).filter(clinicId::equals).isPresent();
         return known ? ChannelConsentStatus.OPTED_OUT : ChannelConsentStatus.UNAVAILABLE;
@@ -346,6 +349,9 @@ public class ContactOptOuts {
      * @throws OptOutTimeoutException if something else held the entries for too long; to be tried again later as well
      */
     public OptionalInt tryApply(InboundOptOut request) {
+        if (request.type() == Type.UNKNOWN) {
+            throw new IllegalStateException("Unknown type");
+        }
         try {
             return applying.execute(status -> {
                 // Always before the entries: see ContactSendLocks.
@@ -359,6 +365,7 @@ public class ContactOptOuts {
                     case STOP, CARRIER_21610 -> optOutSms(request, locked);
                     case START -> optInSms(request, locked);
                     case UNSUBSCRIBE -> unsubscribe(request, locked);
+                    case UNKNOWN -> throw new IllegalStateException("Unknown type");
                 };
                 inbox.markProcessed(request);
                 return OptionalInt.of(changed);

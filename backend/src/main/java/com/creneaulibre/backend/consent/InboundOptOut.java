@@ -22,7 +22,19 @@ public record InboundOptOut(long id, Type type, String contactKey, Long clinicId
         /** Twilio refused a message, because it already knew the opt-out. */
         CARRIER_21610(ContactChannel.SMS, OptOutSource.TWILIO_21610),
         /** Link of an email. */
-        UNSUBSCRIBE(ContactChannel.EMAIL, OptOutSource.PUBLIC_UNSUBSCRIBE);
+        UNSUBSCRIBE(ContactChannel.EMAIL, OptOutSource.PUBLIC_UNSUBSCRIBE),
+        /** A type that this version does not know. Only read: the row is kept for inspection and blocks its contact. */
+        UNKNOWN(ContactChannel.SMS, null);
+
+        /** Without the value in an exception: it could be anything, even personal data. */
+        public static Type of(String value) {
+            for (Type type : values()) {
+                if (type != UNKNOWN && type.name().equals(value)) {
+                    return type;
+                }
+            }
+            return UNKNOWN;
+        }
 
         private final ContactChannel channel;
         private final OptOutSource source;

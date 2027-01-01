@@ -225,14 +225,14 @@ class TwilioWebhookApiTest extends ApiTestSupport {
                 Map.of("From", from, "Body", body, "OptOutType", optOutType));
         ResultActions answer = mockMvc.perform(request(from, body).param("OptOutType", optOutType)
                 .header("X-Twilio-Signature", signature));
-        applyOptOuts();
+        applyRepliesOneMicrosecondApart();
         return answer;
     }
 
     private ResultActions receive(String from, String body) throws Exception {
         String signature = TwilioSignatures.sign(TOKEN, "http://localhost" + PATH, Map.of("From", from, "Body", body));
         ResultActions answer = mockMvc.perform(request(from, body).header("X-Twilio-Signature", signature));
-        applyOptOuts();
+        applyRepliesOneMicrosecondApart();
         return answer;
     }
 

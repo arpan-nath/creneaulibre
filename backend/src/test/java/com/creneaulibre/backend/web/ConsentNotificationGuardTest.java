@@ -754,7 +754,7 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
                 .param("From", phone).param("Body", keyword)
                 .header("X-Twilio-Signature", TwilioSignatures.sign("twilio-secret", "http://localhost" + path,
                         Map.of("From", phone, "Body", keyword)))).andExpect(status().isOk());
-        applyOptOuts();
+        applyRepliesOneMicrosecondApart();
     }
 
     /** The link in the emails that this clinic sends to a patient. */

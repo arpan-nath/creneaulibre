@@ -217,6 +217,7 @@ class OptOutInboxTest {
         doThrow(new IllegalStateException("stopped")).when(inbox).delete(argThat(r -> r.type() == Type.STOP));
         inbox.recordSms(Type.STOP, PHONE, null);
         assertThatThrownBy(() -> job.applyDue()).hasMessage("stopped");
+        CLOCK.advance(Duration.ofNanos(1_000));
         inbox.recordSms(Type.START, PHONE, null);
 
         job.applyDue();
@@ -228,8 +229,8 @@ class OptOutInboxTest {
     // Order
 
     /**
-     * Received at the same instant, so only their ids give the order; then in the reverse order of their ids. The gate says
-     * the same before they are applied and after.
+     * One microsecond apart, in the order of their ids; then in the reverse order of their ids. The gate says the same before
+     * they are applied and after. Requests of the same microsecond are tested below.
      */
     @ParameterizedTest
     @CsvSource({"STOP, true", "START, false", "STOP START, false", "START STOP, true", "STOP START STOP, true",
@@ -238,8 +239,10 @@ class OptOutInboxTest {
     void theLastRequestOfAContactWins(String types, boolean optedOut) {
         List<Type> sequence = Arrays.stream(types.split(" ")).map(Type::valueOf).toList();
         for (boolean reversed : new boolean[] {false, true}) {
+            CLOCK.set(NOW);
             for (Type type : reversed ? sequence.reversed() : sequence) {
                 inbox.recordSms(type, PHONE, type == Type.CARRIER_21610 ? marie.getId() : null);
+                CLOCK.advance(Duration.ofNanos(1_000));
             }
             if (reversed) {
                 setReceivedAtInTheReverseOrderOfTheIds();
@@ -269,7 +272,9 @@ class OptOutInboxTest {
     /** Another instance has claimed the STOP, then stopped: the START must not overtake it. */
     @Test
     void aRequestNeverOvertakesAnEarlierOneOfItsContact() {
+        CLOCK.set(NOW.minusNanos(1_000));
         inbox.recordSms(Type.STOP, PHONE, null);
+        CLOCK.set(NOW);
         inbox.recordSms(Type.START, PHONE, null);
         long stop = jdbc.queryForObject("SELECT MIN(id) FROM inbound_opt_outs", Long.class);
         assertThat(inbox.claim(stop, NOW, NOW.plusSeconds(30))).isPresent();
@@ -393,6 +398,164 @@ class OptOutInboxTest {
                 .containsExactly(Type.UNSUBSCRIBE);
     }
 
+    /** A retried INSERT gets a higher id: the id says nothing about which one the patient sent last. */
+    @ParameterizedTest
+    @EnumSource(value = Type.class, names = {"STOP", "CARRIER_21610"})
+    void aStartOfTheSameMicrosecondDoesNotCancelAnAppliedOptOut(Type optOut, CapturedOutput output) {
+        Instant same = NOW.plusSeconds(1).plusNanos(123_000);
+        receiveAt(same, optOut);
+        long stop = lastId();
+        job.applyDue();
+        assertThat(rows()).isZero();
+
+        receiveAt(same, Type.START);
+        assertThat(lastId()).isGreaterThan(stop);
+        job.applyDue();
+
+        assertThat(rows()).isZero();
+        assertThat(status(marie, ContactChannel.SMS)).isNotEqualTo(ChannelConsentStatus.OK);
+        assertThat(send(marie).outcome()).isEqualTo(DeliveryResult.Outcome.REFUSED);
+        assertThat(SENT).isEmpty();
+        assertThat(audits("WAITLIST_SMS_OPTED_IN")).isZero();
+        assertThat(output).contains("OPT_IN_IGNORED").doesNotContain(PHONE, "5550101");
+
+        receiveAt(same.plusNanos(1_000), Type.START);
+        job.applyDue();
+        assertThat(status(marie, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.OK);
+        assertThat(send(marie)).isEqualTo(DeliveryResult.sent());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Type.class, names = {"STOP", "CARRIER_21610"})
+    void aStartOfTheSameMicrosecondDoesNotCancelAPendingOptOut(Type optOut) {
+        Instant same = NOW.plusSeconds(1).plusNanos(123_000);
+        receiveAt(same, optOut);
+        long stop = lastId();
+        receiveAt(same, Type.START);
+        assertThat(lastId()).isGreaterThan(stop);
+
+        assertThat(send(marie).outcome()).isEqualTo(DeliveryResult.Outcome.REFUSED);
+        assertThat(SENT).isEmpty();
+
+        job.applyDue();
+        assertThat(rows()).isZero();
+        assertThat(status(marie, ContactChannel.SMS)).isNotEqualTo(ChannelConsentStatus.OK);
+        assertThat(send(marie).outcome()).isEqualTo(DeliveryResult.Outcome.REFUSED);
+
+        receiveAt(same.plusNanos(1_000), Type.START);
+        job.applyDue();
+        assertThat(send(marie)).isEqualTo(DeliveryResult.sent());
+    }
+
+    /** The gate names the first pending opt-out, but compares with the last one. */
+    @Test
+    void aPendingStartIsComparedWithTheLastPendingOptOut() {
+        Instant same = NOW.plusSeconds(2);
+        receiveAt(NOW.plusSeconds(1), Type.STOP);
+        receiveAt(same, Type.CARRIER_21610);
+        receiveAt(same, Type.START);
+
+        assertThat(send(marie).outcome()).isEqualTo(DeliveryResult.Outcome.REFUSED);
+        assertThat(SENT).isEmpty();
+        job.applyDue();
+        assertThat(status(marie, ContactChannel.SMS)).isNotEqualTo(ChannelConsentStatus.OK);
+
+        receiveAt(same.plusNanos(1_000), Type.START);
+        assertThat(send(marie).outcome()).isEqualTo(DeliveryResult.Outcome.REFUSED);
+        job.applyDue();
+
+        receiveAt(same.plusSeconds(1), Type.STOP);
+        receiveAt(same.plusSeconds(1).plusNanos(1_000), Type.START);
+        assertThat(send(marie)).isEqualTo(DeliveryResult.sent());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void aStartAndAnOptOutOfTheSameMicrosecondKeepTheOptOutInAnyOrderOfIds(boolean startFirst) {
+        Instant same = NOW.plusSeconds(1).plusNanos(123_000);
+        if (startFirst) {
+            receiveAt(same, Type.START);
+            receiveAt(same, Type.STOP);
+        } else {
+            receiveAt(same, Type.STOP);
+            receiveAt(same, Type.START);
+        }
+        assertThat(send(marie).outcome()).isEqualTo(DeliveryResult.Outcome.REFUSED);
+        job.applyDue();
+        assertThat(status(marie, ContactChannel.SMS)).isNotEqualTo(ChannelConsentStatus.OK);
+        assertThat(SENT).isEmpty();
+    }
+
+    /** An unknown type: reported, and kept as it is for inspection. The other contacts go on. */
+    @ParameterizedTest
+    @CsvSource({"UNKNOWN", "stop", "''"})
+    void aRequestOfAnUnknownTypeIsReportedAndKept(String unknown, CapturedOutput output) {
+        WaitlistEntry other = entry(OTHER_PHONE);
+        jdbc.update("INSERT INTO inbound_opt_outs (type, contact_key, received_at) VALUES (?, ?, ?)",
+                unknown, PHONE, LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
+        long id = lastId();
+        inbox.recordSms(Type.STOP, OTHER_PHONE, null);
+
+        job.applyDue();
+
+        assertThat(status(other, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.UNAVAILABLE);
+        assertThat(jdbc.queryForList("SELECT id FROM inbound_opt_outs", Long.class)).containsExactly(id);
+        assertThat(jdbc.queryForObject("SELECT type FROM inbound_opt_outs WHERE id = ?", String.class, id))
+                .isEqualTo(unknown);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM inbound_opt_outs WHERE processed_at IS NULL", Integer.class))
+                .isEqualTo(1);
+        assertThat(status(marie, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.OK);
+        assertThat(output.getOut().lines().filter(line -> line.contains("OPT_OUT_NOT_APPLIED"))).singleElement().asString()
+                .contains("ERROR", "id=" + id);
+        verify(alerts, times(1)).recordFailure(Channel.SMS, "OPT_OUT_NOT_APPLIED");
+
+        assertThat(send(marie).outcome()).isNotEqualTo(DeliveryResult.Outcome.SENT);
+        assertThat(SENT).isEmpty();
+
+        // Not at each run, and not deleted by the purge, even after a long time.
+        job.applyDue();
+        verify(alerts, times(1)).recordFailure(Channel.SMS, "OPT_OUT_NOT_APPLIED");
+        CLOCK.advance(Duration.ofHours(48));
+        job.purgeProcessed();
+        job.applyDue();
+
+        assertThat(jdbc.queryForList("SELECT id FROM inbound_opt_outs", Long.class)).containsExactly(id);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM inbound_opt_outs WHERE processed_at IS NULL", Integer.class))
+                .isEqualTo(1);
+        verify(alerts, times(2)).recordFailure(Channel.SMS, "OPT_OUT_NOT_APPLIED");
+        verify(alerts, times(1)).recordFailure(Channel.SMS, "OPT_OUT_DELAYED");
+        assertThat(output).doesNotContain(PHONE, OTHER_PHONE, "555010");
+        assertThat(entries.findById(marie.getId()).orElseThrow().getSmsOptedOutAt()).isNull();
+    }
+
+    /** An earlier request of the same contact is applied, and the unknown one stays the next for that contact. */
+    @Test
+    void anUnknownTypeAfterAnotherRequestOfTheSameContactIsKept() {
+        WaitlistEntry other = entry(OTHER_PHONE);
+        inbox.recordSms(Type.STOP, PHONE, null);
+        CLOCK.advance(Duration.ofSeconds(1));
+        jdbc.update("INSERT INTO inbound_opt_outs (type, contact_key, received_at) VALUES ('UNKNOWN', ?, ?)",
+                PHONE, LocalDateTime.ofInstant(CLOCK.instant(), ZoneOffset.UTC));
+        long id = lastId();
+        CLOCK.advance(Duration.ofSeconds(1));
+        inbox.recordSms(Type.START, PHONE, null);
+        inbox.recordSms(Type.STOP, OTHER_PHONE, null);
+
+        job.applyDue();
+        job.applyDue();
+
+        assertThat(jdbc.queryForList("SELECT type FROM inbound_opt_outs ORDER BY id", String.class))
+                .containsExactly("UNKNOWN", "START");
+        assertThat(jdbc.queryForObject("SELECT id FROM inbound_opt_outs WHERE type = 'UNKNOWN'", Long.class)).isEqualTo(id);
+        assertThat(status(marie, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.UNAVAILABLE);
+        assertThat(status(other, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.UNAVAILABLE);
+        verify(alerts, times(1)).recordFailure(Channel.SMS, "OPT_OUT_NOT_APPLIED");
+    }
+
+    private long lastId() {
+        return jdbc.queryForObject("SELECT MAX(id) FROM inbound_opt_outs", Long.class);
+    }
+
     private void receiveAt(Instant instant, Type type) {
         CLOCK.set(instant);
         inbox.recordSms(type, PHONE, type == Type.CARRIER_21610 ? marie.getId() : null);
@@ -481,6 +644,7 @@ class OptOutInboxTest {
                     patient.getId());
         }
         for (int round = 0; round < 4; round++) {
+            CLOCK.advance(Duration.ofNanos(1_000));
             for (int i = 0; i < patients.size(); i++) {
                 // Even: STOP, START, STOP, START. Odd: START, STOP, START, STOP. Another result in the reverse order.
                 inbox.recordSms((round + i) % 2 == 0 ? Type.STOP : Type.START, patients.get(i).getPatientPhone(), null);

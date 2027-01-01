@@ -211,9 +211,13 @@ public class WaitlistEntry {
             return true;
         }
         // smsOptedOutAt is later if the previous version of the application opted the entry out again.
-        return smsLastOptOutAt == null || smsOptedOutAt.isAfter(smsLastOptOutAt)
-                ? receivedAt.truncatedTo(ChronoUnit.SECONDS).isAfter(smsOptedOutAt)
-                : isAfterLastSmsOptOut(receivedAt, requestId);
+        if (smsLastOptOutAt == null || smsOptedOutAt.isAfter(smsLastOptOutAt)) {
+            return receivedAt.truncatedTo(ChronoUnit.SECONDS).isAfter(smsOptedOutAt);
+        }
+        // Strictly later: at the same microsecond, the id does not tell which came last, since an INSERT that is tried
+        // again gets a higher one. The opt-out stays.
+        int order = receivedAt.compareTo(smsLastOptOutAt);
+        return order > 0;
     }
 
     private boolean isAfterLastSmsOptOut(Instant receivedAt, long requestId) {

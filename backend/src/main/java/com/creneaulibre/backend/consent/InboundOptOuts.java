@@ -116,11 +116,24 @@ public class InboundOptOuts {
      */
     Optional<InboundOptOut> pendingOptOut(ContactChannel channel, Long clinicId, String normalized) {
         InboundOptOut blocking = null;
+        Instant latest = null;
         for (InboundOptOut request : pending(channel, clinicId, normalized)) {
+            if (request.type() == Type.UNKNOWN) {
+                // Nothing that follows can cancel what is not understood.
+                return Optional.of(request);
+            }
             if (request.type() == Type.START) {
-                blocking = null;
-            } else if (blocking == null) {
-                blocking = request;
+                // As once they are applied: only a START strictly later than the last opt-out cancels it.
+                if (channel == ContactChannel.SMS && blocking != null && request.receivedAt().compareTo(latest) > 0) {
+                    blocking = null;
+                }
+            } else {
+                if (blocking == null) {
+                    blocking = request;
+                }
+                if (latest == null || request.receivedAt().isAfter(latest)) {
+                    latest = request.receivedAt();
+                }
             }
         }
         return Optional.ofNullable(blocking);
@@ -140,8 +153,9 @@ public class InboundOptOuts {
     private List<InboundOptOut> pending(ContactChannel channel, Long clinicId, String normalized) {
         return jdbc.query("SELECT " + COLUMNS + " FROM inbound_opt_outs WHERE contact_key = ? AND processed_at IS NULL "
                         + "ORDER BY received_at, id", (rs, row) -> read(rs), normalized).stream()
-                .filter(request -> request.type().channel() == channel && normalized.equals(request.contactKey())
-                        && (channel == ContactChannel.SMS || Objects.equals(clinicId, request.clinicId())))
+                .filter(request -> normalized.equals(request.contactKey()) && (request.type() == Type.UNKNOWN
+                        || request.type().channel() == channel
+                        && (channel == ContactChannel.SMS || Objects.equals(clinicId, request.clinicId()))))
                 .toList();
     }
 
@@ -184,7 +198,7 @@ public class InboundOptOuts {
         return newTransaction.execute(status -> jdbc.query("""
                 SELECT type, COUNT(*) AS requests, MIN(id) AS oldest FROM inbound_opt_outs
                 WHERE processed_at IS NULL AND received_at < ? GROUP BY type ORDER BY type""",
-                (rs, row) -> new Overdue(Type.valueOf(rs.getString("type")), rs.getInt("requests"), rs.getLong("oldest")),
+                (rs, row) -> new Overdue(Type.of(rs.getString("type")), rs.getInt("requests"), rs.getLong("oldest")),
                 column(limit)));
     }
 
@@ -243,7 +257,7 @@ public class InboundOptOuts {
 
     private static InboundOptOut read(ResultSet rs) throws SQLException {
         LocalDateTime claimedUntil = rs.getObject("claimed_until", LocalDateTime.class);
-        return new InboundOptOut(rs.getLong("id"), Type.valueOf(rs.getString("type")), rs.getString("contact_key"),
+        return new InboundOptOut(rs.getLong("id"), Type.of(rs.getString("type")), rs.getString("contact_key"),
                 rs.getObject("clinic_id", Long.class), rs.getObject("entry_id", Long.class),
                 rs.getObject("received_at", LocalDateTime.class).toInstant(ZoneOffset.UTC),
                 claimedUntil == null ? null : claimedUntil.toInstant(ZoneOffset.UTC));
