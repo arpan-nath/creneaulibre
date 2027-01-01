@@ -36,6 +36,7 @@ import type {
   PublicWaitlistJoinResponse,
   RegisterRequest,
   ServiceDto,
+  SlotDeliveriesResponse,
   SlotDto,
   SlotOfferDto,
   SlotStatus,
@@ -437,6 +438,17 @@ export function listSlotOffers(
   signal?: AbortSignal,
 ): Promise<SlotOfferDto[]> {
   return request(`/clinics/${clinicId}/slots/${slotId}/offers`, {
+    signal,
+  });
+}
+
+/** The session gives the clinic: 404 for a slot of another one. */
+export function getSlotDeliveries(
+  slotId: number,
+  signal?: AbortSignal,
+): Promise<SlotDeliveriesResponse> {
+  return request(`/slots/${encodeURIComponent(slotId)}/deliveries`, {
+    cache: "no-store",
     signal,
   });
 }

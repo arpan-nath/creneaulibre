@@ -3,12 +3,33 @@ import {
   addDays,
   addMinutesToLocal,
   formatCalendarDay,
+  formatTimeAgo,
   formatWeek,
   formatWeekday,
   startOfWeek,
   toTorontoDay,
   toTorontoLocal,
 } from "./datetime";
+
+it.each([
+  [-5, null, null],
+  [59, null, null],
+  [60, "il y a 1 minute", "1 minute ago"],
+  [179, "il y a 2 minutes", "2 minutes ago"],
+  [3_600, "il y a 1 heure", "1 hour ago"],
+  [86_399, "il y a 23 heures", "23 hours ago"],
+  [172_800, "il y a 2 jours", "2 days ago"],
+])("tells how long ago an instant was (%i s)", (seconds, fr, en) => {
+  const iso = "2026-12-29T15:00:00Z";
+  const now = Date.parse(iso) + seconds * 1000;
+  const plain = (text: string | null) => text?.replace(/\s/g, " ") ?? null;
+  expect(plain(formatTimeAgo(iso, now, "fr"))).toBe(fr);
+  expect(plain(formatTimeAgo(iso, now, "en"))).toBe(en);
+});
+
+it("does not fail on an instant that cannot be read", () => {
+  expect(formatTimeAgo("nonsense", 0, "fr")).toBe("nonsense");
+});
 
 it("reads the day and the time in Toronto, not in UTC", () => {
   expect(toTorontoDay("2026-12-30T04:59:00Z")).toBe("2026-12-29");

@@ -15,6 +15,7 @@ import { useRemainingSeconds } from "@/lib/useRemainingSeconds";
 import type { OfferStatus, SlotDto, SlotOfferDto } from "@/types/api";
 import { FormAlert } from "../fields";
 import { secondaryButton } from "../styles";
+import { DeliveryStatus } from "./DeliveryStatus";
 import { ShareLink } from "./ShareLink";
 import {
   Badge,
@@ -189,6 +190,13 @@ export function SlotOffers({
           </ul>
         </section>
       )}
+      <DeliveryStatus
+        key={slot.id}
+        slotId={slot.id}
+        version={`${slot.status}-${version}`}
+        paused={paused}
+        onError={onError}
+      />
     </div>
   );
 }

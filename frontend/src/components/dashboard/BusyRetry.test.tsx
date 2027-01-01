@@ -9,6 +9,7 @@ import {
   DEFAULT_BUSY_DELAY_MS,
   getBilling,
   getServices,
+  getSlotDeliveries,
   listSlotOffers,
   listSlots,
   listWaitlist,
@@ -38,6 +39,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   createService: vi.fn(),
   getBilling: vi.fn(),
   getServices: vi.fn(),
+  getSlotDeliveries: vi.fn(),
   listSlotOffers: vi.fn(),
   listSlots: vi.fn(),
   listWaitlist: vi.fn(),
@@ -109,6 +111,10 @@ beforeEach(() => {
     },
   });
   vi.mocked(getBilling).mockReturnValue(new Promise(() => {}));
+  vi.mocked(getSlotDeliveries).mockResolvedValue({
+    summary: { pending: 0, sent: 0, delivered: 0, failed: 0 },
+    items: [],
+  });
   vi.mocked(createService).mockReset();
   vi.mocked(getServices).mockReset().mockResolvedValue([]);
   vi.mocked(listSlots).mockReset().mockResolvedValue([]);
