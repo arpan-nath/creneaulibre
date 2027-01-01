@@ -270,8 +270,9 @@ FROM inbound_opt_outs WHERE processed_at IS NULL GROUP BY type;
    - In Twilio, Monitor → Logs → Errors must show no error for the webhook (`11200`, or any other) since `T1`. Otherwise, fix it, take a new `T1`, and list again.
    - `still_notifiable` must be `0` for each number. **Do not go on before that**: the previous version does not read `inbound_opt_outs`.
    - **Catch up once more, right before step 10**, once its approval is given and nothing else is left to do: list the replies from `T1` minus 10 minutes until now (step 3), and look at the errors of the webhook again. Time has passed since the list above, and a reply that the webhook missed meanwhile would only be found after the first messages. Apply any missing opt-out by hand, with `still_notifiable` at `0`. If one was missing, find out why before going on.
-10. **Enable the sendings again. Needs Arpan's approval**: from here on, real patients receive messages. Only right after the last catch-up of step 9. Put back the values noted in step 7 for the first four variables, and for `NOTIFICATION_WEBHOOK_URL` if you changed it (remove `TWILIO_BASE_URL` and `RESEND_BASE_URL` if they were not set), in a single deployment. The network stays open, and the two instances overlap: both write a `STOP` to the entries directly, and both read them before each message. Check `GET /api/health` and a login.
-11. **Verify.** List the replies once more from `T1` minus 10 minutes, look for errors of the webhook in Twilio since `T1`, and apply any missing opt-out at once. Nothing should be missing. What is left is the risk of any deployment: a reply that Twilio could not deliver during the change of instance itself. Then remove the two `RAILWAY_DEPLOYMENT_*` variables, if they were not set before.
+10. **Enable the sendings again. Needs Arpan's approval**: from here on, real patients receive messages. Only right after the last catch-up of step 9. Put back the values noted in step 7 for the first four variables, and for `NOTIFICATION_WEBHOOK_URL` if you changed it (remove `TWILIO_BASE_URL` and `RESEND_BASE_URL` if they were not set), in a single deployment. The network stays open, and the two instances overlap: both write a `STOP` to the entries directly, and both read them before each message. Check `GET /api/health` and a login, then go to step 11 without waiting.
+11. **Catch up at once, as soon as the deployment of step 10 is active and the old instance has stopped** (after its overlap and draining, about 90 seconds). The last list of step 9 does not cover the build, the startup nor the change of instance, and real messages leave as soon as the new instance runs. So list the replies from `T1` minus 10 minutes until now (step 3), look for errors of the webhook in Twilio since `T1`, and apply any missing opt-out by hand, with `still_notifiable` at `0`. Nothing should be missing: an instance answered the webhook all along. What is left is the risk of any deployment: a reply that Twilio could not deliver meanwhile, whose patient could receive a message before this list.
+12. **Clean up, without redeploying. Needs Arpan's approval**, since it changes variables in Railway. Remove the two `RAILWAY_DEPLOYMENT_*` variables, or put back the values noted in step 7 if they were set before. Railway only [stages this change](https://docs.railway.com/variables), and a plain **Deploy** would redeploy the service, with its sendings enabled: hold **Alt** while clicking **Deploy**, which saves it without a redeployment ([staged changes](https://docs.railway.com/deployments/staged-changes)). Check that no new deployment started. If one did, do step 11 again once its old instance has stopped.
 
 The messages still `PENDING` in `notification_outbox` are not sent by the previous version. If the new one is deployed again, those whose offer has expired are not sent: they are reported as failures (`OFFER_EXPIRED`), or cancelled if they had become useless.
 
@@ -286,7 +287,7 @@ SELECT id, type, clinic_id, entry_id, received_at, claimed_until, contact_key IS
 FROM inbound_opt_outs WHERE processed_at IS NULL ORDER BY received_at, id LIMIT 20;
 
 SET @id = 0; -- the id of the row, from the query above or from the logs
-SET @type = NULL, @key = NULL, @clinic = NULL, @entry = NULL, @at = NULL;
+SET @type = NULL, @key = NULL, @clinic = NULL, @entry = NULL, @at = NULL, @right_type = NULL, @right_clinic = NULL;
 SELECT type, contact_key, clinic_id, entry_id, received_at INTO @type, @key, @clinic, @entry, @at
 FROM inbound_opt_outs WHERE id = @id AND processed_at IS NULL;
 SELECT @type, @clinic, @entry, @at;
@@ -320,20 +321,25 @@ Inspect it first: find out which version wrote it, and what it means. Then choos
 
   ```sql
   -- A write: needs Arpan's approval. ONLY if the row has no clinic and nobody knows which one. Same session as step 1.
-  SELECT DISTINCT clinic_id FROM waitlist_entries WHERE LOWER(TRIM(patient_email)) = @key;
-  SET @right_clinic = 0;       -- any of them: the one for the row itself, below
+  SELECT DISTINCT clinic_id FROM waitlist_entries WHERE id = @entry OR LOWER(TRIM(patient_email)) = @key;
+  -- No clinic: stop here, and leave the row as it is (see below).
+  SET @right_clinic = NULL;    -- replace NULL with any of them: the one for the row itself, kept for the UPDATE below
   INSERT INTO inbound_opt_outs (type, contact_key, clinic_id, received_at)
   SELECT DISTINCT 'UNSUBSCRIBE', @key, clinic_id, @at FROM waitlist_entries
-  WHERE @clinic IS NULL AND @key LIKE '%@%' AND LOWER(TRIM(patient_email)) = @key AND clinic_id <> @right_clinic;
+  WHERE @clinic IS NULL AND @key LIKE '%@%' AND (id = @entry OR LOWER(TRIM(patient_email)) = @key) AND clinic_id <> @right_clinic;
   SELECT ROW_COUNT() AS added; -- Must be the number of clinics above, minus 1. Otherwise, stop.
   ```
 
-  Then, in all the cases, the row itself:
+  **If no clinic is found, neither correct nor close the row.** No entry holds this email, so there is nothing to apply it to: once corrected, it would be deleted without leaving any trace, and the patient could receive emails after joining a waitlist again. Left as it is, it blocks the emails of all the clinics, and the alert goes on. If the patient joins a clinic later, the query finds it: start again from step 1. If a rollback is waiting, tell Arpan, who decides: the previous version does not read this row.
+
+  Otherwise, the row itself:
 
   ```sql
   -- A write: needs Arpan's approval. @id comes from step 1.
   SET @right_type = 'STOP';    -- or 'UNSUBSCRIBE'
-  SET @right_clinic = NULL;    -- for an UNSUBSCRIBE: the id of its clinic (or the one chosen above), never NULL
+  -- A STOP has no clinic: @right_clinic stays NULL, as step 1 left it. An UNSUBSCRIBE needs one: if it was chosen above,
+  -- it is still there. Otherwise, set the clinic of the row, or the one known for certain:
+  -- SET @right_clinic = 0;
   UPDATE inbound_opt_outs SET type = @right_type, clinic_id = @right_clinic
   WHERE id = @id AND processed_at IS NULL
     AND (@right_type = 'STOP' AND contact_key LIKE '+%' AND @right_clinic IS NULL
@@ -359,7 +365,7 @@ SELECT COALESCE(@type IN ('STOP', 'CARRIER_21610') AND @key LIKE '+%'
   OR @type = 'UNSUBSCRIBE' AND @clinic IS NOT NULL AND (@key LIKE '%@%' OR @key IS NULL AND @entry IS NOT NULL), 0) AS ready;
 ```
 
-The clinics that hold an email, if its row has no clinic: `SELECT DISTINCT clinic_id FROM waitlist_entries WHERE LOWER(TRIM(patient_email)) = @key;`. Apply the `UNSUBSCRIBE` in each of them before closing the row, since it protects them all.
+The clinics that hold an email, if its row has no clinic: `SELECT DISTINCT clinic_id FROM waitlist_entries WHERE id = @entry OR LOWER(TRIM(patient_email)) = @key;`. Apply the `UNSUBSCRIBE` in each of them before closing the row, since it protects them all. If there is none, do not close it (see above).
 
 For a `STOP` or a `CARRIER_21610`, in all the clinics. The clinics see `UNAVAILABLE`, since SQL does not say which one the patient answered:
 

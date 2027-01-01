@@ -25,7 +25,7 @@ Newest first. Each entry says what was decided and why. One entry per choice set
   - B / one conditional `INSERT ... SELECT ... WHERE NOT EXISTS`. It needs the binary comparison of `findDue`, since MySQL finds `marie@` and `marié@` equal: a mistake there loses the opt-out of another patient.
   - C / keep the plain `INSERT`.
 - Choice: C. Receiving an opt-out stays a single `INSERT`, without any read, lock nor condition: it is the guarantee of rule 2, and A and B put a way to lose an opt-out in front of it, to save rows that do no harm.
-- What a duplicate costs: a row, deleted as soon as it is applied, 20 per minute and per link at most. It changes neither the date of the first request, which is the evidence, nor the audit log. Behind an unknown row, they all wait, then a single run applies them. They only make the `count` of `OPT_OUT_DELAYED` higher, which counts requests, not patients.
+- What a duplicate costs: a row, deleted as soon as it is applied, 20 per minute, per link and per instance of the backend at most (`RateLimiter` counts in memory). It changes neither the date of the first request, which is the evidence, nor the audit log. Behind an unknown row, they all wait. Once it is corrected, a run applies them one after the other, but starts no other request after 5 seconds (`OptOutInboxJob.MAX_RUN`): the next runs apply the rest. They only make the `count` of `OPT_OUT_DELAYED` higher, which counts requests, not patients.
 - Proof: `OptOutInboxTest#aRepeatedUnsubscriptionChangesNothingMore`, with five requests at once, with and without an unknown row before them.
 
 **The other points of the same review:**
