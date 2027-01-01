@@ -1,6 +1,7 @@
 package com.creneaulibre.backend.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.creneaulibre.backend.consent.OptOutDeadline;
 import com.zaxxer.hikari.HikariConfig;
@@ -77,6 +78,16 @@ class ApplicationSettingsTest {
         assertThat(OptOutDeadline.TOTAL).isEqualTo(Duration.ofSeconds(11));
         assertThat(OptOutDeadline.TOTAL.plus(validation).plusSeconds(1)).as("documented worst case")
                 .isEqualTo(Duration.ofSeconds(13)).isLessThan(REQUEST_TIMEOUT);
+    }
+
+    /** Long after a busy contact or the lease of an instance that stopped, neither of which is worth an alert. */
+    @Test
+    void anOptOutThatIsNotAppliedIsReportedAfterFiveMinutes() {
+        OptOutInboxProperties inbox = settings.bind("app.opt-out-inbox", OptOutInboxProperties.class).get();
+
+        assertThat(inbox.alertAfter()).isEqualTo(Duration.ofMinutes(5)).isGreaterThan(inbox.claimLease());
+        assertThatThrownBy(() -> new OptOutInboxProperties(inbox.claimLease(), inbox.retention(), Duration.ZERO))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("app.opt-out-inbox.alert-after");
     }
 
     /** What became of a message is written again once at least, and never at the end of its lease. */

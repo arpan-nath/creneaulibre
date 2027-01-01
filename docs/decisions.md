@@ -17,6 +17,35 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 
 ## Entries
 
+## 2027-01-01 — A late `START` never cancels a later `STOP`
+
+- Question: QA gave its GO for the send retries, with a hole in rule 2. A `START` whose `INSERT` is tried again for seconds can arrive in the inbox after a later `STOP` was applied and deleted. It then re-enabled the SMS. What should a `START` be compared with?
+- Options:
+  - A / `sms_opted_out_at`. It is in seconds, and keeps the date of the **first** `STOP`, which is the evidence of the opt-out (`TwilioWebhookApiTest#aSecondStopKeepsTheFirstDate`). After `STOP` at 10:00 and at 10:10, a `START` of 10:05 would still cancel both.
+  - B / replace that date at each `STOP`. It loses the evidence, and two opt-outs in the same second still cannot be ordered.
+  - C / keep, next to it, the order of the last opt-out: `received_at`, to the microsecond, and the id of its row in the inbox.
+- Choice: C, two nullable columns of `waitlist_entries` (`sms_last_opt_out_at`, `sms_last_opt_out_id`), added to `V9`, which is not in production yet. The same order as in the inbox, so the gate says the same before a request is applied and after. Nothing in them comes from the contact.
+- **The rule** (`WaitlistEntry#isSmsOptOutBefore`): a `START` only applies if it comes after the last opt-out of **all** the entries of the number. Otherwise it changes none of them, and is deleted from the inbox like the others.
+  - **When in doubt, the opt-out stays.** If only its second is known (written by the previous version, or by hand), the `START` must come in a later second. The price: a patient who replies `STOP` then `START` within that second must reply `START` again.
+  - An ignored `START` is a WARN `OPT_IN_IGNORED` with the id of its row only. No audit event: nothing changes for the clinics, and the others must not learn of it.
+  - An entry created after the `STOP` now gets the dates of the `STOP`, not its own. Otherwise, a `START` received between the two would be ignored.
+- **The opt-out of a `21610`** is in the same columns, and has no date of its own: same rule.
+- **Emails: there is no such path.** Nothing in the application cancels an unsubscription: `UNSUBSCRIBE` is the only request about an email, and nothing sets `email_unsubscribed_at` back to `NULL`. `OptOutInboxTest#aStartNeverCancelsAnUnsubscription` fails if a type of request is added for it: it would need the same rule, per clinic.
+- What is left: a `STOP` recorded late, after a later `START` was applied, opts the patient out again. It is the safe side. And `received_at` comes from the clock of each instance.
+
+**The other points of the same review:**
+
+- **The `INSERT` of an unsubscription respects the deadline**: its first attempt was made whatever the time that the search of the token had taken, and could end about 18 seconds after the request. Now, no step starts less than 3 seconds before the end, not even the first time. The worst case is really 13 seconds.
+- **A request that waits for more than 5 minutes is reported** (`OPT_OUT_INBOX_ALERT_AFTER`): ERROR `OPT_OUT_DELAYED` with the channel, the count and the oldest id, and the grouped alert, once per channel and per 5 minutes. `OPT_OUT_NOT_APPLIED` only covers the failures, not a contact that is always busy. The WARN with the same code still means that one request was put off once. 5 minutes: ten times the lease, after which another instance has taken over.
+- **A contact that is blocked no longer delays the others.** Two causes:
+  - 200 rows of one contact, whose first one was claimed by an instance that had stopped, filled the run although none could be applied. `InboundOptOuts#findDue` now only returns the next request of each contact, and nothing if it is claimed. Once it is applied, the task goes on with the next one of the same contact: the order per contact is unchanged.
+  - Each contact whose entries are locked takes 1 second of a run of 5: the same five came first at each run. A run now starts after the last contact that the previous one tried, and goes round.
+- **A `21610` that cannot be recorded is alerted** (`CARRIER_OPT_OUT_NOT_RECORDED`). `TWILIO_21610` itself is not, so only the logs said so.
+- **Any refusal of the database is a 503 for an opt-out** (`OptOutNotRecordedException`): missing table, full disk, refused value. It was a 500, or a 409 as if the request were wrong. Not tried again, and still reported by type only. A bug of the application stays a 500. Twilio sees an error in both cases ([11200](https://www.twilio.com/docs/api/errors/11200)).
+- **Rollback**: no flag to refuse the sendings. Options: A / such a flag, off by default. B / cut the public traffic only, and let the worker run.
+  - Choice: B. What fills the inbox is the replies, which a flag on the sendings does not stop, and the messages of the new version are safe, since it reads the inbox before each one. A flag would also need a new deployment to change, and the previous version would not know it. The replies received meanwhile are read from Twilio: `docs/DEPLOYMENT.md`, section 7.
+- Proof: `OptOutInboxTest`, `OptOutDeadlineTest`, `StopUnderSaturationTest`, `NativeProvidersTest`, `OpsAlertServiceTest`, `ApplicationSettingsTest`, `SchemaMigrationTest#v9AddsTheOrderOfTheLastSmsOptOut`. Whole suite: 1980 tests, 0 failures, 0 skipped, on H2 and MySQL 9.7.4 (not run locally on MySQL 8). `V8` to `V9` and the SQL of the rollback rehearsed on MySQL 9.7.4 with fictitious data, and the previous version started on a `V9` database. Bugs planted on purpose, all caught: comparison of the `START` removed, made with the first `STOP`, or favourable to the `START` when in doubt; deadline not checked before a first attempt; late requests not reported; rows of a claimed contact read again; each run starting from the first contact; alert of the `21610` removed; refusal of the database thrown as is.
+
 ## 2027-01-01 — An opt-out is received at once, and applied afterwards
 
 - Question: QA sent two messages in a loop to one contact, each holding its lock for 350 ms, and a `STOP` meanwhile. The `STOP` was never recorded: 503 after 9 seconds, 28 messages before the answer and 5 after it. A `STOP` asked for the lock every 100 ms without waiting, whereas the messages queued for it in the database, and always came first. How can a `STOP` never lose, whatever is being sent?
@@ -49,7 +78,7 @@ Newest first. Each entry says what was decided and why. One entry per choice set
   - An opt-out committed between the last look at the inbox and the handover to the provider, in the same instant, crosses the message, as a reply sent during the call does. Before, the opt-out would have waited, and the message would have left before its answer: the patient gets the same SMS. The answer 200 can now come during a call that had already begun.
   - For about a second, `/dashboard` does not show the opt-out yet, and a `START` has no effect on the entries: a message in that second is `CANCELLED`, and not sent again.
   - `received_at` comes from the clock of the instance. During a deployment, two instances whose clocks differ could invert a `STOP` and a `START` received within that difference.
-  - A `START` whose `INSERT` was tried again for seconds, while a later `STOP` was received, applied and deleted, would cancel it.
+  - A `START` whose `INSERT` was tried again for seconds, while a later `STOP` was received, applied and deleted, would cancel it. **Fixed**: see "A late `START` never cancels a later `STOP`".
   - A network that stops answering in the middle of a statement is not covered (no `socketTimeout` is set).
 - **Measured** by `StopDuringSendingsTest`, two messages in a loop that hold the lock for 350 ms each: 200 in 22 ms for a `STOP` and 85 ms for an unsubscription on H2, 30 ms and 94 ms on MySQL 9.7.4, and **0 messages after the answer** (before: 503 after 9 seconds, and 5 messages).
 - Proof: `StopDuringSendingsTest`, `OptOutInboxTest`, `OptOutInboxSchedulingTest`, `OptOutWaitTest`, `OptOutDeadlineTest`, `OptOutRetryTest`, `StopUnderSaturationTest`, `OptOutRaceTest`, `ContactLockTest`, `HikariPoolTimeoutTest`, `ConnectionErrorApiTest`, `ApplicationSettingsTest`, `NoPatientPiiInLogsGuardTest`, `SchemaMigrationTest#v9AddsTheInboxOfTheOptOuts`. Whole suite: 1959 tests, 0 failures, 0 skipped, on H2 and MySQL 9.7.4 (not run locally on MySQL 8). Bugs planted on purpose, all caught: inbox not read by the gate, `START` and `STOP` in the wrong order, processed rows not deleted.

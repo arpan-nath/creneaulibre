@@ -8,6 +8,8 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.creneaulibre.backend.consent.InboundOptOut.Type;
 import com.creneaulibre.backend.consent.InboundOptOuts;
@@ -76,6 +78,7 @@ class NativeProvidersTest {
     private String baseUrl;
 
     private final InboundOptOuts optOuts = mock();
+    private final OpsAlertService alerts = mock();
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withInitializer(context -> context.getBeanFactory()
@@ -84,6 +87,7 @@ class NativeProvidersTest {
                     HttpMessageConvertersAutoConfiguration.class, RestClientAutoConfiguration.class))
             .withUserConfiguration(NotificationConfig.class)
             .withBean(InboundOptOuts.class, () -> optOuts)
+            .withBean(OpsAlertService.class, () -> alerts)
             .withPropertyValues("spring.profiles.active=test", "app.notifications.connect-timeout=500ms",
                     "app.notifications.read-timeout=300ms");
 
@@ -239,6 +243,24 @@ class NativeProvidersTest {
                 assertThatCode(() -> sender.send(notification(Channel.SMS))).doesNotThrowAnyException());
 
         assertThat(output).contains("IllegalStateException");
+        assertNothingLeaked(output);
+    }
+
+    /** TWILIO_21610 is not alerted, since the patient chose it: this failure would otherwise only be in the logs. */
+    @Test
+    void aFailureToRecordTheOptOutIsAlerted(CapturedOutput output) {
+        responseStatus = 400;
+        responseBody = "{\"code\": 21610}";
+        withProviders(baseUrl, "", sender -> sender.send(notification(Channel.SMS)));
+        verifyNoInteractions(alerts);
+
+        doThrow(new IllegalStateException("+15145550199")).when(optOuts).recordSms(any(), any(), any());
+        withProviders(baseUrl, "", sender -> sender.send(notification(Channel.SMS)));
+
+        verify(alerts).recordFailure(Channel.SMS, "CARRIER_OPT_OUT_NOT_RECORDED");
+        verifyNoMoreInteractions(alerts);
+        assertThat(output.getOut().lines().filter(line -> line.contains("CARRIER_OPT_OUT_NOT_RECORDED")))
+                .singleElement().asString().contains("ERROR", "entry 7", "IllegalStateException");
         assertNothingLeaked(output);
     }
 

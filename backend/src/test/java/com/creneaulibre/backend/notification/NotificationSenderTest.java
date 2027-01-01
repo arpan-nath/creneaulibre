@@ -56,6 +56,7 @@ class NotificationSenderTest {
                     HttpMessageConvertersAutoConfiguration.class, RestClientAutoConfiguration.class))
             .withUserConfiguration(NotificationConfig.class)
             .withBean(InboundOptOuts.class, () -> mock(InboundOptOuts.class))
+            .withBean(OpsAlertService.class, () -> mock(OpsAlertService.class))
             .withPropertyValues("spring.profiles.active=test", "app.notifications.connect-timeout=500ms",
                     "app.notifications.read-timeout=300ms");
 

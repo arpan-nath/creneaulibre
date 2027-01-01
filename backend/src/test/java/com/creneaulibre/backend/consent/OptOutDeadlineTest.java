@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.creneaulibre.backend.consent.InboundOptOut.Type;
@@ -70,6 +73,24 @@ class OptOutDeadlineTest {
         assertThat(Duration.ofNanos(System.nanoTime() - start))
                 .as("several attempts, all within the deadline")
                 .isBetween(CONNECTION_WAIT.multipliedBy(2), TOTAL.plus(SLACK));
+    }
+
+    /**
+     * The search of the token of an unsubscribe link has taken the time of the request: the INSERT, even its first attempt,
+     * must not wait for a connection in its turn.
+     */
+    @Test
+    void aStepThatComesTooLateIsNotAttempted() throws Exception {
+        when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        OptOutDeadline deadline = new OptOutDeadline(TOTAL, CONNECTION_WAIT);
+        inbox.within(deadline, () -> "token found");
+        Thread.sleep(TOTAL.minus(CONNECTION_WAIT).plusMillis(50));
+
+        assertThatThrownBy(() -> inbox.recordUnsubscription(1L, 2L, "marie@example.com", deadline))
+                .isInstanceOf(OptOutTimeoutException.class);
+
+        verify(transactions, times(1)).getTransaction(any());
+        verifyNoInteractions(jdbc);
     }
 
     /** The last attempt must still have the time to wait for a connection. */

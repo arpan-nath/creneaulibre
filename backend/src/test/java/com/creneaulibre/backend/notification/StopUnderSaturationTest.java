@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -42,8 +43,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.BadSqlGrammarException;
+import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.orm.jpa.JpaSystemException;
@@ -205,6 +209,48 @@ class StopUnderSaturationTest {
         verify(alerts).recordFailure(Channel.EMAIL, "UNSUBSCRIBE_NOT_RECORDED");
     }
 
+    static Stream<RuntimeException> aDatabaseThatRefusesTheOptOutIsAnsweredAsBusy() {
+        SQLException refused = new SQLException("Refused: " + PHONE, "42S02", 1146);
+        return Stream.of(new BadSqlGrammarException("x", "INSERT", refused),
+                new DataIntegrityViolationException("Refused: " + PHONE, refused),
+                new UncategorizedSQLException("x", "INSERT", refused),
+                new JpaSystemException(new IllegalStateException("Refused: " + PHONE, refused)));
+    }
+
+    /**
+     * A failure that another attempt would not repair, such as a missing table or a full disk. Neither 409 nor 500: Twilio
+     * and the patient must see that the opt-out is not recorded, and can ask again.
+     */
+    @ParameterizedTest
+    @MethodSource
+    void aDatabaseThatRefusesTheOptOutIsAnsweredAsBusy(RuntimeException failure, CapturedOutput output)
+            throws Exception {
+        insertFails(() -> failure);
+
+        Answer stop = stop();
+        Answer unsubscription = unsubscribe(unsubscribeToken());
+
+        assertBusy(stop);
+        assertBusy(unsubscription);
+        assertThat(stop.time()).as("not tried again").isLessThan(Duration.ofSeconds(3));
+        String type = failure.getClass().getSimpleName();
+        assertThat(output.getOut().lines().filter(line -> line.contains("_NOT_RECORDED"))).hasSize(2)
+                .allMatch(line -> line.contains("ERROR") && line.contains(type));
+        assertThat(output).doesNotContain(PHONE, "5550101", "zephira@example.test", "Refused");
+        verify(alerts).recordFailure(Channel.SMS, "STOP_NOT_RECORDED");
+        verify(alerts).recordFailure(Channel.EMAIL, "UNSUBSCRIBE_NOT_RECORDED");
+    }
+
+    /** Same answer, but no alert: this patient only keeps receiving nothing. */
+    @Test
+    void aStartThatCannotBeRecordedIsAnsweredAsBusyWithoutAnAlert() throws Exception {
+        insertFails(() -> new DataIntegrityViolationException("planted", new SQLException("planted", "22001", 1406)));
+
+        assertBusy(reply("START"));
+
+        verifyNoInteractions(alerts);
+    }
+
     private void insertFails(Callable<RuntimeException> failure) {
         doAnswer(call -> {
             throw failure.call();
@@ -258,9 +304,13 @@ class StopUnderSaturationTest {
     }
 
     private Answer stop() {
+        return reply("STOP");
+    }
+
+    private Answer reply(String body) {
         return perform(() -> post(PATH).contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .param("From", PHONE).param("Body", "STOP").header("X-Twilio-Signature", TwilioSignatures.sign(
-                        TOKEN, "http://localhost" + PATH, Map.of("From", PHONE, "Body", "STOP"))));
+                .param("From", PHONE).param("Body", body).header("X-Twilio-Signature", TwilioSignatures.sign(
+                        TOKEN, "http://localhost" + PATH, Map.of("From", PHONE, "Body", body))));
     }
 
     private Answer unsubscribe(String token) {

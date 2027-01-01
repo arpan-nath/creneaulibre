@@ -53,7 +53,8 @@ class NotificationConfigTest {
                     .setConversionService(ApplicationConversionService.getSharedInstance()))
             .withConfiguration(AutoConfigurations.of(RestClientAutoConfiguration.class))
             .withUserConfiguration(NotificationConfig.class)
-            .withBean(InboundOptOuts.class, () -> mock(InboundOptOuts.class));
+            .withBean(InboundOptOuts.class, () -> mock(InboundOptOuts.class))
+            .withBean(OpsAlertService.class, () -> mock(OpsAlertService.class));
 
     private final ApplicationContextRunner application =
             bare.withInitializer(new ConfigDataApplicationContextInitializer());

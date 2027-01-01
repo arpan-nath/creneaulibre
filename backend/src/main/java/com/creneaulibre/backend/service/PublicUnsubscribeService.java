@@ -2,6 +2,7 @@ package com.creneaulibre.backend.service;
 
 import com.creneaulibre.backend.consent.InboundOptOuts;
 import com.creneaulibre.backend.consent.OptOutDeadline;
+import com.creneaulibre.backend.consent.OptOutNotRecordedException;
 import com.creneaulibre.backend.domain.WaitlistEntry;
 import com.creneaulibre.backend.dto.UnsubscribeResponse;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
@@ -56,7 +57,7 @@ public class PublicUnsubscribeService {
             throw e;
         } catch (RuntimeException e) {
             // Neither the token, the email nor the message of the exception, which could quote them.
-            log.error("{} {}", OpsAlertService.UNSUBSCRIBE_NOT_RECORDED, e.getClass().getSimpleName());
+            log.error("{} {}", OpsAlertService.UNSUBSCRIBE_NOT_RECORDED, OptOutNotRecordedException.typeOf(e));
             alerts.recordFailure(Channel.EMAIL, OpsAlertService.UNSUBSCRIBE_NOT_RECORDED);
             throw e;
         }

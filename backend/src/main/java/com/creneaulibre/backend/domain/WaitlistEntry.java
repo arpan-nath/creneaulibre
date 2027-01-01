@@ -64,8 +64,16 @@ public class WaitlistEntry {
     /** User of the clinic who attested that consent; null for the public form, and once the user is deleted. */
     private Long consentRecordedByUserId;
 
-    /** Date of the STOP. The consent is kept, but no longer has any effect. */
+    /** Date of the first STOP since the last START. The consent is kept, but no longer has any effect. */
     private Instant smsOptedOutAt;
+
+    /**
+     * When the last SMS opt-out was received, to the microsecond, and its id in the inbox: the order of the inbox, whose row
+     * is deleted. Null if unknown (previous version of the application). Only to be read if smsOptedOutAt is not null.
+     */
+    private Instant smsLastOptOutAt;
+
+    private Long smsLastOptOutId;
 
     /** The SMS opt-out is not attributed to this clinic, which only sees UNAVAILABLE. Never returned. */
     @Column(nullable = false)
@@ -171,6 +179,48 @@ public class WaitlistEntry {
         return !hidden;
     }
 
+    /**
+     * The same for a request of the inbox, which also becomes the last one, unless a later one is known. The date and the
+     * clinic of an earlier opt-out are kept. The row must be locked.
+     */
+    public boolean optOutSms(Instant receivedAt, long requestId, boolean hidden) {
+        boolean first = smsOptedOutAt == null;
+        boolean changed = optOutSms(receivedAt, hidden);
+        if (first || smsLastOptOutAt == null || isAfterLastSmsOptOut(receivedAt, requestId)) {
+            this.smsLastOptOutAt = receivedAt;
+            this.smsLastOptOutId = requestId;
+        }
+        return changed;
+    }
+
+    /** For a new entry, the opt-out of another one of the same phone number, with its dates. */
+    public void inheritSmsOptOut(Instant optedOutAt, Instant lastAt, Long lastId, boolean hidden) {
+        optOutSms(optedOutAt, hidden);
+        this.smsLastOptOutAt = lastAt;
+        this.smsLastOptOutId = lastId;
+    }
+
+    /**
+     * Whether a START received then can cancel the SMS opt-out: only if it came after the last one.
+     *
+     * <p>If only the second of the opt-out is known, the START must come in a later one. Within the same second, nobody
+     * knows which came last, and the opt-out stays: at worst the patient has to reply START again.
+     */
+    public boolean isSmsOptOutBefore(Instant receivedAt, long requestId) {
+        if (smsOptedOutAt == null) {
+            return true;
+        }
+        // smsOptedOutAt is later if the previous version of the application opted the entry out again.
+        return smsLastOptOutAt == null || smsOptedOutAt.isAfter(smsLastOptOutAt)
+                ? receivedAt.truncatedTo(ChronoUnit.SECONDS).isAfter(smsOptedOutAt)
+                : isAfterLastSmsOptOut(receivedAt, requestId);
+    }
+
+    private boolean isAfterLastSmsOptOut(Instant receivedAt, long requestId) {
+        int order = receivedAt.compareTo(smsLastOptOutAt);
+        return order > 0 || order == 0 && smsLastOptOutId != null && requestId > smsLastOptOutId;
+    }
+
     public boolean isSmsOptOutHidden() {
         return smsOptOutHidden;
     }
@@ -183,6 +233,8 @@ public class WaitlistEntry {
     public boolean clearSmsOptOut() {
         boolean optedOut = smsOptedOutAt != null;
         this.smsOptedOutAt = null;
+        this.smsLastOptOutAt = null;
+        this.smsLastOptOutId = null;
         this.smsOptOutHidden = false;
         return optedOut;
     }

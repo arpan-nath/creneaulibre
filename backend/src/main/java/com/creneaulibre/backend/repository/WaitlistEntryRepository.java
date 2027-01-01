@@ -2,6 +2,7 @@ package com.creneaulibre.backend.repository;
 
 import com.creneaulibre.backend.domain.WaitlistEntry;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -68,13 +69,14 @@ public interface WaitlistEntryRepository extends JpaRepository<WaitlistEntry, Lo
             """)
     List<IdentifiedContact> findOptedOutPhones(Collection<String> digits);
 
-    /** An entry that blocks an SMS, and whether its clinic may know why. */
-    record SmsOptOut(Long clinicId, String phone, boolean hidden) {
+    /** An entry that blocks an SMS, whether its clinic may know why, and since when (see WaitlistEntry). */
+    record SmsOptOut(Long clinicId, String phone, boolean hidden, Instant optedOutAt, Instant lastAt, Long lastId) {
     }
 
     @Query("""
             select new com.creneaulibre.backend.repository.WaitlistEntryRepository$SmsOptOut(
-                e.clinic.id, e.patientPhone, e.smsOptOutHidden)
+                e.clinic.id, e.patientPhone, e.smsOptOutHidden, e.smsOptedOutAt, e.smsLastOptOutAt,
+                e.smsLastOptOutId)
             from WaitlistEntry e
             where e.smsOptedOutAt is not null
                 and cast(function('regexp_replace', e.patientPhone, '[^0-9]', '') as string) in :digits

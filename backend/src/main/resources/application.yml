@@ -143,6 +143,9 @@ app:
     # time, by another task that runs every purge-interval.
     retention: ${OPT_OUT_INBOX_RETENTION:24h}
     purge-interval: ${OPT_OUT_INBOX_PURGE_INTERVAL:1h}
+    # OPT_OUT_INBOX_ALERT_AFTER: a request still not applied after this time is an ERROR OPT_OUT_DELAYED, and is in the
+    # alert below; again each time this long. It blocks the messages meanwhile.
+    alert-after: ${OPT_OUT_INBOX_ALERT_AFTER:5m}
   ops-alert:
     # OPS_ALERT_EMAIL_ENABLED: email to ADMIN_EMAILS, through Resend, when messages could not be delivered. Counts and
     # error codes only.

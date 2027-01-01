@@ -5,11 +5,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import com.creneaulibre.backend.IntegrationTest;
 import com.creneaulibre.backend.MutableClock;
@@ -19,6 +23,7 @@ import com.creneaulibre.backend.consent.InboundOptOut;
 import com.creneaulibre.backend.consent.InboundOptOut.Type;
 import com.creneaulibre.backend.consent.InboundOptOuts;
 import com.creneaulibre.backend.consent.OptOutDeadline;
+import com.creneaulibre.backend.consent.OptOutTimeoutException;
 import com.creneaulibre.backend.domain.ChannelConsentStatus;
 import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.ContactChannel;
@@ -40,6 +45,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -54,6 +60,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -280,6 +287,189 @@ class OptOutInboxTest {
         assertThat(audits("WAITLIST_SMS_OPTED_OUT") + audits("WAITLIST_SMS_OPTED_IN")).isZero();
     }
 
+    /**
+     * Its INSERT was tried again for a while: a later STOP was received, applied and deleted meanwhile. Nothing in the inbox
+     * says so any more, only the entries do.
+     */
+    @ParameterizedTest
+    @EnumSource(value = Type.class, names = {"STOP", "CARRIER_21610"})
+    void aStartReceivedBeforeTheLastOptOutDoesNotCancelIt(Type optOut, CapturedOutput output) {
+        receiveAt(NOW.plusSeconds(10), optOut);
+        job.applyDue();
+
+        receiveAt(NOW.plusSeconds(5), Type.START);
+        CLOCK.set(NOW.plusSeconds(20));
+        job.applyDue();
+
+        assertThat(rows()).isZero();
+        assertThat(status(marie, ContactChannel.SMS)).isNotEqualTo(ChannelConsentStatus.OK);
+        assertThat(send(marie).outcome()).isEqualTo(DeliveryResult.Outcome.REFUSED);
+        assertThat(SENT).isEmpty();
+        assertThat(audits("WAITLIST_SMS_OPTED_IN")).isZero();
+        assertThat(output.getOut().lines().filter(line -> line.contains("OPT_IN_IGNORED"))).singleElement().asString()
+                .contains("WARN");
+        assertThat(output).doesNotContain("SMS opt-in received", PHONE, "5550101");
+
+        // The patient can still change their mind.
+        receiveAt(NOW.plusSeconds(21), Type.START);
+        job.applyDue();
+        assertThat(send(marie)).isEqualTo(DeliveryResult.sent());
+    }
+
+    /** The entry keeps the date of the first STOP, which is the evidence: it is not the one to compare with. */
+    @Test
+    void aStartReceivedBetweenTwoStopsDoesNotCancelTheSecondOne() {
+        receiveAt(NOW, Type.STOP);
+        job.applyDue();
+        receiveAt(NOW.plusSeconds(10), Type.STOP);
+        job.applyDue();
+
+        receiveAt(NOW.plusSeconds(5), Type.START);
+        job.applyDue();
+
+        assertThat(status(marie, ContactChannel.SMS)).isNotEqualTo(ChannelConsentStatus.OK);
+        assertThat(entries.findById(marie.getId()).orElseThrow().getSmsOptedOutAt()).isEqualTo(NOW);
+    }
+
+    /** sms_opted_out_at is in seconds, but the order within a second is known. */
+    @Test
+    void theOrderWithinASecondIsKept() {
+        receiveAt(NOW.plusMillis(800), Type.STOP);
+        job.applyDue();
+
+        receiveAt(NOW.plusMillis(300), Type.START);
+        job.applyDue();
+        assertThat(status(marie, ContactChannel.SMS)).isNotEqualTo(ChannelConsentStatus.OK);
+
+        receiveAt(NOW.plusMillis(900), Type.START);
+        job.applyDue();
+        assertThat(status(marie, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.OK);
+    }
+
+    /** Written by the previous version, or by hand, in seconds: when nobody knows which one came last, the opt-out stays. */
+    @Test
+    void anOptOutKnownInSecondsOnlyNeedsALaterSecond() {
+        jdbc.update("UPDATE waitlist_entries SET sms_opted_out_at = ?", LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
+
+        receiveAt(NOW.plusMillis(999), Type.START);
+        job.applyDue();
+        assertThat(status(marie, ContactChannel.SMS)).isNotEqualTo(ChannelConsentStatus.OK);
+
+        receiveAt(NOW.plusSeconds(1), Type.START);
+        job.applyDue();
+        assertThat(status(marie, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.OK);
+    }
+
+    /** An entry created after the STOP gets its date, not its own: otherwise, this START would be ignored. */
+    @Test
+    void anEntryCreatedSinceHasTheDateOfTheStop() {
+        receiveAt(NOW, Type.STOP);
+        job.applyDue();
+        WaitlistEntry later = TestData.consentingEntry(slot.getClinic(), slot.getService(), "Marie", EMAIL, PHONE,
+                NotifyChannel.BOTH, NOW.plusSeconds(10));
+        optOuts.applyTo(later, NOW.plusSeconds(10));
+        entries.save(later);
+        assertThat(status(later, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.UNAVAILABLE);
+        assertThat(entries.findById(later.getId()).orElseThrow().getSmsOptedOutAt()).isEqualTo(NOW);
+
+        receiveAt(NOW.plusSeconds(5), Type.START);
+        job.applyDue();
+
+        assertThat(status(marie, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.OK);
+        assertThat(status(later, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.OK);
+    }
+
+    /** Nothing in the application cancels an unsubscription: there is no late one to compare with. */
+    @Test
+    void aStartNeverCancelsAnUnsubscription() {
+        inbox.recordUnsubscription(marie.getId(), clinicId(), EMAIL, OptOutDeadline.start());
+        receiveAt(NOW.plusSeconds(5), Type.START);
+
+        job.applyDue();
+
+        assertThat(rows()).isZero();
+        assertThat(status(marie, ContactChannel.EMAIL)).isEqualTo(ChannelConsentStatus.OPTED_OUT);
+        assertThat(Arrays.stream(Type.values()).filter(type -> type.channel() == ContactChannel.EMAIL))
+                .containsExactly(Type.UNSUBSCRIBE);
+    }
+
+    private void receiveAt(Instant instant, Type type) {
+        CLOCK.set(instant);
+        inbox.recordSms(type, PHONE, type == Type.CARRIER_21610 ? marie.getId() : null);
+    }
+
+    // Fairness between the contacts
+
+    /** More rows than a run reads, and none can be applied: the first one is claimed by an instance that stopped. */
+    @Test
+    void theRowsOfAContactThatIsClaimedDoNotHideTheOthers() {
+        WaitlistEntry other = entry(OTHER_PHONE);
+        inbox.recordSms(Type.STOP, PHONE, null);
+        long first = jdbc.queryForObject("SELECT MIN(id) FROM inbound_opt_outs", Long.class);
+        assertThat(inbox.claim(first, NOW, NOW.plusSeconds(30))).isPresent();
+        for (int i = 0; i < 250; i++) {
+            inbox.recordSms(Type.START, PHONE, null);
+        }
+        inbox.recordSms(Type.STOP, OTHER_PHONE, null);
+
+        job.applyDue();
+
+        assertThat(status(other, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.UNAVAILABLE);
+        assertThat(rows()).as("those of the claimed contact").isEqualTo(251);
+        verify(optOuts, times(1)).tryApply(any());
+    }
+
+    /** Each one waits for its entries, until the time of the run is over: the next run starts with the others. */
+    @Test
+    void theContactsThatTakeAllTheTimeOfARunDoNotHideTheOthers() {
+        OptOutTimeoutException busy = mock();
+        List<String> blocked = new ArrayList<>();
+        doAnswer(call -> {
+            InboundOptOut request = call.getArgument(0);
+            if (OTHER_PHONE.equals(request.contactKey())) {
+                return call.callRealMethod();
+            }
+            blocked.add(request.contactKey());
+            Thread.sleep(1_300);
+            throw busy;
+        }).when(optOuts).tryApply(any());
+        WaitlistEntry other = entry(OTHER_PHONE);
+        for (int i = 0; i < 6; i++) {
+            inbox.recordSms(Type.STOP, "+1514555030" + i, null);
+        }
+        inbox.recordSms(Type.STOP, OTHER_PHONE, null);
+
+        job.applyDue();
+        assertThat(status(other, ContactChannel.SMS)).as("the run was too short").isEqualTo(ChannelConsentStatus.OK);
+        job.applyDue();
+
+        assertThat(status(other, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.UNAVAILABLE);
+        assertThat(rows()).as("none is lost").isEqualTo(6);
+        assertThat(blocked).as("each one in turn").startsWith("+15145550300", "+15145550301", "+15145550302",
+                "+15145550303", "+15145550304", "+15145550305");
+    }
+
+    /** Neither the same email in another clinic, nor one that MySQL finds equal, belongs to the contact that waits. */
+    @Test
+    void onlyTheSameContactWaits() {
+        WaitlistEntry elsewhere = marieInAnotherClinic();
+        WaitlistEntry accent = entries.save(TestData.consentingEntry(slot.getClinic(), slot.getService(), "Marié",
+                "marié@example.com", OTHER_PHONE, NotifyChannel.BOTH, NOW));
+        inbox.recordUnsubscription(marie.getId(), clinicId(), EMAIL, OptOutDeadline.start());
+        long first = jdbc.queryForObject("SELECT MIN(id) FROM inbound_opt_outs", Long.class);
+        assertThat(inbox.claim(first, NOW, NOW.plusSeconds(30))).isPresent();
+        inbox.recordUnsubscription(marie.getId(), clinicId(), EMAIL, OptOutDeadline.start());
+        inbox.recordUnsubscription(accent.getId(), clinicId(), "marié@example.com", OptOutDeadline.start());
+        inbox.recordUnsubscription(elsewhere.getId(), elsewhere.getClinic().getId(), EMAIL, OptOutDeadline.start());
+
+        job.applyDue();
+
+        assertThat(status(marie, ContactChannel.EMAIL)).isEqualTo(ChannelConsentStatus.OK);
+        assertThat(status(accent, ContactChannel.EMAIL)).isEqualTo(ChannelConsentStatus.OPTED_OUT);
+        assertThat(status(elsewhere, ContactChannel.EMAIL)).isEqualTo(ChannelConsentStatus.OPTED_OUT);
+        assertThat(rows()).isEqualTo(2);
+    }
+
     /** Several instances, and contacts whose last request differs. */
     @RepeatedTest(5)
     void severalInstancesApplyEachRequestOnceAndInOrder() throws Exception {
@@ -370,6 +560,38 @@ class OptOutInboxTest {
 
         assertThat(rows()).isZero();
         assertThat(status(marie, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.UNAVAILABLE);
+    }
+
+    /**
+     * Whatever the reason, even without any failure, as here: a message is always being sent to the contact. Once per
+     * channel and per 5 minutes, and not at each run.
+     */
+    @Test
+    void aRequestThatWaitsForTooLongIsReported(CapturedOutput output) {
+        doReturn(OptionalInt.empty()).when(optOuts).tryApply(any());
+        inbox.recordSms(Type.STOP, PHONE, null);
+        inbox.recordSms(Type.STOP, OTHER_PHONE, null);
+
+        CLOCK.advance(Duration.ofMinutes(5));
+        job.applyDue();
+        verify(alerts, never()).recordFailure(any(), any());
+
+        CLOCK.advance(Duration.ofSeconds(1));
+        for (int i = 0; i < 3; i++) {
+            job.applyDue();
+        }
+        verify(alerts, times(1)).recordFailure(Channel.SMS, "OPT_OUT_DELAYED");
+        assertThat(output.getOut().lines().filter(line -> line.contains("OPT_OUT_DELAYED"))).singleElement().asString()
+                .contains("ERROR", "channel=SMS", "count=2");
+
+        // Another channel is not hidden by the first one.
+        inbox.recordUnsubscription(marie.getId(), clinicId(), EMAIL, OptOutDeadline.start());
+        CLOCK.advance(Duration.ofMinutes(5).plusSeconds(1));
+        job.applyDue();
+        verify(alerts, times(2)).recordFailure(Channel.SMS, "OPT_OUT_DELAYED");
+        verify(alerts, times(1)).recordFailure(Channel.EMAIL, "OPT_OUT_DELAYED");
+        verifyNoMoreInteractions(alerts);
+        assertThat(output).doesNotContain(PHONE, OTHER_PHONE, EMAIL, "555010");
     }
 
     /** A message is being sent to the contact: nothing is wrong, and the others go on. */

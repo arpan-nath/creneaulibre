@@ -111,6 +111,23 @@ class OpsAlertServiceTest {
                 .contains("EMAIL UNSUBSCRIBE_NOT_RECORDED: 1", "can still receive emails").doesNotContain("Twilio");
     }
 
+    /** Neither is a message: the administrator has to know what to do. */
+    @Test
+    void explainsAnOptOutThatWaitsAndOneOfTwilioThatWasNotRecorded() {
+        OpsAlertService alerts = alerts(true, ADMIN, "re_secret");
+        alerts.recordFailure(Channel.EMAIL, "OPT_OUT_DELAYED");
+        alerts.sendIfDue();
+        alerts.recordFailure(Channel.SMS, "CARRIER_OPT_OUT_NOT_RECORDED");
+        clock.advance(Duration.ofMinutes(15));
+        alerts.sendIfDue();
+
+        assertThat(received.getFirst().get("text").asText())
+                .contains("EMAIL OPT_OUT_DELAYED: 1", "already blocks the messages", "docs/DEPLOYMENT.md")
+                .doesNotContain("CARRIER_OPT_OUT_NOT_RECORDED");
+        assertThat(received.getLast().get("text").asText())
+                .contains("SMS CARRIER_OPT_OUT_NOT_RECORDED: 1", "21610").doesNotContain("OPT_OUT_DELAYED");
+    }
+
     /** One email each: nobody sees the addresses of the others. */
     @Test
     void neverShowsAnAdministratorToAnother() {
