@@ -81,7 +81,7 @@ class SlotCancelConcurrencyTest {
 
     private void addPatients(Slot slot) {
         for (int i = 0; i < PATIENTS; i++) {
-            entries.save(new WaitlistEntry(slot.getClinic(), slot.getService(), "Patient " + i,
+            entries.save(TestData.consentingEntry(slot.getClinic(), slot.getService(), "Patient " + i,
                     "patient@example.com", null, NotifyChannel.EMAIL, FixedClockConfig.NOW));
         }
     }

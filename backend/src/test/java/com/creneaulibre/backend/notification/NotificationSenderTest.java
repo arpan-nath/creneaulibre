@@ -2,7 +2,9 @@ package com.creneaulibre.backend.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.Mockito.mock;
 
+import com.creneaulibre.backend.consent.ContactOptOuts;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -37,7 +39,8 @@ class NotificationSenderTest {
 
     private static final OfferNotification NOTIFICATION = new OfferNotification(
             Channel.SMS, "+15145550199", "http://localhost:3000/claim/abc", "Marie", "Clinique Rosemont",
-            "Nettoyage dentaire", Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"));
+            "Nettoyage dentaire", Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"),
+            7L, null, null);
 
     private final List<String> received = new CopyOnWriteArrayList<>();
     private volatile int responseStatus = 204;
@@ -52,6 +55,7 @@ class NotificationSenderTest {
             .withConfiguration(AutoConfigurations.of(JacksonAutoConfiguration.class,
                     HttpMessageConvertersAutoConfiguration.class, RestClientAutoConfiguration.class))
             .withUserConfiguration(NotificationConfig.class)
+            .withBean(ContactOptOuts.class, () -> mock(ContactOptOuts.class))
             .withPropertyValues("spring.profiles.active=test", "app.notifications.connect-timeout=500ms",
                     "app.notifications.read-timeout=300ms");
 
@@ -102,7 +106,8 @@ class NotificationSenderTest {
                                  "claimUrl": "http://localhost:3000/claim/abc", "patientName": "Marie",
                                  "clinicName": "Clinique Rosemont", "serviceName": "Nettoyage dentaire",
                                  "startsAt": "2027-01-15T14:30:00Z",
-                                 "expiresAt": "2027-01-15T12:30:00Z"}
+                                 "expiresAt": "2027-01-15T12:30:00Z", "waitlistEntryId": 7,
+                                 "unsubscribeUrl": null, "oneClickUnsubscribeUrl": null}
                                 """));
             });
         });

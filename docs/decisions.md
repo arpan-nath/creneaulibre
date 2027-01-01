@@ -1,6 +1,6 @@
-# Decision log
+# Decision log — CréneauLibre
 
-One entry per choice settled by empirical research. Keep it short.
+Newest first. Each entry says what was decided and why. One entry per choice settled by empirical research. Keep it short.
 
 ## Template
 
@@ -16,6 +16,95 @@ One entry per choice settled by empirical research. Keep it short.
 ```
 
 ## Entries
+
+## 2026-12-31 — Production API URL and rollout of migration `V8`
+- With the `prod` profile, the application refuses to start unless `APP_API_PUBLIC_BASE_URL` is an `https://` URL. Falling back to the frontend would put a wrong one-click unsubscribe URL in the emails, and HTTP would expose the tokens. Outside production, the fallback and HTTP remain allowed.
+- The rollout of `V8` is described below and in `docs/DEPLOYMENT.md`.
+
+Planned merge order: **#16** (judgment skills and CI guards), then **#17** (consent and opt-out, migration `V8`), then **#15** (consent frontend).
+
+This procedure requires Arpan's approval. Nothing in it is executed by the pull request itself.
+
+1. **Rehearsal on a MySQL 8 copy with fictitious data.** Create a disposable MySQL 8.0 database, apply `V1`–`V7`, and add fictitious entries: public self-signups with `consent_given_at`, clinic-added entries without consent, `EMAIL`/`SMS`/`BOTH` channels, and earlier offers. Apply `V8__consent_and_opt_out.sql` with Flyway. Check that every entry has a unique, non-null `unsubscribe_token`; public entries kept their consent (`PATIENT_FORM`, `v1-legacy`); clinic-added entries have no consent until attested; `sms_dispatches` contains the earlier SMS offers of real clinics only.
+2. **Backup and notice to clinics.** Take a full MySQL snapshot or backup of production. Tell the clinics that patients they added earlier without recorded consent will not be notified until they attest that consent.
+3. **Deployment without overlapping instances.** Confirm that the production `APP_API_PUBLIC_BASE_URL` is an `https://` URL, because the new version refuses to start otherwise. Stop all old backend instances before starting the new one, so that no old instance runs during or after the migration: an old instance would write entries without the new consent data. Then start the new backend, which runs `V8` at startup.
+4. **Verification.** Check that `flyway_schema_history` has version `8` with `success = 1`, that `GET /api/health` returns `200`, and that the logs show no startup error. Run `SELECT COUNT(*) FROM waitlist_entries WHERE unsubscribe_token IS NULL;` (expected: `0`) and compare `SELECT COUNT(*), COUNT(DISTINCT unsubscribe_token) FROM waitlist_entries;` (both values must be equal). Check the waitlist statuses with fictitious or internal data, without sending real messages unless approved. Configure the Twilio inbound webhook only after approval.
+5. **Rollback.** MySQL DDL cannot be rolled back as a whole; do not drop columns while the service is running. Stop the new backend. If the service was not yet reopened and no new data was written, restore the snapshot from step 2 and deploy the previous backend. If new data was written, first save the current database: restoring the snapshot loses every change since then, including opt-outs, which must be reapplied before any message is sent. Prefer fixing forward in that case.
+
+## 2026-12-31 — Email unsubscribe per clinic, SMS `STOP` for all the clinics
+- **SMS**: all the clinics send from the same Twilio number. A `STOP` is addressed to that number and says nothing about a clinic, and Twilio blocks the number itself. It therefore applies to all the clinics, as does the error `21610`.
+- **Email**: each email names one clinic, and its link carries the token of an entry of that clinic. `POST /api/public/unsubscribe/{token}` only unsubscribes the patient from that clinic, for its current and future entries. A patient who leaves one clinic keeps the alerts of the others.
+- Each entry that changes gets an audit log without personal data nor actor, in its own clinic (for SMS, only the clinic to which the opt-out is attributed; see below): `WAITLIST_SMS_OPTED_OUT`, `WAITLIST_SMS_OPTED_IN`, `WAITLIST_SMS_CARRIER_OPT_OUT_21610` or `WAITLIST_EMAIL_UNSUBSCRIBED`.
+
+## 2026-12-31 — An SMS opt-out is not revealed to another clinic: `UNAVAILABLE`
+- The Twilio number is shared, so an incoming reply does not tell which clinic the patient answers. The opt-out is attributed deterministically:
+  - **`STOP`** (and the other opt-out keywords, and `OptOutType=STOP`): to the clinic that handed the most recent SMS to that number to a provider before the `STOP`. `ConsentGatedNotificationSender` records each such SMS in `sms_dispatches`, whose auto-increment id orders them even within the same second. V8 backfills earlier offers of real clinics to patients who chose SMS. Demo clinics never send SMS and are ignored.
+  - **`21610`**: to the clinic whose SMS Twilio refused.
+  - **No clinic can be determined**: every clinic sees `UNAVAILABLE`. This is the most protective choice for the patient: no clinic is told that the patient opted out, and no SMS is sent.
+  - A repeated `STOP` or `21610` while the number is already opted out keeps the original attribution.
+  - New entries in the attributed clinic inherit `OPTED_OUT`; new entries elsewhere inherit `UNAVAILABLE`.
+- Only the attributed clinic sees `OPTED_OUT` and receives audit events for the opt-out and for the later `START`. Every other clinic sees `UNAVAILABLE`, both for entries created after the opt-out and for entries that already existed, replacing the previous behavior (a misleading `OK` for new entries, and `OPTED_OUT` revealed to every clinic that already had the patient).
+- The response gives neither the reason, nor a clinic, nor a date. An SMS attestation for `UNAVAILABLE` returns `409 CHANNEL_UNAVAILABLE` with a neutral message.
+- `UNAVAILABLE` entries are left out of SMS offers and of `cancel-preview`, while a consented email can still be used. `ConsentGatedNotificationSender` also checks the phone number in all the clinics right before each message: after a `STOP`, no SMS is sent.
+- `START`/`UNSTOP`/`YES` clears the opt-out and restores the statuses in every clinic.
+- Remaining limit: the other clinics can see that SMS is unavailable for this number, which may suggest an opt-out, but not where or when it happened. If the entry of the last SMS has been deleted, the attribution of a later `STOP` can fall back to an earlier recorded SMS.
+
+## 2026-12-31 — `OptOutType` and more keywords for Twilio
+- With [Advanced Opt-Out](https://www.twilio.com/docs/messaging/tutorials/advanced-opt-out), Twilio adds `OptOutType` (`STOP`, `START` or `HELP`) to the webhook when it recognizes a keyword. It prevails over the text, so that customized keywords work and the application agrees with Twilio. `HELP` changes nothing.
+- Without it, the text is compared with our own list, which now includes `REVOKE` and `OPTOUT` (opt-out keywords of Twilio) and `YES` (opt-in).
+- Limit: on toll-free numbers, Twilio does not lift its own block for `YES`, only for `START` and `UNSTOP`. The next message then fails with `21610`, which records the opt-out again.
+
+## 2026-12-31 — SMS in GSM-7, texts in sync with the frontend
+- The guillemets `« »` around the name of the service were removed from the SMS. They are not in GSM 03.38, and a single such character switches the whole message to UCS-2: 70 characters per segment instead of 160, hence a higher cost. The emails keep them.
+- `Gsm7Test` checks the character table and the STOP notices; `NativeProvidersTest` checks the whole message with it. Names typed by a clinic are sent as is: a `ç` or an `ê` in one of them still switches the message to UCS-2.
+- `ConsentTexts` now holds all the messages sent to patients and the wording of the public form. `ConsentTextsSyncTest` compares the consent texts with `frontend/src/i18n/dictionaries.ts` and fails if they differ, since the stored version must refer to what the patient really read.
+
+## 2026-12-31 — Unsubscribe requests limited by token
+- `POST /api/public/unsubscribe/{token}` allows 20 requests per minute per token instead of per IP address. With the one-click of RFC 8058, mail providers send the requests of many patients from a few shared addresses, and a limit per address would lose legitimate ones.
+- The key is the SHA-256 of the token, so that the limiter keeps no secret and no long value in memory.
+- Consequence: trying many different tokens is not limited here. They are unguessable.
+
+## 2026-12-31 — One normalization and `400 INVALID_CONTACT`
+- `ContactNormalizer` is the only path for the contacts of patients: creation by the clinic, attestation, public form, comparison with the opt-outs, and sending. A contact that it cannot normalize could not be compared with the opt-outs, so it is refused with `400 INVALID_CONTACT`, and never used for sending if it is already stored.
+- North American numbers follow the NANP with or without `1` or `+1`: 10 digits, area code and exchange starting with 2 to 9. Before, any `+1` number of a valid E.164 length was accepted. The other countries need `+` and 8 to 15 digits.
+- A missing contact remains a `VALIDATION_ERROR`; only a contact that is present but invalid is an `INVALID_CONTACT`.
+
+## 2026-12-31 — Framework logs: a filter, not only levels
+
+- Question: how to keep the DEBUG and TRACE logs of the frameworks, which contain patient data, out of the technical logs?
+- Options: A / INFO level on the parent loggers. B / A, plus a Logback TurboFilter that denies these events.
+- Measurement: with `org.hibernate.orm.jdbc.bind` set to TRACE, A logs the bound SQL values; B logs nothing.
+- Choice: B (`FrameworkLogLevelFloorFilter`), and logs on the console only: the previous configuration also wrote them to `/tmp/spring.log`.
+- Why: a level is only a default, which a more specific logger bypasses. The filter runs before the level checks.
+- Limits: other packages, events at INFO and above, `spring.jpa.show-sql`, and a configuration replaced with `LOGGING_CONFIG` are not covered (`verify-creneaulibre`).
+- Proof: `FrameworkLogLevelFloorTest`; without the filter, 10 of its 14 cases fail, including the one that runs a real query.
+
+## 2026-12-31 — Backfill of the consent per channel (migration `V8`)
+- **Entries of the public form** (`consent_given_at` set) keep their consent, for the channels that the patient chose and whose contact is present: `consent_source = PATIENT_FORM`, `consent_text_version = v1-legacy`. These patients agreed to the wording that preceded the versioned texts, so they are not given the current version, `2026-12-31.v1`.
+- **Entries added by a clinic** (`consent_given_at` null) have no proof of consent. They become `NO_CONSENT` and are **no longer notified** until the clinic attests the consent (`POST .../waitlist/{entryId}/consent`). Under CASL, the sender must be able to prove the consent.
+- **Unsubscribe tokens** of existing rows must be unguessable. On MySQL, `UUID()` is derived from the time, and `REPLACE(UUID(), '-', '')` can give the same value to all the rows of an `UPDATE`. The migration therefore uses `RANDOM_BYTES(32)` on MySQL, in a version comment that H2 ignores; H2 uses `UUID()`, which is random there. New tokens come from `RandomTokens`.
+- `consent_given_at` is kept, as the date of the first consent whatever the channel.
+- `consent_source`, `consent_text_version` and `consent_recorded_by_user_id` describe the **last** consent recorded, except that an attestation by the clinic never replaces `PATIENT_FORM`, which is a better proof: the source, the text version and the existing dates are kept, and only a channel without consent gets a date. The audit log keeps each attestation and its author.
+
+## 2026-12-31 — One consent gate right before the providers
+- `ConsentGatedNotificationSender` is the only user of the providers (Twilio, Resend, webhook, log). It reads the consent again for each message, since the patient may opt out while the message is queued. When it cannot check, it does not send.
+- `OfferEligibility` applies the same rules earlier, so that patients who cannot be reached keep their turn. It also excludes SMS for `UNAVAILABLE` entries.
+- An opt-out is about a phone number or an email, not an entry: it applies whatever the spelling, including to entries created later, in all the clinics for SMS and in one clinic for emails (see above). Neither a clinic nor the public form can cancel it, since anyone can type the contact of somebody else.
+- Consequence: only a `START` reply cancels an SMS opt-out, and **nothing in the application cancels an email one**. For a patient who changes their mind, it takes a manual change in the database.
+- The opt-outs are stored on the waitlist entries. Deleting all the entries of a contact, for example with a clinic, also deletes its opt-out. Twilio keeps its own list for SMS.
+
+## 2026-12-31 — SMS opt-out with Twilio
+- The inbound webhook answers with an empty TwiML, `<Response></Response>`: Twilio already sends the confirmation, and advises against sending another one. See [Advanced Opt-Out](https://www.twilio.com/docs/messaging/tutorials/advanced-opt-out).
+- `ARRET` is not one of the default keywords of Twilio. The application honours it, but the patient only gets a confirmation if the keyword is added to Advanced Opt-Out, in French.
+- [Error 21610](https://www.twilio.com/docs/api/errors/21610) (unsubscribed recipient) records the opt-out, in case the webhook was missed. Only the direct response of the API is read. Twilio documents that this error can also be reported asynchronously, on the status of the message; that would need a status callback, which is not implemented.
+- The webhook is authenticated by its [signature](https://www.twilio.com/docs/usage/webhooks/webhooks-security), compared in constant time. Without `TWILIO_AUTH_TOKEN`, everything is refused.
+
+## 2026-12-31 — Unsubscribing from emails
+- Each email contains a link to a page of the frontend, and the `List-Unsubscribe` and `List-Unsubscribe-Post` headers of [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058), which let mail software unsubscribe in one click by calling the API directly.
+- `GET /api/public/unsubscribe/{token}` is read-only, because mail software and antivirus programs open links by themselves. Only the `POST` unsubscribes. It is idempotent and ignores its body.
+
+## 2026-12-31 — Versioned texts
+- `ConsentTexts` holds the texts about consent, in French and in English, with a version stored with each consent. The frontend displays its own copy, which `ConsentTextsSyncTest` compares with them: any change to these texts must be made on both sides, and must also change `ConsentTexts.CURRENT_VERSION`.
 
 ## 2026-12-31 — Software factory guardrails: judgment skills and CI guards
 
@@ -35,22 +124,12 @@ One entry per choice settled by empirical research. Keep it short.
   - 0 cross-clinic leaks: `CrossClinicIsolationGuardTest` (new), on every route discovered under `/api/clinics/{clinicId}`.
   - 0 patient data in technical logs: `NoPatientPiiInLogsGuardTest` (new). It found a real leak: `LogNotificationSender` logged the recipient and the claim link, in dev and test but also in production with `NOTIFICATION_ALLOW_LOG_FALLBACK=true`. It now logs the channel only.
   - Offer fairness: `Rule4OfferFairnessGuardTest` (new), `OfferWaveTest#aConcurrentClaimPreventsAnyWave`, `PublicOfferApiTest#theFirstClaimWinsAndTheOthersAreTold`.
+  - 0 messages without consent or after an opt-out: a known gap when this entry was written, enforced since Loop 1 (PR #17) by `ConsentNotificationGuardTest`, `TwilioWebhookApiTest`, `PublicUnsubscribeApiTest`, `ContactNormalizerTest` and `ConsentTextsSyncTest`.
 - Enforced today, in CI job `guards` (new): no disabled, skipped or focused test, and no build that skips the tests, by `scripts/check-no-disabled-tests.sh`. One documented exception: `backend/Dockerfile`.
 - Known gaps, not enforced:
-  - Loop 1: consent capture when a clinic adds a patient, STOP handling, email unsubscribe.
   - Loops 2–3: delivery status visible to the clinic, retries, failure alerts.
   - SMS delivered in < 30 seconds: latency not instrumented yet.
   - A message already queued when the slot is claimed can still leave: the slot is not checked again before sending. Not assigned to a loop.
   - `main` has no branch protection: GitHub does not block a merge when a CI job is red.
 - Side effect: the new tests add Spring contexts, whose idle connection pools exceeded the 151 connections of MySQL. The test profile now releases idle connections (peak of 28 instead of 152); the maximum per pool is unchanged.
 - Proof: `./scripts/check-no-disabled-tests.sh`; `cd backend && mvn -B test`: 1117 tests, 0 failures, 0 skipped, on H2 and on MySQL 8.4.6; `cd frontend && npm test`: 386 tests passed.
-
-## 2026-12-31 — Framework logs: a filter, not only levels
-
-- Question: how to keep the DEBUG and TRACE logs of the frameworks, which contain patient data, out of the technical logs?
-- Options: A / INFO level on the parent loggers. B / A, plus a Logback TurboFilter that denies these events.
-- Measurement: with `org.hibernate.orm.jdbc.bind` set to TRACE, A logs the bound SQL values; B logs nothing.
-- Choice: B (`FrameworkLogLevelFloorFilter`), and logs on the console only: the previous configuration also wrote them to `/tmp/spring.log`.
-- Why: a level is only a default, which a more specific logger bypasses. The filter runs before the level checks.
-- Limits: other packages, events at INFO and above, `spring.jpa.show-sql`, and a configuration replaced with `LOGGING_CONFIG` are not covered (`verify-creneaulibre`).
-- Proof: `FrameworkLogLevelFloorTest`; without the filter, 10 of its 14 cases fail, including the one that runs a real query.

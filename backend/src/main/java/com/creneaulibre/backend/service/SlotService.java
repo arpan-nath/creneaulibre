@@ -104,7 +104,7 @@ public class SlotService {
         Slot slot = slots.findByIdAndClinicId(slotId, clinicId).orElseThrow(() ->
                 ApiException.notFound("Créneau introuvable."));
         Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
-        return CancelPreviewResponse.from(slot, waves.getWaveSize(), eligibility.find(slot, now));
+        return eligibility.preview(slot, waves.getWaveSize(), now);
     }
 
     /**

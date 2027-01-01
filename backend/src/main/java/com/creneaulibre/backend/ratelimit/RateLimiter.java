@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.stereotype.Component;
 
 /**
- * Sliding window limiter: at most N accepted requests per rule and client address during any one-minute period.
+ * Sliding window limiter: at most N accepted requests per rule and client during any one-minute period.
  *
  * <p>Kept in memory, so each instance of the application counts separately and a restart resets the counters.
  */
@@ -19,7 +19,7 @@ public class RateLimiter {
 
     private static final long WINDOW_MILLIS = Duration.ofMinutes(1).toMillis();
 
-    private record Key(String rule, String address) {
+    private record Key(String rule, String client) {
     }
 
     private final Clock clock;
@@ -32,12 +32,15 @@ public class RateLimiter {
         this.lastCleanup = new AtomicLong(clock.millis());
     }
 
-    /** @return 0 if the request is accepted, otherwise the number of seconds (at least 1) to wait before retrying */
-    public long tryAcquire(String rule, String address, int limit) {
+    /**
+     * @param client short identifier of what the requests are counted by, such as an address
+     * @return 0 if the request is accepted, otherwise the number of seconds (at least 1) to wait before retrying
+     */
+    public long tryAcquire(String rule, String client, int limit) {
         long now = clock.millis();
-        forgetIdleAddresses(now);
+        forgetIdleClients(now);
         long[] waitMillis = {0};
-        accepted.compute(new Key(rule, address), (key, existing) -> {
+        accepted.compute(new Key(rule, client), (key, existing) -> {
             Deque<Long> times = existing == null ? new ArrayDeque<>() : existing;
             while (!times.isEmpty() && isOutsideWindow(times.peekFirst(), now)) {
                 times.removeFirst();
@@ -67,7 +70,7 @@ public class RateLimiter {
     }
 
     /** At most once per window, so that memory stays bounded by the traffic of the last two minutes. */
-    private void forgetIdleAddresses(long now) {
+    private void forgetIdleClients(long now) {
         long last = lastCleanup.get();
         if (isOutsideWindow(last, now) && lastCleanup.compareAndSet(last, now)) {
             accepted.keySet().forEach(key -> accepted.computeIfPresent(key, (k, times) ->

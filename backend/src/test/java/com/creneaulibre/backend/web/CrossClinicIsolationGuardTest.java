@@ -104,7 +104,8 @@ class CrossClinicIsolationGuardTest extends ApiTestSupport {
                 "PUT /api/clinics/{clinicId}/services/{serviceId}",
                 "POST /api/clinics/{clinicId}/slots/{slotId}/cancel",
                 "DELETE /api/clinics/{clinicId}/staff/{userId}",
-                "POST /api/clinics/{clinicId}/waitlist/{entryId}/cancel");
+                "POST /api/clinics/{clinicId}/waitlist/{entryId}/cancel",
+                "POST /api/clinics/{clinicId}/waitlist/{entryId}/consent");
         // SecurityConfig and this test both rely on the name of the variable.
         assertThat(patterns().filter(pattern -> pattern.startsWith(CLINICS)))
                 .allMatch(pattern -> CLINIC_ROUTE.matcher(pattern).matches());
@@ -205,6 +206,10 @@ class CrossClinicIsolationGuardTest extends ApiTestSupport {
         body.put("patientEmail", "paul@example.com");
         body.put("patientPhone", "+15145550123");
         body.put("notifyChannel", "BOTH");
+        body.put("smsConsentAttested", true);
+        body.put("emailConsentAttested", true);
+        body.put("channel", "EMAIL");
+        body.put("consentAttested", true);
         body.put("name", "Orthodontie");
         body.put("durationMinutes", 30);
         body.put("priceCents", 1000);
@@ -237,7 +242,12 @@ class CrossClinicIsolationGuardTest extends ApiTestSupport {
                 "SELECT id FROM users WHERE clinic_id = ? AND role = 'STAFF'", Long.class, owner.clinicId()));
         ids.put("invitationId", jdbc.queryForObject(
                 "SELECT id FROM staff_invitations WHERE token = ?", Long.class, invitation));
-        return new Victim(owner, ids, List.of(MARKER, invitation, offer.get("token").toString()));
+        List<String> secrets = new ArrayList<>(List.of(MARKER, invitation, offer.get("token").toString()));
+        // Whoever has one of them can unsubscribe the patient.
+        secrets.addAll(jdbc.queryForList(
+                "SELECT unsubscribe_token FROM waitlist_entries WHERE clinic_id = ?", String.class, owner.clinicId()));
+        assertThat(secrets).hasSize(5).doesNotContainNull();
+        return new Victim(owner, ids, secrets);
     }
 
     private long addSlot(Session clinic) throws Exception {
@@ -264,6 +274,10 @@ class CrossClinicIsolationGuardTest extends ApiTestSupport {
         }
         rows.put("slot_offers", jdbc.queryForList("""
                 SELECT o.* FROM slot_offers o JOIN slots s ON s.id = o.slot_id WHERE s.clinic_id = ? ORDER BY o.id
+                """, clinicId));
+        rows.put("sms_dispatches", jdbc.queryForList("""
+                SELECT d.* FROM sms_dispatches d JOIN waitlist_entries e ON e.id = d.waitlist_entry_id
+                WHERE e.clinic_id = ? ORDER BY d.id
                 """, clinicId));
         // As text: the drivers may return types that are only equal by reference.
         rows.replaceAll((table, found) -> found.toString());
