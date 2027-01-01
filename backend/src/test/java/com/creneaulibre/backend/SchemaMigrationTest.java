@@ -42,7 +42,7 @@ class SchemaMigrationTest {
         assertThat(flyway.info().applied())
                 .allSatisfy(migration -> assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS))
                 .extracting(migration -> migration.getVersion().getVersion()).containsExactly(
-                        "1", "2", "3", "4", "5", "6", "7", "8", "9");
+                        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
     }
 
     @Test
@@ -179,7 +179,7 @@ class SchemaMigrationTest {
         String url = "jdbc:h2:mem:migration-demo-sessions;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
                 + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
         JdbcTemplate fresh = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
-        assertThat(Flyway.configure().dataSource(url, "sa", "").load().migrate().migrationsExecuted).isEqualTo(9);
+        assertThat(Flyway.configure().dataSource(url, "sa", "").load().migrate().migrationsExecuted).isEqualTo(10);
         String insert = "INSERT INTO demo_session_daily (`day`) VALUES ('2026-12-30')";
 
         fresh.update(insert);
@@ -256,11 +256,18 @@ class SchemaMigrationTest {
                 Map.entry("next_attempt_at", "NO"),
                 Map.entry("claimed_until", "YES"),
                 Map.entry("last_error_code", "YES"),
+                Map.entry("provider_message_id", "YES"),
+                Map.entry("delivery_status", "YES"),
+                Map.entry("provider_accepted_at", "YES"),
+                Map.entry("delivered_at", "YES"),
+                Map.entry("delivery_error_code", "YES"),
                 Map.entry("created_at", "NO"),
                 Map.entry("updated_at", "NO")));
         assertThat(indexColumnsOf("notification_outbox"))
                 .containsEntry("idx_outbox_due", List.of("status", "next_attempt_at", "claimed_until"))
-                .containsValue(List.of("offer_id", "channel"));
+                .containsEntry("idx_outbox_sms_latency", List.of("channel", "delivery_status", "delivered_at"))
+                .containsValue(List.of("offer_id", "channel"))
+                .containsValue(List.of("provider_message_id"));
     }
 
     /**

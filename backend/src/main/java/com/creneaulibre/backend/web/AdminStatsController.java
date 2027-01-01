@@ -3,6 +3,7 @@ package com.creneaulibre.backend.web;
 import com.creneaulibre.backend.dto.AdminStatsResponse;
 import com.creneaulibre.backend.service.AdminStatsService;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -18,7 +19,7 @@ public class AdminStatsController {
     }
 
     @GetMapping("/stats")
-    public AdminStatsResponse stats() {
-        return stats.stats();
+    public AdminStatsResponse stats(@RequestParam(defaultValue = "7d") String window) {
+        return stats.stats(window);
     }
 }

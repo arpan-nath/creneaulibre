@@ -13,6 +13,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -47,7 +48,8 @@ class NotificationConfig {
     @Bean
     NotificationSender notificationSender(
             RestClient.Builder builder, Environment environment, NotificationProperties properties,
-            InboundOptOuts optOuts, OpsAlertService alerts) {
+            InboundOptOuts optOuts, OpsAlertService alerts,
+            @Value("${app.api-public-base-url:}") String apiBaseUrl) {
         boolean devOrTest = Arrays.stream(environment.getActiveProfiles())
                 .anyMatch(profile -> profile.equals("dev") || profile.equals("test"));
         Supplier<RestClient> client = () ->
@@ -66,9 +68,11 @@ class NotificationConfig {
         NotificationSender sms = fallback;
         Twilio twilio = properties.twilio();
         if (!twilio.isAbsent() && isComplete("Twilio", twilio.missingVariables(), devOrTest)) {
+            String cleanBase = apiBaseUrl == null ? "" : apiBaseUrl.strip().replaceAll("/+$", "");
+            String statusCallback = cleanBase.isEmpty() ? "" : cleanBase + "/api/webhooks/twilio/status";
             sms = new TwilioSmsNotificationSender(
-                    client.get(), parseUrl("TWILIO_BASE_URL", twilio.baseUrl(), devOrTest), twilio, optOuts,
-                    alerts);
+                    client.get(), parseUrl("TWILIO_BASE_URL", twilio.baseUrl(), devOrTest), twilio, statusCallback,
+                    optOuts, alerts);
         }
         NotificationSender email = fallback;
         Resend resend = properties.resend();

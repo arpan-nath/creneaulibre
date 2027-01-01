@@ -308,4 +308,49 @@ class CrossClinicIsolationGuardTest extends ApiTestSupport {
         return route + " answered " + response.getStatus() + " "
                 + response.getContentAsString(StandardCharsets.UTF_8);
     }
+
+    /**
+     * Rule 3 for GET /api/slots/{slotId}/deliveries, which is not under /api/clinics/{clinicId}:
+     * another clinic's slot and an unknown slot must return the exact same 404 status and body.
+     */
+    @Test
+    void slotDeliveriesIsolatesClinicsWithIdentical404() throws Exception {
+        Victim victim = victim();
+        Session owner = register("Clinique Rosemont", "admin@rosemont.ca");
+        Session staff = addStaff(owner, "reception@rosemont.ca");
+        Map<String, Object> before = dataOf(victim);
+        long victimSlotId = ((Number) victim.ids().get("slotId")).longValue();
+        Route route = new Route(HttpMethod.GET, "/api/slots/{slotId}/deliveries");
+
+        for (Session attacker : List.of(owner, staff)) {
+            MockHttpServletResponse foreign = mockMvc.perform(
+                            request(HttpMethod.GET, "/api/slots/" + victimSlotId + "/deliveries")
+                                    .header("Authorization", "Bearer " + attacker.token()))
+                    .andReturn().getResponse();
+            MockHttpServletResponse unknown = mockMvc.perform(
+                            request(HttpMethod.GET, "/api/slots/999999999/deliveries")
+                                    .header("Authorization", "Bearer " + attacker.token()))
+                    .andReturn().getResponse();
+
+            assertThat(foreign.getStatus()).isEqualTo(404);
+            assertThat(unknown.getStatus()).isEqualTo(404);
+            assertThat(foreign.getContentAsString(StandardCharsets.UTF_8))
+                    .isEqualTo(unknown.getContentAsString(StandardCharsets.UTF_8));
+            assertNothingRevealed(route, foreign, victim);
+
+            MockHttpServletResponse head = mockMvc.perform(
+                            request(HttpMethod.HEAD, "/api/slots/" + victimSlotId + "/deliveries")
+                                    .header("Authorization", "Bearer " + attacker.token()))
+                    .andReturn().getResponse();
+            assertThat(head.getStatus()).isEqualTo(404);
+        }
+
+        // Control: the victim itself gets 200 on its own slot.
+        MockHttpServletResponse own = mockMvc.perform(
+                        request(HttpMethod.GET, "/api/slots/" + victimSlotId + "/deliveries")
+                                .header("Authorization", "Bearer " + victim.owner().token()))
+                .andReturn().getResponse();
+        assertThat(own.getStatus()).isEqualTo(200);
+        assertThat(dataOf(victim)).isEqualTo(before);
+    }
 }

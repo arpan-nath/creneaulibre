@@ -104,6 +104,37 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
   - Lists generated offers for a clinic-owned slot (ordered by ascending `id`), with ready-to-share `claimUrl`.
   - `200 OK` -> `SlotOfferDto[]`
   - `403 FORBIDDEN` on foreign `{clinicId}`; `404 NOT_FOUND` if `{slotId}` does not exist or belongs to another clinic.
+- `GET /api/slots/{slotId}/deliveries` (protected, `OWNER` & `STAFF`)
+  - Lists outbound notification delivery statuses for a slot belonging to the caller's clinic (resolved from the JWT).
+  - `404 NOT_FOUND` if `{slotId}` does not exist or belongs to another clinic (Rule 3).
+  - `200 OK` ->
+```json
+{
+  "summary": { "pending": 1, "sent": 2, "delivered": 1, "failed": 1 },
+  "items": [
+    {
+      "id": 42,
+      "channel": "SMS",
+      "recipient": { "displayName": "Alice Martin", "maskedContact": "•••-•••-1234" },
+      "status": "DELIVERED",
+      "updatedAt": "2027-01-15T12:00:05Z"
+    },
+    {
+      "id": 43,
+      "channel": "SMS",
+      "recipient": { "displayName": "Bruno Gagnon", "maskedContact": "•••-•••-2345" },
+      "status": "FAILED",
+      "updatedAt": "2027-01-15T12:00:06Z",
+      "errorCode": "30003"
+    }
+  ]
+}
+```
+  - Status mapping: queued or retrying -> `PENDING`; `ACCEPTED` or `SENT` -> `SENT`; `DELIVERED` -> `DELIVERED`; `UNDELIVERED` or `FAILED` -> `FAILED`; cancelled -> `CANCELLED`.
+  - Email stays at `SENT` once accepted by Resend (Resend webhooks are out of scope).
+  - `maskedContact` is `•••-•••-1234` for a phone number and `a•••@domain` for an email. `errorCode` is omitted unless `status` is `FAILED`.
+  - Returns the complete list of items for the slot (no pagination). `id` is the stable, unique numeric outbox row identifier.
+  - Worst-case time a row can remain `PENDING` with retries (from `application.yml` defaults): **10 min 58 s** (658 s) under max +25% exponential jitter + poll + HTTP timeouts, or **21 min 35 s** (1295 s) with `Retry-After: 5m` on all 4 retries (always capped by the 30-min offer deadline; see `docs/decisions.md`).
 
 ## 5. Waitlist (protected, `OWNER` & `STAFF`)
 `WaitlistEntryDto`:
@@ -319,6 +350,10 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
 - `plan`: `TRIAL`, `SOLO` or `CLINIC`. `subscriptionStatus`: `TRIALING`, `ACTIVE`, `PAST_DUE` or `CANCELED`.
 - `offersSent`: all the offers of the clinic, whatever their status. `offersClaimed`: those with the `CLAIMED` status.
 - `lastActivityAt`: latest of the creation of the clinic, the creation or update of a slot, the creation of a waitlist entry, the sending or claim of an offer, and the audit log. Never `null`.
+- `smsLatency` (optional query param `?window=7d|30d`, default `7d`; invalid value -> `400 INVALID_PARAMETER`):
+  - `{ "window": "7d", "count": 20, "p50Ms": 11000, "p95Ms": 20900, "under30sPct": 95.0, "queueP50Ms": 1000, "queueP95Ms": 1900, "carrierP50Ms": 10000, "carrierP95Ms": 19000 }`
+  - Measured on delivered SMS rows (`channel = 'SMS'`, `delivery_status = 'DELIVERED'`) from outbox `created_at` to `delivered_at`, split into queue time (`created_at -> provider_accepted_at`) and carrier time (`provider_accepted_at -> delivered_at`).
+  - Uses deterministic nearest-rank percentiles (`ceil((p / 100) * n) - 1` on sorted samples). Target: 95% under 30 seconds (`<= 30000 ms`). All percentile/percentage fields are `null` when `count == 0`. Aggregates only; never per patient.
 - **No personal data**: the response never contains the name, email, phone or offer token of a patient, nor the email of a user.
 
 ## 15. Twilio Inbound SMS Webhook (unauthenticated, signed by Twilio)
@@ -334,3 +369,12 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
   - `200 OK`, `Content-Type: text/xml;charset=UTF-8`, `<Response></Response>`. The choice is recorded, without waiting for the messages being sent: no SMS leaves after the answer to a `STOP`. `smsStatus` and the audit log follow about a second later, and so does the effect of `START`. Twilio itself replies to the keywords that it knows. `ARRET` must be added to its Advanced Opt-Out for the patient to get a confirmation; the opt-out is recorded anyway.
   - `503 SERVICE_BUSY`, after 13 seconds at most (Twilio waits for 15), if the opt-out or the opt-in could not be recorded, because the database was too busy or refused it. Twilio does not repeat the request by default: for an opt-out, the backend logs `STOP_NOT_RECORDED` and alerts the administrators.
 - When the Twilio API directly refuses a message with the error `21610` (the recipient opted out), the opt-out is recorded in the same way, with the audit action `WAITLIST_SMS_CARRIER_OPT_OUT_21610`.
+
+## 16. Twilio Delivery Status Webhook (unauthenticated, signed by Twilio)
+- `POST /api/webhooks/twilio/status` (`application/x-www-form-urlencoded`)
+  - **Configuration**: `StatusCallback` (`${APP_API_PUBLIC_BASE_URL}/api/webhooks/twilio/status`) is set per message on every outbound Twilio SMS request; **no Twilio Console configuration change is needed**.
+  - `X-Twilio-Signature` is verified with `TWILIO_AUTH_TOKEN` using the same verifier as `/api/webhooks/twilio/sms` (against `APP_API_PUBLIC_BASE_URL + path` when proxied, or the request URL directly). Missing or invalid signature -> `403 INVALID_SIGNATURE`.
+  - **Idempotent and monotonic**: `ACCEPTED -> SENT -> (DELIVERED | UNDELIVERED | FAILED)`. Out-of-order callbacks never downgrade a higher/terminal status (e.g. a late `sent` never overwrites `DELIVERED`), and duplicates are no-ops.
+  - Unknown `MessageSid` -> `200 OK` with no PII logged.
+  - Busy database / pool timeout -> `503 SERVICE_BUSY` with `Retry-After: 2` so Twilio retries.
+  - `UNDELIVERED` or `FAILED` records the sanitized numeric `ErrorCode` (never the message body or phone number) and feeds the grouped `NOTIFICATION_DELIVERY_FAILED` ops alert once per transition.

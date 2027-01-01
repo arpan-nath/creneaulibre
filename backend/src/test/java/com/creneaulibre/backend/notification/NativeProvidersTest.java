@@ -338,6 +338,43 @@ class NativeProvidersTest {
         sender.send(notification(Channel.EMAIL));
     }
 
+    @Test
+    void twilioIncludesStatusCallbackAndCapturesSid(CapturedOutput output) {
+        responseStatus = 201;
+        responseBody = "{\"sid\": \"SM0123456789abcdef0123456789abcdef\", \"status\": \"queued\"}";
+        runner.withPropertyValues(TWILIO)
+                .withPropertyValues(
+                        "app.notifications.twilio.base-url=" + baseUrl,
+                        "app.api-public-base-url=https://api.creneaulibre.ca/")
+                .run(context -> {
+                    NotificationSender sender = context.getBean(NotificationSender.class);
+                    DeliveryResult result = sender.send(notification(Channel.SMS));
+                    assertThat(result.outcome()).isEqualTo(DeliveryResult.Outcome.SENT);
+                    assertThat(result.providerMessageId()).isEqualTo("SM0123456789abcdef0123456789abcdef");
+                });
+
+        assertThat(received).hasSize(1);
+        Map<String, String> params = form(received.getFirst().body());
+        assertThat(params).containsEntry("StatusCallback", "https://api.creneaulibre.ca/api/webhooks/twilio/status");
+        assertNothingLeaked(output);
+    }
+
+    @Test
+    void twilioIgnoresUnsafeSidValueIn2xxResponse(CapturedOutput output) {
+        responseStatus = 201;
+        responseBody = "{\"sid\": \"Marie Gagnon +15145550199\"}";
+        runner.withPropertyValues(TWILIO)
+                .withPropertyValues(
+                        "app.notifications.twilio.base-url=" + baseUrl,
+                        "app.api-public-base-url=https://api.creneaulibre.ca")
+                .run(context -> {
+                    DeliveryResult result = context.getBean(NotificationSender.class).send(notification(Channel.SMS));
+                    assertThat(result.outcome()).isEqualTo(DeliveryResult.Outcome.SENT);
+                    assertThat(result.providerMessageId()).isNull();
+                });
+        assertNothingLeaked(output);
+    }
+
     private static OfferNotification notification(Channel channel) {
         return notification(channel, "Clinique Rosemont", "Nettoyage & détartrage");
     }

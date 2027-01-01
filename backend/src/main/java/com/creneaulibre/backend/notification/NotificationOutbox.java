@@ -40,6 +40,11 @@ public class NotificationOutbox {
             Instant createdAt, Instant until) {
     }
 
+    /** Result of applying a provider delivery status callback to an outbox row. */
+    public record StatusUpdate(boolean applied, long outboxId, long offerId, long clinicId) {
+        static final StatusUpdate NOT_APPLIED = new StatusUpdate(false, 0, 0, 0);
+    }
+
     private final JdbcTemplate jdbc;
     private final TransactionTemplate newTransaction;
 
@@ -116,7 +121,69 @@ public class NotificationOutbox {
     }
 
     boolean sent(Claim claim, int attempts, Instant now) {
-        return update(claim, "SENT", attempts, now, null, null, now);
+        return sent(claim, attempts, null, now);
+    }
+
+    boolean sent(Claim claim, int attempts, String providerMessageId, Instant now) {
+        return newTransaction.execute(transaction -> jdbc.update("""
+                UPDATE notification_outbox
+                SET status = 'SENT', attempt_count = ?, next_attempt_at = ?, claimed_until = NULL,
+                    last_error_code = NULL, provider_message_id = ?, delivery_status = 'ACCEPTED',
+                    provider_accepted_at = ?, updated_at = ?
+                WHERE id = ? AND status = 'PENDING' AND claimed_until = ?""",
+                attempts, column(now), providerMessageId, columnMicros(now), column(now),
+                claim.id(), column(claim.until()))) == 1;
+    }
+
+    /**
+     * Applies a provider delivery status callback atomically and monotonically:
+     * {@code NULL -> ACCEPTED -> SENT -> (DELIVERED | UNDELIVERED | FAILED)}.
+     * Unknown SIDs, duplicates, and out-of-order downgrades change nothing and return {@link StatusUpdate#NOT_APPLIED}.
+     */
+    public StatusUpdate recordDeliveryStatus(
+            String providerMessageId, DeliveryStatus nextStatus, String errorCode, Instant now) {
+        if (providerMessageId == null || providerMessageId.isBlank() || nextStatus == null) {
+            return StatusUpdate.NOT_APPLIED;
+        }
+        LocalDateTime atSeconds = column(now);
+        LocalDateTime atMicros = columnMicros(now);
+        return newTransaction.execute(transaction -> {
+            int updated = switch (nextStatus) {
+                case ACCEPTED -> jdbc.update("""
+                        UPDATE notification_outbox
+                        SET delivery_status = 'ACCEPTED',
+                            provider_accepted_at = COALESCE(provider_accepted_at, ?),
+                            updated_at = ?
+                        WHERE provider_message_id = ? AND delivery_status IS NULL""",
+                        atMicros, atSeconds, providerMessageId);
+                case SENT -> jdbc.update("""
+                        UPDATE notification_outbox
+                        SET delivery_status = 'SENT', updated_at = ?
+                        WHERE provider_message_id = ?
+                          AND (delivery_status IS NULL OR delivery_status = 'ACCEPTED')""",
+                        atSeconds, providerMessageId);
+                case DELIVERED -> jdbc.update("""
+                        UPDATE notification_outbox
+                        SET delivery_status = 'DELIVERED', delivered_at = ?, updated_at = ?
+                        WHERE provider_message_id = ?
+                          AND (delivery_status IS NULL OR delivery_status IN ('ACCEPTED', 'SENT'))""",
+                        atMicros, atSeconds, providerMessageId);
+                case UNDELIVERED, FAILED -> jdbc.update("""
+                        UPDATE notification_outbox
+                        SET delivery_status = ?, delivery_error_code = ?, updated_at = ?
+                        WHERE provider_message_id = ?
+                          AND (delivery_status IS NULL OR delivery_status IN ('ACCEPTED', 'SENT'))""",
+                        nextStatus.name(), errorCode, atSeconds, providerMessageId);
+            };
+            if (updated != 1) {
+                return StatusUpdate.NOT_APPLIED;
+            }
+            return jdbc.queryForObject("""
+                    SELECT id, offer_id, clinic_id FROM notification_outbox WHERE provider_message_id = ?""",
+                    (rs, row) -> new StatusUpdate(true, rs.getLong("id"), rs.getLong("offer_id"),
+                            rs.getLong("clinic_id")),
+                    providerMessageId);
+        });
     }
 
     boolean failed(Claim claim, int attempts, String errorCode, Instant now) {
@@ -140,5 +207,9 @@ public class NotificationOutbox {
 
     private static LocalDateTime column(Instant instant) {
         return LocalDateTime.ofInstant(instant.truncatedTo(ChronoUnit.SECONDS), ZoneOffset.UTC);
+    }
+
+    private static LocalDateTime columnMicros(Instant instant) {
+        return LocalDateTime.ofInstant(instant.truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
     }
 }

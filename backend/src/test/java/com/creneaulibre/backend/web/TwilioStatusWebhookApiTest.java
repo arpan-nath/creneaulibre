@@ -1,0 +1,281 @@
+package com.creneaulibre.backend.web;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.creneaulibre.backend.notification.DeliveryResult;
+import com.creneaulibre.backend.notification.NotificationOutbox;
+import com.creneaulibre.backend.notification.NotificationSender;
+import com.creneaulibre.backend.notification.OfferNotification.Channel;
+import com.creneaulibre.backend.notification.OpsAlertService;
+import com.creneaulibre.backend.notification.TwilioSignatures;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+@ExtendWith(OutputCaptureExtension.class)
+@TestPropertySource(properties = {
+        "app.notifications.twilio.auth-token=" + TwilioStatusWebhookApiTest.TOKEN,
+        "app.notifications.twilio.webhook-url=https://api.example.test/api/webhooks/twilio/sms",
+        "app.api-public-base-url=https://api.example.test"
+})
+class TwilioStatusWebhookApiTest extends ApiTestSupport {
+
+    static final String TOKEN = "twilio-status-secret";
+    private static final String PATH = "/api/webhooks/twilio/status";
+    private static final String SID = "SM11112222333344445555666677778888";
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @MockitoSpyBean
+    private OpsAlertService alerts;
+
+    @MockitoSpyBean
+    private NotificationOutbox outbox;
+
+    @MockitoSpyBean
+    private NotificationSender notificationSender;
+
+    private long outboxId;
+
+    @BeforeEach
+    void setupOutboxRow() throws Exception {
+        reset(alerts, outbox, notificationSender);
+        Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+        addSmsPatient(clinic, "Alice Martin", "+15145550199");
+        long slotId = bookedSlot(clinic);
+        doReturn(DeliveryResult.sent(SID)).when(notificationSender).send(any(), any());
+        postAs(clinic.token(), clinic.path("/slots/" + slotId + "/cancel"), null)
+                .andExpect(status().isOk());
+        long deadline = System.currentTimeMillis() + 5_000;
+        Long found = null;
+        while (found == null && System.currentTimeMillis() < deadline) {
+            List<Long> ids = jdbc.queryForList(
+                    "SELECT id FROM notification_outbox WHERE provider_message_id = ?", Long.class, SID);
+            if (!ids.isEmpty()) {
+                found = ids.getFirst();
+            } else {
+                Thread.sleep(20);
+            }
+        }
+        assertThat(found).as("outbox row with provider_message_id=%s", SID).isNotNull();
+        outboxId = found;
+    }
+
+    @AfterEach
+    void tearDown() {
+        reset(alerts, outbox, notificationSender);
+    }
+
+    @Test
+    void rejectsMissingOrInvalidSignatureWith403() throws Exception {
+        mockMvc.perform(unsigned(Map.of("MessageSid", SID, "MessageStatus", "delivered")))
+                .andExpect(error(403, "INVALID_SIGNATURE"));
+
+        mockMvc.perform(unsigned(Map.of("MessageSid", SID, "MessageStatus", "delivered"))
+                        .header("X-Twilio-Signature", "invalid-signature"))
+                .andExpect(error(403, "INVALID_SIGNATURE"));
+
+        assertThat(deliveryStatus()).isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    void verifiesProxiedRequestAgainstApiPublicBaseUrlNotSmsWebhookUrl() throws Exception {
+        Map<String, String> params = Map.of("MessageSid", SID, "MessageStatus", "delivered");
+        String signature = TwilioSignatures.sign(TOKEN, "https://api.example.test" + PATH, params);
+
+        mockMvc.perform(unsigned(params)
+                        .header("X-Forwarded-Proto", "https")
+                        .header("X-Twilio-Signature", signature))
+                .andExpect(status().isOk());
+
+        assertThat(deliveryStatus()).isEqualTo("DELIVERED");
+    }
+
+    @Test
+    void advancesMonotonicallyAndIgnoresOutOfOrderAndDuplicateCallbacks() throws Exception {
+        // Out-of-order: DELIVERED arrives directly after ACCEPTED (skipping SENT)
+        callback(Map.of("MessageSid", SID, "MessageStatus", "delivered"))
+                .andExpect(status().isOk());
+        assertThat(deliveryStatus()).isEqualTo("DELIVERED");
+        LocalDateTime firstDeliveredAt = deliveredAt();
+        assertThat(firstDeliveredAt).isNotNull();
+
+        // Late "sent" callback must NOT downgrade DELIVERED
+        callback(Map.of("MessageSid", SID, "MessageStatus", "sent"))
+                .andExpect(status().isOk());
+        assertThat(deliveryStatus()).isEqualTo("DELIVERED");
+        assertThat(deliveredAt()).isEqualTo(firstDeliveredAt);
+
+        // Late "queued" / "accepted" must NOT downgrade DELIVERED
+        callback(Map.of("MessageSid", SID, "MessageStatus", "queued"))
+                .andExpect(status().isOk());
+        assertThat(deliveryStatus()).isEqualTo("DELIVERED");
+
+        // Late "failed" / "undelivered" must NOT downgrade DELIVERED nor alert
+        callback(Map.of("MessageSid", SID, "MessageStatus", "undelivered", "ErrorCode", "30003"))
+                .andExpect(status().isOk());
+        assertThat(deliveryStatus()).isEqualTo("DELIVERED");
+        assertThat(deliveryErrorCode()).isNull();
+        verifyNoInteractions(alerts);
+
+        // Duplicate DELIVERED is a no-op
+        callback(Map.of("MessageSid", SID, "MessageStatus", "delivered"))
+                .andExpect(status().isOk());
+        assertThat(deliveryStatus()).isEqualTo("DELIVERED");
+        assertThat(deliveredAt()).isEqualTo(firstDeliveredAt);
+    }
+
+    @Test
+    void normalOrderAcceptedToSentToDelivered() throws Exception {
+        assertThat(deliveryStatus()).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForObject(
+                "SELECT provider_accepted_at FROM notification_outbox WHERE id = ?", Timestamp.class, outboxId))
+                .isNotNull();
+
+        callback(Map.of("MessageSid", SID, "MessageStatus", "sent"))
+                .andExpect(status().isOk());
+        assertThat(deliveryStatus()).isEqualTo("SENT");
+        assertThat(deliveredAt()).isNull();
+
+        callback(Map.of("MessageSid", SID, "MessageStatus", "delivered"))
+                .andExpect(status().isOk());
+        assertThat(deliveryStatus()).isEqualTo("DELIVERED");
+        assertThat(deliveredAt()).isNotNull();
+    }
+
+    @Test
+    void undeliveredAndFailedRecordErrorCodeAndAlertOnce(CapturedOutput output) throws Exception {
+        callback(Map.of(
+                "MessageSid", SID,
+                "MessageStatus", "undelivered",
+                "ErrorCode", "30003",
+                "To", "+15145550199",
+                "Body", "Secret patient message"))
+                .andExpect(status().isOk());
+
+        assertThat(deliveryStatus()).isEqualTo("UNDELIVERED");
+        assertThat(deliveryErrorCode()).isEqualTo("30003");
+        verify(alerts, times(1)).recordFailure(Channel.SMS, "TWILIO_30003");
+        assertThat(output).contains("NOTIFICATION_DELIVERY_FAILED")
+                .doesNotContain("+15145550199", "5550199", "Secret patient message");
+
+        // Duplicate UNDELIVERED must NOT alert a second time
+        callback(Map.of("MessageSid", SID, "MessageStatus", "undelivered", "ErrorCode", "30003"))
+                .andExpect(status().isOk());
+        verify(alerts, times(1)).recordFailure(Channel.SMS, "TWILIO_30003");
+
+        // Late SENT must NOT downgrade UNDELIVERED
+        callback(Map.of("MessageSid", SID, "MessageStatus", "sent"))
+                .andExpect(status().isOk());
+        assertThat(deliveryStatus()).isEqualTo("UNDELIVERED");
+    }
+
+    @Test
+    void unknownSidReturns200WithNoPiiLogged(CapturedOutput output) throws Exception {
+        callback(Map.of(
+                "MessageSid", "SM99999999999999999999999999999999",
+                "MessageStatus", "delivered",
+                "To", "+15145550199",
+                "From", "+15005550006"))
+                .andExpect(status().isOk());
+
+        assertThat(output).doesNotContain("+15145550199", "5550199", "SM99999999999999999999999999999999");
+        verifyNoInteractions(alerts);
+    }
+
+    @Test
+    void busyDatabaseReturns503ServiceBusyWithRetryAfter() throws Exception {
+        doThrow(new DataAccessResourceFailureException("Pool exhausted"))
+                .when(outbox).recordDeliveryStatus(any(), any(), any(), any());
+
+        callback(Map.of("MessageSid", SID, "MessageStatus", "delivered"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Retry-After", "2"))
+                .andExpect(jsonPath("$.code").value("SERVICE_BUSY"));
+    }
+
+    @Test
+    void phoneNumberInErrorCodeIsRejectedAndNotStored() throws Exception {
+        callback(Map.of("MessageSid", SID, "MessageStatus", "failed", "ErrorCode", "5145550199"))
+                .andExpect(status().isOk());
+
+        assertThat(deliveryStatus()).isEqualTo("FAILED");
+        assertThat(deliveryErrorCode()).isNull();
+        verify(alerts, times(1)).recordFailure(Channel.SMS, "TWILIO_FAILED");
+    }
+
+    private ResultActions callback(Map<String, String> params) throws Exception {
+        String signature = TwilioSignatures.sign(TOKEN, "http://localhost" + PATH, params);
+        return mockMvc.perform(unsigned(params).header("X-Twilio-Signature", signature));
+    }
+
+    private static MockHttpServletRequestBuilder unsigned(Map<String, String> params) {
+        MockHttpServletRequestBuilder builder = post(PATH).contentType(MediaType.APPLICATION_FORM_URLENCODED);
+        params.forEach(builder::param);
+        return builder;
+    }
+
+    private static Map<String, List<String>> toMulti(Map<String, String> params) {
+        Map<String, List<String>> multi = new LinkedHashMap<>();
+        params.forEach((k, v) -> multi.put(k, List.of(v)));
+        return multi;
+    }
+
+    private String deliveryStatus() {
+        return jdbc.queryForObject("SELECT delivery_status FROM notification_outbox WHERE id = ?", String.class, outboxId);
+    }
+
+    private String deliveryErrorCode() {
+        return jdbc.queryForObject("SELECT delivery_error_code FROM notification_outbox WHERE id = ?", String.class, outboxId);
+    }
+
+    private LocalDateTime deliveredAt() {
+        return jdbc.queryForObject("SELECT delivered_at FROM notification_outbox WHERE id = ?", LocalDateTime.class, outboxId);
+    }
+
+    private void addSmsPatient(Session clinic, String name, String phone) throws Exception {
+        postAs(clinic.token(), clinic.path("/waitlist"), json.writeValueAsString(Map.of(
+                "serviceId", clinic.serviceId(),
+                "patientName", name,
+                "patientPhone", phone,
+                "notifyChannel", "SMS",
+                "smsConsentAttested", true)))
+                .andExpect(status().isCreated());
+    }
+
+    private long bookedSlot(Session clinic) throws Exception {
+        return createdId(postAs(clinic.token(), clinic.path("/slots"), json.writeValueAsString(Map.of(
+                "serviceId", clinic.serviceId(),
+                "startsAt", "2027-01-15T14:30:00Z",
+                "endsAt", "2027-01-15T15:00:00Z",
+                "practitionerName", "Dr. Tremblay"))));
+    }
+}

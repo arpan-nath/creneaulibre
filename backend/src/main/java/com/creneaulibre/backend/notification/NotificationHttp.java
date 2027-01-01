@@ -36,6 +36,9 @@ final class NotificationHttp {
     private static final int MAX_ERROR_BYTES = 64 * 1024;
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    /** Strict provider message identifier format (e.g. Twilio SM...): rejects anything that could contain PII. */
+    private static final java.util.regex.Pattern SAFE_MESSAGE_ID =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
 
     private NotificationHttp() {
     }
@@ -60,7 +63,8 @@ final class NotificationHttp {
             return message.exchange((request, response) -> {
                 HttpStatusCode status = response.getStatusCode();
                 if (status.is2xxSuccessful()) {
-                    return HttpReply.answered(status.value(), NO_ERROR_CODE, "", null);
+                    String sid = extractMessageId(error(response.getBody()));
+                    return HttpReply.answered(status.value(), NO_ERROR_CODE, "", null, sid);
                 }
                 // Sans le corps de la réponse, qui cite souvent le destinataire.
                 log.warn("Échec d'envoi {} par {} : statut HTTP {}", channel, provider, status.value());
@@ -94,6 +98,11 @@ final class NotificationHttp {
             }
         }
         return false;
+    }
+
+    private static String extractMessageId(JsonNode body) {
+        String sid = body.path("sid").asText("").strip();
+        return SAFE_MESSAGE_ID.matcher(sid).matches() ? sid : null;
     }
 
     private static JsonNode error(InputStream body) {

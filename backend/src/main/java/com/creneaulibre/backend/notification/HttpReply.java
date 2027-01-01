@@ -9,8 +9,9 @@ package com.creneaulibre.backend.notification;
  * @param name "name" field of the JSON body of a refusal (Resend), or its "type"; empty without any. Never to be logged
  *     nor stored as is
  * @param retryAfter Retry-After header; null without any
+ * @param messageId sanitized provider message identifier (e.g. Twilio MessageSid); null without any
  */
-record HttpReply(State state, int status, int code, String name, String retryAfter) {
+record HttpReply(State state, int status, int code, String name, String retryAfter, String messageId) {
 
     enum State {
         ANSWERED,
@@ -21,10 +22,14 @@ record HttpReply(State state, int status, int code, String name, String retryAft
     }
 
     static HttpReply answered(int status, int code, String name, String retryAfter) {
-        return new HttpReply(State.ANSWERED, status, code, name, retryAfter);
+        return answered(status, code, name, retryAfter, null);
+    }
+
+    static HttpReply answered(int status, int code, String name, String retryAfter, String messageId) {
+        return new HttpReply(State.ANSWERED, status, code, name, retryAfter, messageId);
     }
 
     static HttpReply withoutAnswer(boolean connected) {
-        return new HttpReply(connected ? State.NO_ANSWER : State.NOT_CONNECTED, 0, 0, "", null);
+        return new HttpReply(connected ? State.NO_ANSWER : State.NOT_CONNECTED, 0, 0, "", null, null);
     }
 }

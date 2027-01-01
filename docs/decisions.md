@@ -491,3 +491,19 @@ This procedure requires Arpan's approval. Nothing in it is executed by the pull 
   - `main` has no branch protection: GitHub does not block a merge when a CI job is red.
 - Side effect: the new tests add Spring contexts, whose idle connection pools exceeded the 151 connections of MySQL. The test profile now releases idle connections (peak of 28 instead of 152); the maximum per pool is unchanged.
 - Proof: `./scripts/check-no-disabled-tests.sh`; `cd backend && mvn -B test`: 1117 tests, 0 failures, 0 skipped, on H2 and on MySQL 8.4.6; `cd frontend && npm test`: 386 tests passed.
+
+## Maximum notification delivery duration (with retries)
+
+Computed from the actual defaults in `application.yml` (`app.notification.retry.*` and `app.notifications.*`), unchanged:
+- `max-attempts = 5` (1 initial attempt + 4 retries)
+- `initial-delay = 30s`, doubling per retry (`30s, 60s, 120s, 240s`), capped at `max-delay = 5m` (300s)
+- `jitter-factor = 0.25` (up to `+25%`, rounded up to the next second via `ceilToSecond`): `38s + 75s + 150s + 300s = 563s` (9 min 23 s)
+- `max-retry-after = 5m` (300s): if a provider returns `Retry-After >= 300s` on every retryable failure, `4 x 300s = 1200s` (20 min)
+- `poll-interval = 15s`: up to `4 x 15s = 60s` wait between `next_attempt_at` and pickup
+- `connect-timeout = 2s`, `read-timeout = 5s`: up to `5 x 7s = 35s` across 5 HTTP attempts
+- `claim-lease = 60s`: if an instance crashes mid-attempt, takeover waits up to `60s + 15s` per interrupted attempt
+
+Totals (always bounded above by the offer deadline `min(slot.startsAt, offer.expiresAt)`, 30 min by default):
+- **Worst case without `Retry-After` and without crash**: `563s + 60s + 35s = 658s` (**10 min 58 s**) — exceeds the frontend's 10-minute polling window by 58 s.
+- **Worst case with `Retry-After: 5m` on all 4 retries**: `1200s + 60s + 35s = 1295s` (**21 min 35 s**).
+- **Hard ceiling**: the offer deadline (30 min by default), after which no retry is scheduled.
