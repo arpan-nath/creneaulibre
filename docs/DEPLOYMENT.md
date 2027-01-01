@@ -1,6 +1,6 @@
 # Production Deployment Guide — CréneauLibre (`creneaulibre.ca`)
 
-This guide deploys **CréneauLibre** (MySQL 8 + Spring Boot API + Next.js frontend) on **Railway** and connects your custom domain (`creneaulibre.ca` + `api.creneaulibre.ca`) through **Cloudflare DNS**.
+This guide deploys **CréneauLibre** (MySQL 9.7.4, image mysql:9 on Railway, + Spring Boot API + Next.js frontend) on **Railway** and connects your custom domain (`creneaulibre.ca` + `api.creneaulibre.ca`) through **Cloudflare DNS**.
 
 Using subdomains of the same apex domain (`creneaulibre.ca` and `api.creneaulibre.ca`) keeps the `HttpOnly; SameSite=Lax; Secure` session cookie working across browser requests without third-party cookie restrictions.
 
@@ -19,7 +19,7 @@ Using subdomains of the same apex domain (`creneaulibre.ca` and `api.creneaulibr
 
 In [Railway](https://railway.com/), click **New Project** and create three services inside the same project:
 
-### Service A — MySQL 8
+### Service A — MySQL 9.7.4 (image mysql:9 on Railway)
 1. Click **+ Create** → **Database** → **Add MySQL**.
 2. Railway automatically provisions `MYSQLHOST`, `MYSQLPORT`, `MYSQLDATABASE`, `MYSQLUSER`, and `MYSQLPASSWORD`.
 
@@ -153,13 +153,13 @@ This procedure requires Arpan's approval. Nothing in it is executed by the pull 
 
 `V9` only adds the empty table `notification_outbox`: no existing row changes, and no earlier offer is sent again. This procedure requires Arpan's approval. Nothing in it is executed by the pull request itself.
 
-1. **Rehearsal from `V8` to `V9` on a MySQL 8 copy with fictitious data.** Create a disposable MySQL 8.0 database, apply `V1`–`V8` with Flyway (`target=8`), and add fictitious data: a real clinic and a demo, entries, slots, `PENDING` and `EXPIRED` offers, and a row in `sms_dispatches`. Note `CHECKSUM TABLE` for each table, then apply `V9__notification_outbox.sql` with Flyway. Check that:
+1. **Rehearsal from `V8` to `V9` on a MySQL 9.7.4 copy with fictitious data.** Production runs MySQL 9.7.4 (image mysql:9 on Railway). Create a disposable MySQL 9.7.4 database, apply `V1`–`V8` with Flyway (`target=8`), and add fictitious data: a real clinic and a demo, entries, slots, `PENDING` and `EXPIRED` offers, and a row in `sms_dispatches`. Note `CHECKSUM TABLE` for each table, then apply `V9__notification_outbox.sql` with Flyway. Check that:
    - the checksums are the same, and `notification_outbox` is empty;
    - a second row for the same `offer_id` and `channel` is refused (error `1062`);
-   - deleting an offer deletes its rows in `notification_outbox`.
+   - deleting a clinic deletes its rows in `notification_outbox`, and `DELETE FROM clinics` leaves no offer behind.
 2. **Backup.** Take a full MySQL snapshot or backup of production.
 3. **Deployment.** The new backend runs `V9` at startup. An old instance that still runs ignores the table: its messages are attempted once, as before.
 4. **Verification.** Check that `flyway_schema_history` has version `9` with `success = 1`, and that `GET /api/health` returns `200`. Later, `SELECT status, last_error_code, COUNT(*) FROM notification_outbox GROUP BY status, last_error_code;` shows the deliveries without any patient data. Search the logs for `NOTIFICATION_DELIVERY_FAILED`.
 5. **Rollback.** Deploy the previous backend and keep the table: the previous version starts with it. The messages still `PENDING` are not sent meanwhile. If the new version is deployed again, those whose offer has expired are cancelled, not sent.
 
-> **Deleting a clinic by hand**: delete its offers, slots and waitlist entries first, in the order of `DemoClinicCleanupService`. On MySQL 9.7.4, `DELETE FROM clinics` alone can leave patient data behind (see `docs/decisions.md`). MySQL 8.0 is not affected.
+> **Deleting a clinic by hand**: delete its offers, slots and waitlist entries first, in the order of `DemoClinicCleanupService`. Production is MySQL 9.7.4. `V9` no longer adds a cascading foreign key from `notification_outbox` to `slot_offers`, which made `DELETE FROM clinics` leave offers behind on 9.7.4 (see `docs/decisions.md`).

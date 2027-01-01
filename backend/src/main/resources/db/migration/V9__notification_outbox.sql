@@ -2,6 +2,9 @@
 -- One row per offer and channel. Deliberately without any contact, name, link or token: they are read again from the
 -- offer and the waitlist entry for each attempt, as the consent is.
 -- Only adds a table: the earlier offers get no row, and the previous version of the application ignores it.
+-- No foreign key from offer_id to slot_offers: on MySQL 9.7.4, with the default SQL-layer foreign keys, a cascading
+-- child of slot_offers makes DELETE FROM clinics leave slot_offers behind (MySQL bug #121880). The clinic foreign key
+-- still removes the messages when the clinic is deleted. DemoClinicCleanupService deletes the offers before the clinic.
 CREATE TABLE notification_outbox (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   offer_id BIGINT NOT NULL,
@@ -18,7 +21,6 @@ CREATE TABLE notification_outbox (
   last_error_code VARCHAR(64) NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  CONSTRAINT fk_outbox_offer FOREIGN KEY (offer_id) REFERENCES slot_offers(id) ON DELETE CASCADE,
   CONSTRAINT fk_outbox_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
   CONSTRAINT uk_outbox_offer_channel UNIQUE (offer_id, channel),
   INDEX idx_outbox_due (status, next_attempt_at, claimed_until)

@@ -262,6 +262,54 @@ class SchemaMigrationTest {
                 .containsValue(List.of("offer_id", "channel"));
     }
 
+    /**
+     * MySQL 9.7.4 handles foreign keys in the SQL layer by default. A cascading foreign key from
+     * notification_outbox to slot_offers made DELETE FROM clinics leave offers behind. V8 alone does not.
+     */
+    @Test
+    void deletingAClinicLeavesNoOfferBehind() {
+        jdbc.update("DELETE FROM notification_outbox");
+        jdbc.update("DELETE FROM slot_offers");
+        jdbc.update("DELETE FROM slots");
+        jdbc.update("DELETE FROM waitlist_entries");
+        jdbc.update("DELETE FROM services");
+        jdbc.update("DELETE FROM clinics");
+        jdbc.update("INSERT INTO clinics (id, name, slug, contact_email) VALUES (9001, 'Fake', 'fake-cascade', 'fake@example.test')");
+        jdbc.update("INSERT INTO services (id, clinic_id, name) VALUES (9001, 9001, 'Fake service')");
+        jdbc.update("""
+                INSERT INTO waitlist_entries (id, clinic_id, service_id, patient_name, unsubscribe_token)
+                VALUES (9001, 9001, 9001, 'Fake A', 'cascade-token-1'), (9002, 9001, 9001, 'Fake B', 'cascade-token-2')""");
+        jdbc.update("""
+                INSERT INTO slots (id, clinic_id, service_id, practitioner_name, starts_at, ends_at, status)
+                VALUES (9001, 9001, 9001, 'Dr Fake', '2027-01-15 14:00:00', '2027-01-15 15:00:00', 'OPEN'),
+                       (9002, 9001, 9001, 'Dr Fake', '2027-01-16 14:00:00', '2027-01-16 15:00:00', 'OPEN')""");
+        jdbc.update("""
+                INSERT INTO slot_offers (id, slot_id, waitlist_entry_id, token, expires_at)
+                VALUES (9001, 9001, 9001, 'cascade-offer-1', '2027-01-15 12:30:00'),
+                       (9002, 9002, 9002, 'cascade-offer-2', '2027-01-16 12:30:00')""");
+        jdbc.update("""
+                INSERT INTO notification_outbox (offer_id, clinic_id, channel, status, next_attempt_at)
+                VALUES (9001, 9001, 'EMAIL', 'SENT', '2027-01-15 12:00:00'),
+                       (9002, 9001, 'SMS', 'SENT', '2027-01-16 12:00:00')""");
+        try {
+            jdbc.update("DELETE FROM clinics WHERE id = 9001");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM slot_offers WHERE id IN (9001, 9002)", Integer.class))
+                    .as("offers left after DELETE FROM clinics")
+                    .isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification_outbox WHERE clinic_id = 9001", Integer.class))
+                    .isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries WHERE clinic_id = 9001", Integer.class))
+                    .isZero();
+        } finally {
+            jdbc.update("DELETE FROM notification_outbox WHERE clinic_id = 9001 OR offer_id IN (9001, 9002)");
+            jdbc.update("DELETE FROM slot_offers WHERE id IN (9001, 9002)");
+            jdbc.update("DELETE FROM slots WHERE id IN (9001, 9002)");
+            jdbc.update("DELETE FROM waitlist_entries WHERE id IN (9001, 9002)");
+            jdbc.update("DELETE FROM services WHERE id = 9001");
+            jdbc.update("DELETE FROM clinics WHERE id = 9001");
+        }
+    }
+
     /** A message about an earlier offer already left, or is too late. */
     @Test
     void v9DoesNotSendTheEarlierOffersAgain() {

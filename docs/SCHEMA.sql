@@ -177,7 +177,7 @@ CREATE TABLE notification_outbox (
   last_error_code VARCHAR(64) NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  CONSTRAINT fk_outbox_offer FOREIGN KEY (offer_id) REFERENCES slot_offers(id) ON DELETE CASCADE,
+  -- No foreign key on offer_id: see V9 and docs/decisions.md (MySQL 9.7.4 cascade bug).
   CONSTRAINT fk_outbox_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
   CONSTRAINT uk_outbox_offer_channel UNIQUE (offer_id, channel),
   INDEX idx_outbox_due (status, next_attempt_at, claimed_until)
