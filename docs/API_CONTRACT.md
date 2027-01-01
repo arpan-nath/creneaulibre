@@ -133,7 +133,7 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
   - Status mapping: queued or retrying -> `PENDING`; `ACCEPTED` or `SENT` -> `SENT`; `DELIVERED` -> `DELIVERED`; `UNDELIVERED` or `FAILED` -> `FAILED`; cancelled -> `CANCELLED`.
   - Email stays at `SENT` once accepted by Resend (Resend webhooks are out of scope).
   - `maskedContact` is `•••-•••-1234` for a phone number and `a•••@domain` for an email (`•••@domain` if the local part has one character).
-  - `errorCode` has one format: the numeric code of the carrier, as a string (e.g. `"30003"`). It is absent (or `null`) unless `status` is `FAILED` and the carrier gave a code; an application code is never returned.
+  - `errorCode` has one format: the numeric code of the carrier, as a string (e.g. `"30003"`). It is always omitted unless `status` is `FAILED` and the carrier gave a code; an application code is never returned.
   - Returns the complete list of items for the slot (no pagination). `id` is the stable, unique numeric outbox row identifier.
   - Worst-case time a row can remain `PENDING` with retries (from `application.yml` defaults): **10 min 58 s** (658 s) under max +25% exponential jitter + poll + HTTP timeouts, or **21 min 35 s** (1295 s) with `Retry-After: 5m` on all 4 retries (always capped by the 30-min offer deadline; see `docs/decisions.md`).
 
@@ -352,7 +352,7 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
 - `offersSent`: all the offers of the clinic, whatever their status. `offersClaimed`: those with the `CLAIMED` status.
 - `lastActivityAt`: latest of the creation of the clinic, the creation or update of a slot, the creation of a waitlist entry, the sending or claim of an offer, and the audit log. Never `null`.
 - `smsLatency` (optional query param `?window=7d|30d`, default `7d`; invalid value -> `400 INVALID_PARAMETER`):
-  - `{ "window": "7d", "count": 20, "p50Ms": 11000, "p95Ms": 20900, "under30sPct": 95.0, "queueP50Ms": 1000, "queueP95Ms": 1900, "carrierP50Ms": 10000, "carrierP95Ms": 19000 }`
+  - `{ "window": "7d", "count": 20, "p50Ms": 11000, "p95Ms": 20900, "under30sPct": 90.0, "failedPct": 5.0, "queueP50Ms": 1000, "queueP95Ms": 1900, "carrierP50Ms": 10000, "carrierP95Ms": 19000 }`
   - Measured on delivered SMS rows (`channel = 'SMS'`, `delivery_status = 'DELIVERED'`) from outbox `created_at` to `delivered_at`, split into queue time (`created_at -> provider_accepted_at`) and carrier time (`provider_accepted_at -> delivered_at`).
   - Uses deterministic nearest-rank percentiles (`ceil((p / 100) * n) - 1` on sorted samples). `count` and the percentiles are those of the delivered SMS.
   - `under30sPct`: SMS delivered in 30 seconds or less (`<= 30000 ms`), divided by all the SMS with a final status, the failed ones included (UNDELIVERED, FAILED, or a sending that failed). `failedPct`: failed SMS, divided by the same total. The window is on the creation of the row, stored to the microsecond. Target: 95% under 30 seconds.
