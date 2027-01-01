@@ -80,7 +80,7 @@ public class AdminStatsService {
         List<ClinicStats> real = clinics.get(false);
         List<ClinicStats> internal = clinics.get(true);
         SmsLatency latency = SmsLatencyCalculator.compute(
-                window, smsLatency.findDeliveredSmsSince(now.minus(Duration.ofDays(latencyDays))));
+                window, smsLatency.findFinalSmsSince(now.minus(Duration.ofDays(latencyDays))));
         return new AdminStatsResponse(
                 now.truncatedTo(ChronoUnit.SECONDS),
                 new Totals(real.size(), internal.size(), repository.countDemoClinics()),

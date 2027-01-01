@@ -26,7 +26,7 @@ public final class ContactMasker {
         return DOTS + "-" + DOTS + "-" + digits.substring(digits.length() - 4);
     }
 
-    /** Formats an email address as {@code a•••@domain}. */
+    /** Formats an email address as {@code a•••@domain}, or {@code •••@domain} if the local part has one character. */
     public static String maskEmail(String email) {
         if (email == null || email.isBlank()) {
             return DOTS;
@@ -36,6 +36,7 @@ public final class ContactMasker {
         if (at <= 0 || at >= trimmed.length() - 1) {
             return DOTS;
         }
-        return trimmed.charAt(0) + DOTS + trimmed.substring(at);
+        // A local part of one character would be shown entirely.
+        return (at == 1 ? DOTS : trimmed.charAt(0) + DOTS) + trimmed.substring(at);
     }
 }

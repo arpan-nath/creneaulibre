@@ -48,9 +48,10 @@ public class SlotDeliveryService {
                     String outboxStatus = rs.getString("status");
                     String deliveryStatus = rs.getString("delivery_status");
                     String mapped = mapStatus(channel, outboxStatus, deliveryStatus);
-                    String errorCode = "FAILED".equals(mapped)
-                            ? firstNonBlank(rs.getString("delivery_error_code"), rs.getString("last_error_code"))
-                            : null;
+                    // One format only: the numeric code of the carrier (e.g. "30003"), absent otherwise.
+                    String carrierCode = rs.getString("delivery_error_code");
+                    String errorCode = "FAILED".equals(mapped) && carrierCode != null
+                            && CARRIER_ERROR_CODE.matcher(carrierCode).matches() ? carrierCode : null;
                     Instant updatedAt = latestInstant(
                             toInstant(rs.getObject("updated_at", LocalDateTime.class)),
                             toInstant(rs.getObject("delivered_at", LocalDateTime.class)));
@@ -79,6 +80,8 @@ public class SlotDeliveryService {
         }
         return new SlotDeliveriesResponse(new Summary(pending, sent, delivered, failed), items);
     }
+
+    private static final java.util.regex.Pattern CARRIER_ERROR_CODE = java.util.regex.Pattern.compile("^[0-9]{1,8}$");
 
     static String mapStatus(String channel, String outboxStatus, String deliveryStatus) {
         if (outboxStatus == null) {

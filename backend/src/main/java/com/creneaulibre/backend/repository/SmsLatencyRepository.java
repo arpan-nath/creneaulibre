@@ -8,7 +8,10 @@ import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-/** Reads only timestamps of delivered SMS rows for aggregate latency metrics: never any patient data. */
+/**
+ * Reads only statuses and timestamps of the SMS rows with a final status, created since the start of the window, for
+ * aggregate latency metrics: never any patient data.
+ */
 @Repository
 public class SmsLatencyRepository {
 
@@ -18,16 +21,17 @@ public class SmsLatencyRepository {
         this.jdbc = jdbc;
     }
 
-    public List<Sample> findDeliveredSmsSince(Instant since) {
+    public List<Sample> findFinalSmsSince(Instant since) {
         LocalDateTime cutoff = LocalDateTime.ofInstant(since, ZoneOffset.UTC);
         return jdbc.query("""
-                SELECT created_at, provider_accepted_at, delivered_at
+                SELECT status, delivery_status, created_at, provider_accepted_at, delivered_at
                 FROM notification_outbox
                 WHERE channel = 'SMS'
-                  AND delivery_status = 'DELIVERED'
-                  AND delivered_at IS NOT NULL
-                  AND delivered_at >= ?""",
+                  AND created_at >= ?
+                  AND (delivery_status IN ('DELIVERED', 'UNDELIVERED', 'FAILED')
+                       OR (status = 'FAILED' AND (delivery_status IS NULL OR delivery_status <> 'DELIVERED')))""",
                 (rs, row) -> new Sample(
+                        "DELIVERED".equals(rs.getString("delivery_status")),
                         toInstant(rs.getObject("created_at", LocalDateTime.class)),
                         toInstant(rs.getObject("provider_accepted_at", LocalDateTime.class)),
                         toInstant(rs.getObject("delivered_at", LocalDateTime.class))),

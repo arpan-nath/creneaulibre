@@ -39,11 +39,11 @@ class SmsLatencyCalculatorTest {
             Instant created = base.plusSeconds(i);
             Instant accepted = created.plusMillis(i * 100L);
             Instant delivered = accepted.plusMillis(i * 1_000L);
-            samples.add(new Sample(created, accepted, delivered));
+            samples.add(new Sample(true, created, accepted, delivered));
         }
         // 20th sample: 35,000 ms total (2,000 ms queue + 33,000 ms carrier) -> over 30s
         Instant c20 = base.plusSeconds(20);
-        samples.add(new Sample(c20, c20.plusMillis(2_000L), c20.plusMillis(35_000L)));
+        samples.add(new Sample(true, c20, c20.plusMillis(2_000L), c20.plusMillis(35_000L)));
 
         // Shuffle order (reverse) to verify sorting is applied before nearest-rank selection.
         List<Sample> reversed = samples.reversed();
@@ -66,8 +66,8 @@ class SmsLatencyCalculatorTest {
     void boundaryAtExactly30SecondsCountsAsUnder30s() {
         Instant base = Instant.parse("2027-01-15T12:00:00Z");
         List<Sample> samples = List.of(
-                new Sample(base, base.plusMillis(1_000), base.plusMillis(30_000)),
-                new Sample(base, base.plusMillis(1_000), base.plusMillis(30_001)));
+                new Sample(true, base, base.plusMillis(1_000), base.plusMillis(30_000)),
+                new Sample(true, base, base.plusMillis(1_000), base.plusMillis(30_001)));
 
         SmsLatency result = SmsLatencyCalculator.compute("7d", samples);
 

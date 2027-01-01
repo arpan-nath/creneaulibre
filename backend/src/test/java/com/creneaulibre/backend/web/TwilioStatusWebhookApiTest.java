@@ -54,6 +54,12 @@ class TwilioStatusWebhookApiTest extends ApiTestSupport {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private com.creneaulibre.backend.notification.TwilioDeliveryStatusService statusService;
+
+    @Autowired
+    private com.creneaulibre.backend.notification.OptOutInboxJob optOutInbox;
+
     @MockitoSpyBean
     private OpsAlertService alerts;
 
@@ -230,6 +236,69 @@ class TwilioStatusWebhookApiTest extends ApiTestSupport {
         assertThat(deliveryStatus()).isEqualTo("FAILED");
         assertThat(deliveryErrorCode()).isNull();
         verify(alerts, times(1)).recordFailure(Channel.SMS, "TWILIO_FAILED");
+    }
+
+    /** An unknown SID still gets 200, and is counted; the log, sampled, names neither the SID nor a number. */
+    @Test
+    void unknownSidIsCounted(CapturedOutput output) throws Exception {
+        long before = statusService.unknownSidCount();
+        callback(Map.of("MessageSid", "SM99999999999999999999999999999999", "MessageStatus", "delivered"))
+                .andExpect(status().isOk());
+        assertThat(statusService.unknownSidCount()).isEqualTo(before + 1);
+
+        // A known SID, even a duplicate, is not counted.
+        callback(Map.of("MessageSid", SID, "MessageStatus", "delivered")).andExpect(status().isOk());
+        callback(Map.of("MessageSid", SID, "MessageStatus", "delivered")).andExpect(status().isOk());
+        assertThat(statusService.unknownSidCount()).isEqualTo(before + 1);
+        assertThat(output).doesNotContain("SM99999999999999999999999999999999");
+    }
+
+    /** m1: a row that is no longer SENT (cancelled) is never updated by a callback. */
+    @Test
+    void aCancelledRowIsNeverUpdatedByACallback() throws Exception {
+        jdbc.update("UPDATE notification_outbox SET status = 'CANCELLED' WHERE id = ?", outboxId);
+
+        callback(Map.of("MessageSid", SID, "MessageStatus", "delivered")).andExpect(status().isOk());
+        callback(Map.of("MessageSid", SID, "MessageStatus", "undelivered", "ErrorCode", "30003"))
+                .andExpect(status().isOk());
+
+        assertThat(deliveryStatus()).isEqualTo("ACCEPTED");
+        assertThat(deliveredAt()).isNull();
+        assertThat(deliveryErrorCode()).isNull();
+        verifyNoInteractions(alerts);
+    }
+
+    /** m6: a 21610 reported by a delivery status is recorded in the inbox, as when Twilio refuses the sending. */
+    @Test
+    void a21610ReportedByACallbackRecordsTheCarrierOptOut(CapturedOutput output) throws Exception {
+        callback(Map.of("MessageSid", SID, "MessageStatus", "undelivered", "ErrorCode", "21610",
+                "To", "+15145550199")).andExpect(status().isOk());
+
+        assertThat(deliveryStatus()).isEqualTo("UNDELIVERED");
+        assertThat(jdbc.queryForList("SELECT type FROM inbound_opt_outs", String.class)).containsExactly("CARRIER_21610");
+        optOutInbox.applyDue();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM waitlist_entries WHERE patient_name = 'Alice Martin' AND sms_opted_out_at IS NOT NULL",
+                Integer.class)).isEqualTo(1);
+        assertThat(output).doesNotContain("+15145550199", "5550199");
+    }
+
+    /** m2: a parameter repeated with the same value is part of the signature, twice. */
+    @Test
+    void acceptsASignatureOverIdenticalRepeatedValues() throws Exception {
+        StringBuilder signed = new StringBuilder("http://localhost" + PATH)
+                .append("Extra").append("a").append("Extra").append("a")
+                .append("MessageSid").append(SID).append("MessageStatus").append("delivered");
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA1");
+        mac.init(new javax.crypto.spec.SecretKeySpec(TOKEN.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA1"));
+        String signature = java.util.Base64.getEncoder()
+                .encodeToString(mac.doFinal(signed.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+        mockMvc.perform(post(PATH).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("MessageSid", SID).param("MessageStatus", "delivered").param("Extra", "a", "a")
+                        .header("X-Twilio-Signature", signature))
+                .andExpect(status().isOk());
+        assertThat(deliveryStatus()).isEqualTo("DELIVERED");
     }
 
     private ResultActions callback(Map<String, String> params) throws Exception {

@@ -1,0 +1,214 @@
+package com.creneaulibre.backend.web;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.creneaulibre.backend.notification.DeliveryReconciliationJob;
+import com.creneaulibre.backend.notification.DeliveryResult;
+import com.creneaulibre.backend.notification.NotificationSender;
+import com.creneaulibre.backend.notification.OfferNotification.Channel;
+import com.creneaulibre.backend.notification.OpsAlertService;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+
+/** The reconciliation reads Twilio through a local HTTP server: never the real Twilio. */
+@ExtendWith(OutputCaptureExtension.class)
+class DeliveryReconciliationApiTest extends ApiTestSupport {
+
+    private static final String SID = "SM2222222222222222222222222222abcd";
+
+    private static HttpServer twilio;
+    private static final List<String> requests = new CopyOnWriteArrayList<>();
+    private static volatile int twilioStatus = 200;
+    private static volatile String twilioBody = "{}";
+
+    @DynamicPropertySource
+    static void twilioProperties(DynamicPropertyRegistry registry) throws Exception {
+        twilio = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        twilio.createContext("/", exchange -> {
+            requests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath());
+            byte[] body = twilioBody.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(twilioStatus, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        twilio.start();
+        registry.add("app.notifications.twilio.account-sid", () -> "ACreconcile");
+        registry.add("app.notifications.twilio.auth-token", () -> "reconcile-secret");
+        registry.add("app.notifications.twilio.from-number", () -> "+15005550006");
+        registry.add("app.notifications.twilio.base-url", () -> "http://localhost:" + twilio.getAddress().getPort());
+    }
+
+    @BeforeAll
+    static void started() {
+        // Started in the property source, before the context.
+    }
+
+    @AfterAll
+    static void stopTwilio() {
+        twilio.stop(0);
+    }
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Autowired
+    private DeliveryReconciliationJob reconciliation;
+
+    @MockitoSpyBean
+    private OpsAlertService alerts;
+
+    @MockitoSpyBean
+    private NotificationSender notificationSender;
+
+    private long outboxId;
+
+    @BeforeEach
+    void acceptedSmsWithoutFinalStatus() throws Exception {
+        reset(alerts, notificationSender);
+        requests.clear();
+        twilioStatus = 200;
+        Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+        postAs(clinic.token(), clinic.path("/waitlist"), """
+                {"serviceId": %d, "patientName": "Alice Martin", "patientPhone": "+15145550199",
+                 "notifyChannel": "SMS", "smsConsentAttested": true}
+                """.formatted(clinic.serviceId())).andExpect(status().isCreated());
+        long slotId = createdId(postAs(clinic.token(), clinic.path("/slots"), json.writeValueAsString(Map.of(
+                "serviceId", clinic.serviceId(),
+                "startsAt", "2027-01-15T14:30:00Z",
+                "endsAt", "2027-01-15T15:00:00Z",
+                "practitionerName", "Dr. Tremblay"))));
+        doReturn(DeliveryResult.sent(SID)).when(notificationSender).send(any(), any());
+        postAs(clinic.token(), clinic.path("/slots/" + slotId + "/cancel"), null).andExpect(status().isOk());
+        outboxId = awaitRow();
+        // Accepted 3 minutes ago, without any callback since.
+        jdbc.update("UPDATE notification_outbox SET provider_accepted_at = '2027-01-15 11:57:00.000000' WHERE id = ?",
+                outboxId);
+    }
+
+    @AfterEach
+    void resetMocks() {
+        reset(alerts, notificationSender);
+    }
+
+    @Test
+    void readsTheStatusFromTwilioAndAppliesIt() {
+        twilioBody = "{\"sid\": \"" + SID + "\", \"status\": \"delivered\", \"to\": \"+15145550199\"}";
+
+        assertThat(reconciliation.reconcileDue()).isEqualTo(1);
+
+        assertThat(deliveryStatus()).isEqualTo("DELIVERED");
+        assertThat(jdbc.queryForObject("SELECT delivered_at FROM notification_outbox WHERE id = ?",
+                java.time.LocalDateTime.class, outboxId)).isNotNull();
+        assertThat(requests).containsExactly("GET /2010-04-01/Accounts/ACreconcile/Messages/" + SID + ".json");
+    }
+
+    @Test
+    void aFailureReadFromTwilioAlertsLikeACallback() {
+        twilioBody = "{\"status\": \"undelivered\", \"error_code\": 30003}";
+
+        reconciliation.reconcileDue();
+
+        assertThat(deliveryStatus()).isEqualTo("UNDELIVERED");
+        assertThat(jdbc.queryForObject("SELECT delivery_error_code FROM notification_outbox WHERE id = ?",
+                String.class, outboxId)).isEqualTo("30003");
+        verify(alerts, times(1)).recordFailure(Channel.SMS, "TWILIO_30003");
+    }
+
+    @Test
+    void neverDowngradesADeliveredRow() {
+        jdbc.update("UPDATE notification_outbox SET delivery_status = 'DELIVERED' WHERE id = ?", outboxId);
+        twilioBody = "{\"status\": \"sent\"}";
+
+        reconciliation.reconcileDue();
+
+        assertThat(deliveryStatus()).isEqualTo("DELIVERED");
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void leavesARecentlyAcceptedRowToTheCallbacks() {
+        jdbc.update("UPDATE notification_outbox SET provider_accepted_at = '2027-01-15 11:59:00.000000' WHERE id = ?",
+                outboxId);
+
+        reconciliation.reconcileDue();
+
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void aTwilioErrorIsRetriedSilentlyAtALaterRun(CapturedOutput output) {
+        twilioStatus = 500;
+        twilioBody = "{\"message\": \"oops +15145550199\"}";
+
+        reconciliation.reconcileDue();
+
+        assertThat(deliveryStatus()).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForObject("SELECT delivery_unresolved_at FROM notification_outbox WHERE id = ?",
+                java.time.LocalDateTime.class, outboxId)).isNull();
+        assertThat(output).doesNotContain("+15145550199", "5550199", SID);
+
+        // Later run: the rate limit is per minute, so the row is asked again only after it.
+        twilioStatus = 200;
+        twilioBody = "{\"status\": \"delivered\"}";
+        reconciliation.reconcileDue();
+        assertThat(requests).hasSize(1);
+    }
+
+    @Test
+    void givesUpAndCountsAfterTheEndOfTheOfferPlusFifteenMinutes() {
+        // Offer ends at 12:30 at the latest; the test clock is 12:00. Move the end of the offer before 11:45.
+        jdbc.update("UPDATE slot_offers SET expires_at = '2027-01-15 11:40:00' WHERE id ="
+                + " (SELECT offer_id FROM notification_outbox WHERE id = ?)", outboxId);
+
+        reconciliation.reconcileDue();
+
+        assertThat(requests).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT delivery_unresolved_at FROM notification_outbox WHERE id = ?",
+                java.time.LocalDateTime.class, outboxId)).isNotNull();
+        assertThat(reconciliation.unresolvedCount()).isEqualTo(1);
+
+        reconciliation.reconcileDue();
+        assertThat(reconciliation.unresolvedCount()).isEqualTo(1);
+    }
+
+    private long awaitRow() throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (System.currentTimeMillis() < deadline) {
+            List<Long> ids = jdbc.queryForList(
+                    "SELECT id FROM notification_outbox WHERE provider_message_id = ?", Long.class, SID);
+            if (!ids.isEmpty()) {
+                return ids.getFirst();
+            }
+            Thread.sleep(20);
+        }
+        throw new AssertionError("no outbox row with the SID");
+    }
+
+    private String deliveryStatus() {
+        return jdbc.queryForObject("SELECT delivery_status FROM notification_outbox WHERE id = ?", String.class, outboxId);
+    }
+}

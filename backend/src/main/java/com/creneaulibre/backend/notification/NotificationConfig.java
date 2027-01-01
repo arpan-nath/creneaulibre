@@ -68,8 +68,7 @@ class NotificationConfig {
         NotificationSender sms = fallback;
         Twilio twilio = properties.twilio();
         if (!twilio.isAbsent() && isComplete("Twilio", twilio.missingVariables(), devOrTest)) {
-            String cleanBase = apiBaseUrl == null ? "" : apiBaseUrl.strip().replaceAll("/+$", "");
-            String statusCallback = cleanBase.isEmpty() ? "" : cleanBase + "/api/webhooks/twilio/status";
+            String statusCallback = TwilioStatusCallback.urlFor(apiBaseUrl);
             sms = new TwilioSmsNotificationSender(
                     client.get(), parseUrl("TWILIO_BASE_URL", twilio.baseUrl(), devOrTest), twilio, statusCallback,
                     optOuts, alerts);
@@ -132,6 +131,21 @@ class NotificationConfig {
             throw new IllegalArgumentException(variable + " doit contenir un nom d'hôte valide");
         }
         return url;
+    }
+
+    /** Only when Twilio sends the SMS: otherwise the reconciliation has nothing to ask. */
+    @Bean
+    TwilioMessageStatusClient twilioMessageStatusClient(
+            RestClient.Builder builder, Environment environment, NotificationProperties properties) {
+        boolean devOrTest = Arrays.stream(environment.getActiveProfiles())
+                .anyMatch(profile -> profile.equals("dev") || profile.equals("test"));
+        Twilio twilio = properties.twilio();
+        if (twilio.isAbsent() || !twilio.missingVariables().isEmpty()) {
+            return null;
+        }
+        return new TwilioMessageStatusClient(
+                NotificationHttp.client(builder, properties.connectTimeout(), properties.readTimeout()),
+                parseUrl("TWILIO_BASE_URL", twilio.baseUrl(), devOrTest), twilio);
     }
 
     @Bean

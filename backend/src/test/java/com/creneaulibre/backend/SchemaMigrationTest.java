@@ -261,6 +261,8 @@ class SchemaMigrationTest {
                 Map.entry("provider_accepted_at", "YES"),
                 Map.entry("delivered_at", "YES"),
                 Map.entry("delivery_error_code", "YES"),
+                Map.entry("delivery_checked_at", "YES"),
+                Map.entry("delivery_unresolved_at", "YES"),
                 Map.entry("created_at", "NO"),
                 Map.entry("updated_at", "NO")));
         assertThat(indexColumnsOf("notification_outbox"))

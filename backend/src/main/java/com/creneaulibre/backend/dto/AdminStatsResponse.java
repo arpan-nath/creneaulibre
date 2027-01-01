@@ -32,7 +32,10 @@ public record AdminStatsResponse(
 
     /**
      * Aggregate SMS delivery latency over a rolling window ("7d" or "30d"), using nearest-rank percentiles.
-     * Target: 95% under 30 seconds. All percentile and percentage fields are null when {@code count == 0}.
+     * {@code count} and the percentiles are those of the delivered SMS. {@code under30sPct}: SMS delivered in 30 s or
+     * less, divided by all the SMS with a final status (failed ones included). {@code failedPct}: SMS that failed,
+     * divided by the same total. Target: 95% under 30 seconds. All percentile and percentage fields are null when no SMS
+     * has a final status.
      */
     public record SmsLatency(
             String window,
@@ -43,7 +46,8 @@ public record AdminStatsResponse(
             Long queueP50Ms,
             Long queueP95Ms,
             Long carrierP50Ms,
-            Long carrierP95Ms) {
+            Long carrierP95Ms,
+            Double failedPct) {
     }
 
     public record ClinicStats(

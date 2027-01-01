@@ -355,8 +355,39 @@ class NativeProvidersTest {
 
         assertThat(received).hasSize(1);
         Map<String, String> params = form(received.getFirst().body());
-        assertThat(params).containsEntry("StatusCallback", "https://api.creneaulibre.ca/api/webhooks/twilio/status");
+        assertThat(params).containsEntry("StatusCallback", "https://api.creneaulibre.ca/api/webhooks/twilio/status#rc=3&rp=ct,rt,5xx");
         assertNothingLeaked(output);
+    }
+
+    /** M1: no StatusCallback for an absent, empty, local or non-https public API address. */
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.NullAndEmptySource
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"   ", "https://localhost:8080", "https://localhost",
+            "http://localhost:8080", "https://127.0.0.1", "http://api.creneaulibre.ca", "https://app.localhost"})
+    void twilioSendsNoStatusCallbackForAnAbsentLocalOrNonHttpsAddress(String apiBaseUrl) {
+        responseStatus = 201;
+        responseBody = "{\"sid\": \"SM0123456789abcdef0123456789abcdef\"}";
+        var configured = runner.withPropertyValues(TWILIO)
+                .withPropertyValues("app.notifications.twilio.base-url=" + baseUrl);
+        (apiBaseUrl == null ? configured : configured.withPropertyValues("app.api-public-base-url=" + apiBaseUrl))
+                .run(context -> context.getBean(NotificationSender.class).send(notification(Channel.SMS)));
+
+        assertThat(received).hasSize(1);
+        assertThat(form(received.getFirst().body())).doesNotContainKey("StatusCallback");
+    }
+
+    /** m8: only Twilio answers with a message SID; a webhook answer with a "sid" field is not stored. */
+    @Test
+    void theGenericWebhookSidIsNotStored() {
+        responseStatus = 200;
+        responseBody = "{\"sid\": \"SM0123456789abcdef0123456789abcdef\"}";
+        runner.withPropertyValues("app.notifications.webhook-url=" + baseUrl + "/hook")
+                .run(context -> {
+                    NotificationSender sender = context.getBean(NotificationSender.class);
+                    assertThat(sender.send(notification(Channel.SMS)).providerMessageId()).isNull();
+                    assertThat(sender.send(notification(Channel.EMAIL)).providerMessageId()).isNull();
+                });
+        assertThat(received).hasSize(2);
     }
 
     @Test

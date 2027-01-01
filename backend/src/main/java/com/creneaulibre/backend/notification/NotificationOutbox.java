@@ -41,8 +41,16 @@ public class NotificationOutbox {
     }
 
     /** Result of applying a provider delivery status callback to an outbox row. */
-    public record StatusUpdate(boolean applied, long outboxId, long offerId, long clinicId) {
-        static final StatusUpdate NOT_APPLIED = new StatusUpdate(false, 0, 0, 0);
+    /**
+     * @param found a row has this provider message id
+     * @param applied the status moved forward
+     */
+    public record StatusUpdate(boolean found, boolean applied, long outboxId, long offerId, long clinicId) {
+        static final StatusUpdate NOT_APPLIED = new StatusUpdate(false, false, 0, 0, 0);
+    }
+
+    /** An SMS accepted by Twilio, without a final delivery status yet, for the reconciliation. */
+    public record UnresolvedDelivery(long id, String providerMessageId, Instant acceptedAt, Instant offerEndsAt) {
     }
 
     private final JdbcTemplate jdbc;
@@ -70,7 +78,7 @@ public class NotificationOutbox {
             insert.setLong(2, offer.getSlot().getClinic().getId());
             insert.setString(3, channel.name());
             insert.setObject(4, at);
-            insert.setObject(5, at);
+            insert.setObject(5, columnMicros(now));
             insert.setObject(6, at);
             return insert;
         }, key);
@@ -154,36 +162,88 @@ public class NotificationOutbox {
                         SET delivery_status = 'ACCEPTED',
                             provider_accepted_at = COALESCE(provider_accepted_at, ?),
                             updated_at = ?
-                        WHERE provider_message_id = ? AND delivery_status IS NULL""",
+                        WHERE provider_message_id = ? AND status = 'SENT' AND delivery_status IS NULL""",
                         atMicros, atSeconds, providerMessageId);
                 case SENT -> jdbc.update("""
                         UPDATE notification_outbox
                         SET delivery_status = 'SENT', updated_at = ?
-                        WHERE provider_message_id = ?
+                        WHERE provider_message_id = ? AND status = 'SENT'
                           AND (delivery_status IS NULL OR delivery_status = 'ACCEPTED')""",
                         atSeconds, providerMessageId);
                 case DELIVERED -> jdbc.update("""
                         UPDATE notification_outbox
                         SET delivery_status = 'DELIVERED', delivered_at = ?, updated_at = ?
-                        WHERE provider_message_id = ?
+                        WHERE provider_message_id = ? AND status = 'SENT'
                           AND (delivery_status IS NULL OR delivery_status IN ('ACCEPTED', 'SENT'))""",
                         atMicros, atSeconds, providerMessageId);
                 case UNDELIVERED, FAILED -> jdbc.update("""
                         UPDATE notification_outbox
                         SET delivery_status = ?, delivery_error_code = ?, updated_at = ?
-                        WHERE provider_message_id = ?
+                        WHERE provider_message_id = ? AND status = 'SENT'
                           AND (delivery_status IS NULL OR delivery_status IN ('ACCEPTED', 'SENT'))""",
                         nextStatus.name(), errorCode, atSeconds, providerMessageId);
             };
-            if (updated != 1) {
-                return StatusUpdate.NOT_APPLIED;
-            }
-            return jdbc.queryForObject("""
+            List<StatusUpdate> rows = jdbc.query("""
                     SELECT id, offer_id, clinic_id FROM notification_outbox WHERE provider_message_id = ?""",
-                    (rs, row) -> new StatusUpdate(true, rs.getLong("id"), rs.getLong("offer_id"),
+                    (rs, row) -> new StatusUpdate(true, updated == 1, rs.getLong("id"), rs.getLong("offer_id"),
                             rs.getLong("clinic_id")),
                     providerMessageId);
+            return rows.isEmpty() ? StatusUpdate.NOT_APPLIED : rows.getFirst();
         });
+    }
+
+    /**
+     * SMS rows accepted by Twilio, with a SID, without a final delivery status, accepted before {@code acceptedBefore},
+     * and not given up. The least recently checked first, so that a row Twilio cannot answer for does not hold the others.
+     */
+    public List<UnresolvedDelivery> findDeliveriesToReconcile(Instant acceptedBefore, int limit) {
+        return jdbc.query("""
+                SELECT o.id, o.provider_message_id, o.provider_accepted_at, so.expires_at
+                FROM notification_outbox o
+                LEFT JOIN slot_offers so ON so.id = o.offer_id
+                WHERE o.channel = 'SMS' AND o.status = 'SENT' AND o.provider_message_id IS NOT NULL
+                  AND (o.delivery_status IS NULL OR o.delivery_status IN ('ACCEPTED', 'SENT'))
+                  AND o.delivery_unresolved_at IS NULL
+                  AND o.provider_accepted_at IS NOT NULL AND o.provider_accepted_at <= ?
+                ORDER BY o.delivery_checked_at IS NOT NULL, o.delivery_checked_at, o.provider_accepted_at, o.id
+                LIMIT ?""",
+                (rs, row) -> {
+                    LocalDateTime expires = rs.getObject("expires_at", LocalDateTime.class);
+                    return new UnresolvedDelivery(rs.getLong("id"), rs.getString("provider_message_id"),
+                            rs.getObject("provider_accepted_at", LocalDateTime.class).toInstant(ZoneOffset.UTC),
+                            expires == null ? null : expires.toInstant(ZoneOffset.UTC));
+                },
+                columnMicros(acceptedBefore), limit);
+    }
+
+    public void markDeliveryChecked(long id, Instant now) {
+        jdbc.update("UPDATE notification_outbox SET delivery_checked_at = ? WHERE id = ?", columnMicros(now), id);
+    }
+
+    /** @return true if the row was still without a final status and not given up yet */
+    public boolean markDeliveryUnresolved(long id, Instant now) {
+        return jdbc.update("""
+                UPDATE notification_outbox SET delivery_unresolved_at = ?
+                WHERE id = ? AND delivery_unresolved_at IS NULL
+                  AND (delivery_status IS NULL OR delivery_status IN ('ACCEPTED', 'SENT'))""",
+                columnMicros(now), id) == 1;
+    }
+
+    /** The entry and the phone number of the SMS with this SID, to record an opt-out reported by the carrier. */
+    public Optional<SmsRecipient> findSmsRecipient(String providerMessageId) {
+        List<SmsRecipient> rows = jdbc.query("""
+                SELECT so.waitlist_entry_id, w.patient_phone
+                FROM notification_outbox o
+                JOIN slot_offers so ON so.id = o.offer_id
+                JOIN waitlist_entries w ON w.id = so.waitlist_entry_id
+                WHERE o.provider_message_id = ? AND o.channel = 'SMS'""",
+                (rs, row) -> new SmsRecipient(rs.getLong("waitlist_entry_id"), rs.getString("patient_phone")),
+                providerMessageId);
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.getFirst());
+    }
+
+    /** Never logged. */
+    public record SmsRecipient(long waitlistEntryId, String phone) {
     }
 
     boolean failed(Claim claim, int attempts, String errorCode, Instant now) {

@@ -2,6 +2,8 @@ package com.creneaulibre.backend.notification;
 
 import com.creneaulibre.backend.notification.NotificationOutbox.StatusUpdate;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
+import com.creneaulibre.backend.consent.OptOutNotRecordedException;
+import com.creneaulibre.backend.consent.OptOutTimeoutException;
 import com.creneaulibre.backend.service.ApiException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
@@ -11,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,6 +44,12 @@ public class TwilioDeliveryStatusService {
     private static final Pattern SAFE_ERROR_CODE = Pattern.compile("^[0-9]{1,8}$");
     private static final Pattern SAFE_SID = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
 
+    /** The recipient opted out, as reported by the carrier in a delivery status. */
+    static final String CARRIER_OPT_OUT = "21610";
+
+    /** One log line for this many callbacks whose SID matches no row. */
+    static final long UNKNOWN_SID_LOG_EVERY = 100;
+
     private static final List<String> PROXY_HEADERS =
             List.of("Forwarded", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Forwarded-For");
 
@@ -48,16 +57,19 @@ public class TwilioDeliveryStatusService {
     private final NotificationOutbox outbox;
     private final OpsAlertService alerts;
     private final Clock clock;
+    private final TwilioDeliveryRecorder recorder;
+    private final AtomicLong unknownSids = new AtomicLong();
     private final String authToken;
     private final String apiBaseUrl;
 
     TwilioDeliveryStatusService(NotificationProperties properties, TwilioSignatureVerifier signatures,
-            NotificationOutbox outbox, OpsAlertService alerts, Clock clock,
+            NotificationOutbox outbox, OpsAlertService alerts, Clock clock, TwilioDeliveryRecorder recorder,
             @Value("${app.api-public-base-url:}") String apiBaseUrl) {
         this.signatures = signatures;
         this.outbox = outbox;
         this.alerts = alerts;
         this.clock = clock;
+        this.recorder = recorder;
         this.authToken = properties.twilio().authToken();
         this.apiBaseUrl = apiBaseUrl.strip().replaceAll("/+$", "");
     }
@@ -85,17 +97,29 @@ public class TwilioDeliveryStatusService {
 
         StatusUpdate update;
         try {
-            update = outbox.recordDeliveryStatus(sid, target, errorCode, clock.instant());
-        } catch (DataAccessException | TransactionException e) {
+            update = recorder.record(sid, target, errorCode);
+            if (CARRIER_OPT_OUT.equals(errorCode) && update.found()) {
+                recorder.recordCarrierOptOut(sid);
+            }
+        } catch (DataAccessException | TransactionException | OptOutNotRecordedException | OptOutTimeoutException e) {
+            // Twilio retries a 503 thanks to the connection overrides of the StatusCallback, and the reconciliation
+            // reads the status again later anyway.
             throw new DeliveryStatusNotRecordedException(e);
         }
 
-        if (update.applied() && target.isFailure()) {
-            String alertCode = errorCode != null ? "TWILIO_" + errorCode : "TWILIO_" + target.name();
-            log.error("NOTIFICATION_DELIVERY_FAILED outboxId={} offerId={} clinicId={} channel=SMS deliveryStatus={} errorCode={}",
-                    update.outboxId(), update.offerId(), update.clinicId(), target.name(), alertCode);
-            alerts.recordFailure(Channel.SMS, alertCode);
+        if (!update.found()) {
+            // A callback that arrived before the SID was stored, or of a message sent by another application. Counted,
+            // and logged once every UNKNOWN_SID_LOG_EVERY times, without the SID.
+            long count = unknownSids.incrementAndGet();
+            if (count % UNKNOWN_SID_LOG_EVERY == 1) {
+                log.info("DELIVERY_STATUS_UNKNOWN_SID count={}", count);
+            }
         }
+    }
+
+    /** Number of signed callbacks whose SID matched no row, since the start. */
+    public long unknownSidCount() {
+        return unknownSids.get();
     }
 
     private String signedUrl(HttpServletRequest request) {

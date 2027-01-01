@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.creneaulibre.backend.notification.DeliveryResult;
 import com.creneaulibre.backend.notification.NotificationSender;
 import com.fasterxml.jackson.databind.JsonNode;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -149,13 +150,15 @@ class SlotDeliveriesApiTest extends ApiTestSupport {
         long slotA = bookedSlot(clinicA);
 
         // Rule 3: another clinic's slot and an unknown slot return the exact same 404 status and body
-        String foreignBody = getAs(clinicB.token(), "/api/slots/" + slotA + "/deliveries")
+        var foreign = getAs(clinicB.token(), "/api/slots/" + slotA + "/deliveries")
                 .andExpect(error(404, "NOT_FOUND"))
-                .andReturn().getResponse().getContentAsString();
-        String unknownBody = getAs(clinicB.token(), "/api/slots/999999/deliveries")
+                .andReturn().getResponse();
+        var unknown = getAs(clinicB.token(), "/api/slots/999999/deliveries")
                 .andExpect(error(404, "NOT_FOUND"))
-                .andReturn().getResponse().getContentAsString();
-        assertThat(foreignBody).isEqualTo(unknownBody);
+                .andReturn().getResponse();
+        assertThat(foreign.getContentAsString()).isEqualTo(unknown.getContentAsString());
+        // m4: the headers too, so that nothing tells the two cases apart.
+        assertThat(headersOf(foreign)).isEqualTo(headersOf(unknown));
 
         // Unauthenticated request returns 401
         getAs(null, "/api/slots/" + slotA + "/deliveries")
@@ -167,6 +170,77 @@ class SlotDeliveriesApiTest extends ApiTestSupport {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.summary.pending").value(0))
                 .andExpect(jsonPath("$.items.length()").value(0));
+    }
+
+    private static Map<String, List<String>> headersOf(org.springframework.mock.web.MockHttpServletResponse response) {
+        Map<String, List<String>> headers = new java.util.TreeMap<>();
+        for (String name : response.getHeaderNames()) {
+            headers.put(name.toLowerCase(java.util.Locale.ROOT), response.getHeaders(name).stream().sorted().toList());
+        }
+        return headers;
+    }
+
+    /** m3: one errorCode format, the numeric carrier code; absent when the failure has no carrier code. */
+    @Test
+    void errorCodeIsTheNumericCarrierCodeOrAbsent() throws Exception {
+        Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+        addPatient(clinic, "Bruno Gagnon", "+15145552345", null, "SMS");
+        addPatient(clinic, "Chloe Roy", "+15145553456", null, "SMS");
+        long slotId = bookedSlot(clinic);
+        doReturn(DeliveryResult.sent()).when(notificationSender).send(any());
+        postAs(clinic.token(), clinic.path("/slots/" + slotId + "/cancel"), null).andExpect(status().isOk());
+        waitUntilSent();
+        jdbc.update("""
+                UPDATE notification_outbox o SET status = 'SENT', delivery_status = 'UNDELIVERED',
+                    delivery_error_code = '30003'
+                WHERE offer_id = (SELECT so.id FROM slot_offers so JOIN waitlist_entries w ON w.id = so.waitlist_entry_id
+                    WHERE so.slot_id = ? AND w.patient_name = 'Bruno Gagnon')""", slotId);
+        // Failed before Twilio accepted it: only an application code, which is not exposed.
+        jdbc.update("""
+                UPDATE notification_outbox o SET status = 'FAILED', delivery_status = NULL,
+                    last_error_code = 'TWILIO_CONNECTION_FAILED'
+                WHERE offer_id = (SELECT so.id FROM slot_offers so JOIN waitlist_entries w ON w.id = so.waitlist_entry_id
+                    WHERE so.slot_id = ? AND w.patient_name = 'Chloe Roy')""", slotId);
+
+        String body = getAs(clinic.token(), "/api/slots/" + slotId + "/deliveries")
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        Map<String, JsonNode> byName = new java.util.HashMap<>();
+        json.readTree(body).get("items").forEach(item -> byName.put(item.get("recipient").get("displayName").asText(), item));
+        assertThat(byName.get("Bruno Gagnon").get("status").asText()).isEqualTo("FAILED");
+        assertThat(byName.get("Bruno Gagnon").get("errorCode").asText()).isEqualTo("30003");
+        assertThat(byName.get("Chloe Roy").get("status").asText()).isEqualTo("FAILED");
+        assertThat(byName.get("Chloe Roy").hasNonNull("errorCode")).isFalse();
+        assertThat(body).doesNotContain("TWILIO_");
+    }
+
+    /** m5: a local part of one character is not shown. */
+    @Test
+    void masksAnEmailWhoseLocalPartHasOneCharacter() throws Exception {
+        Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+        addPatient(clinic, "Zoe", null, "z@clinique.ca", "EMAIL");
+        long slotId = bookedSlot(clinic);
+        doReturn(DeliveryResult.sent()).when(notificationSender).send(any());
+        postAs(clinic.token(), clinic.path("/slots/" + slotId + "/cancel"), null).andExpect(status().isOk());
+        waitUntilSent();
+
+        String body = getAs(clinic.token(), "/api/slots/" + slotId + "/deliveries")
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(json.readTree(body).get("items").get(0).get("recipient").get("maskedContact").asText())
+                .isEqualTo("\u2022\u2022\u2022@clinique.ca");
+    }
+
+    private void waitUntilSent() throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (System.currentTimeMillis() < deadline) {
+            Integer pending = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM notification_outbox WHERE status = 'PENDING'", Integer.class);
+            if (pending != null && pending == 0) {
+                return;
+            }
+            Thread.sleep(20);
+        }
     }
 
     private void addPatient(Session clinic, String name, String phone, String email, String channel) throws Exception {

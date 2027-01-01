@@ -71,7 +71,7 @@ class TwilioSmsNotificationSender implements NotificationSender {
                 .uri(url)
                 .headers(headers -> headers.setBasicAuth(credentials))
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .body(form), notification.channel(), "Twilio");
+                .body(form), notification.channel(), "Twilio", true);
         if (reply.code() == UNSUBSCRIBED_RECIPIENT) {
             afterRelease.accept(() -> recordOptOut(notification));
         }
