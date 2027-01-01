@@ -359,6 +359,8 @@ const fr = {
     errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
     errorBusy:
       "Service momentanément occupé, réessayez dans quelques secondes.",
+    errorBusyUncertain:
+      "Service momentanément occupé, réessayez dans quelques secondes. Vérifiez la liste avant de réessayer, pour éviter un doublon.",
     subscriptionPastDue:
       "Votre dernier paiement a échoué. Régularisez-le pour continuer à offrir vos annulations à la liste d'attente.",
     subscriptionCanceled:
@@ -425,6 +427,8 @@ const fr = {
       "Ce rendez-vous ne peut plus être annulé. Vérifiez son statut dans la liste.",
     cancelUncertain:
       "Nous n'avons pas pu confirmer l'annulation. Vérifiez votre connexion, puis le statut du créneau avant de réessayer.",
+    cancelBusy:
+      "Service momentanément occupé, réessayez dans quelques secondes. Vérifiez le statut du créneau avant de réessayer.",
     offersLoading: "Chargement des offres…",
     offersEmpty: "Aucune offre pour ce créneau",
     offersFailed:
@@ -486,6 +490,9 @@ const fr = {
       "Cette inscription a déjà obtenu un créneau ou a déjà été annulée. Vérifiez son statut dans la liste.",
     removeUncertain:
       "Nous n'avons pas pu confirmer le retrait. Vérifiez votre connexion, puis le statut du patient avant de réessayer.",
+    /** After a removal or the confirmation of a consent. */
+    patientBusy:
+      "Service momentanément occupé, réessayez dans quelques secondes. Vérifiez le statut du patient avant de réessayer.",
     addEntry: "Ajouter un patient",
     addingEntry: "Ajout du patient…",
     entryAdded: "Le patient est ajouté à la liste d'attente.",
@@ -619,6 +626,8 @@ const fr = {
       "Retirez les tabulations, sauts de ligne et autres caractères invisibles.",
     contactUncertain:
       "Nous n'avons pas pu confirmer l'enregistrement. Vérifiez votre connexion et réessayez.",
+    contactBusy:
+      "Service momentanément occupé, réessayez dans quelques secondes. Vérifiez les coordonnées enregistrées de la clinique avant de réessayer.",
     contactForbidden:
       "Seul le propriétaire de la clinique peut modifier ces coordonnées.",
   },
@@ -1391,6 +1400,8 @@ const en: Dictionary = {
     errorRateLimited: "Too many attempts. Please try again in a moment.",
     errorBusy:
       "The service is busy right now. Please try again in a few seconds.",
+    errorBusyUncertain:
+      "The service is busy right now. Please try again in a few seconds. Check the list before trying again, to avoid a duplicate.",
     subscriptionPastDue:
       "Your last payment failed. Update your payment to keep offering cancellations to your waitlist.",
     subscriptionCanceled:
@@ -1457,6 +1468,8 @@ const en: Dictionary = {
       "This appointment can no longer be cancelled. Check its status in the list.",
     cancelUncertain:
       "We could not confirm the cancellation. Check your connection, then check the slot's status before trying again.",
+    cancelBusy:
+      "The service is busy right now. Please try again in a few seconds. Check the slot's status before trying again.",
     offersLoading: "Loading offers…",
     offersEmpty: "No offers for this slot",
     offersFailed:
@@ -1516,6 +1529,8 @@ const en: Dictionary = {
       "This patient already got a slot or was already removed. Check their status in the list.",
     removeUncertain:
       "We could not confirm the removal. Check your connection, then check the patient's status before trying again.",
+    patientBusy:
+      "The service is busy right now. Please try again in a few seconds. Check the patient's status before trying again.",
     addEntry: "Add a patient",
     addingEntry: "Adding patient…",
     entryAdded: "The patient has been added to the waitlist.",
@@ -1648,6 +1663,8 @@ const en: Dictionary = {
       "Remove any tabs, line breaks and other invisible characters.",
     contactUncertain:
       "We could not confirm that this was saved. Check your connection and try again.",
+    contactBusy:
+      "The service is busy right now. Please try again in a few seconds. Check the clinic's saved contact details before trying again.",
     contactForbidden: "Only the clinic owner can change these details.",
   },
   nav: {

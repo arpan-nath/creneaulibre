@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DashboardLayout from "@/app/(site)/dashboard/layout";
@@ -7,7 +7,11 @@ import LoginPage from "@/app/(site)/login/page";
 import { refreshSession, signIn } from "@/lib/session";
 import { visit } from "@/test/navigation";
 import { renderInLanguage } from "@/test/renderInLanguage";
-import { BUSY_TEXTS, SERVICE_BUSY_BODY } from "@/test/serviceBusy";
+import {
+  BUSY_ACTION_TEXTS,
+  BUSY_TEXTS,
+  SERVICE_BUSY_BODY,
+} from "@/test/serviceBusy";
 import { AcceptInvitation } from "./AcceptInvitation";
 import { ClaimOffer } from "./ClaimOffer";
 import { PublicWaitlistForm } from "./PublicWaitlistForm";
@@ -37,6 +41,19 @@ const ME = {
   trialEndsAt: null,
   address: null,
   phone: null,
+};
+const ENTRY = {
+  id: 7,
+  clinicId: 1,
+  serviceId: 1,
+  patientName: "Marie Roy",
+  patientEmail: null,
+  patientPhone: "+15145550199",
+  notifyChannel: "SMS",
+  status: "WAITING",
+  createdAt: "2026-12-20T15:00:00Z",
+  smsStatus: "NO_CONSENT",
+  emailStatus: "NOT_PROVIDED",
 };
 const IN_ONE_HOUR = new Date(Date.now() + 3_600_000).toISOString();
 
@@ -92,6 +109,14 @@ const TEXTS = {
     serviceName: "Nom du service",
     duration: "Durée en minutes",
     addService: "Ajouter un service",
+    cancelSlot: /^Annuler, /,
+    cancelConfirm: "Annuler le rendez-vous",
+    remove: "Retirer de la liste, Marie Roy",
+    removeConfirm: "Confirmer le retrait",
+    attest: "Confirmer le consentement, SMS, Marie Roy",
+    attestConfirm: "Confirmer le consentement",
+    clinicPhone: /^Téléphone de la clinique/,
+    save: "Enregistrer",
   },
   en: {
     retry: "Try again",
@@ -113,17 +138,32 @@ const TEXTS = {
     serviceName: "Service name",
     duration: "Duration in minutes",
     addService: "Add a service",
+    cancelSlot: /^Cancel, /,
+    cancelConfirm: "Cancel appointment",
+    remove: "Remove from waitlist, Marie Roy",
+    removeConfirm: "Confirm removal",
+    attest: "Confirm consent, SMS, Marie Roy",
+    attestConfirm: "Confirm consent",
+    clinicPhone: /^Clinic phone/,
+    save: "Save",
   },
 } as const;
 
 describe.each(["fr", "en"] as const)("503 SERVICE_BUSY (%s)", (lang) => {
   const text = TEXTS[lang];
-  const click = async (name: string) =>
+  const click = async (name: string | RegExp) =>
     userEvent.click(await screen.findByRole("button", { name }));
-  const type = (label: string, value: string) =>
+  const type = (label: string | RegExp, value: string) =>
     userEvent.type(screen.getByLabelText(label), value);
+  // A string matches the whole text: the plain message has no warning.
   const expectBusy = async () =>
     expect(await screen.findByText(BUSY_TEXTS[lang])).toBeVisible();
+  const expectActionBusy = async (
+    action: keyof (typeof BUSY_ACTION_TEXTS)["fr"],
+  ) =>
+    expect(
+      await screen.findByText(BUSY_ACTION_TEXTS[lang][action]),
+    ).toBeVisible();
 
   describe("Unsubscribe", () => {
     const PATH = "/public/unsubscribe/token";
@@ -333,10 +373,91 @@ describe.each(["fr", "en"] as const)("503 SERVICE_BUSY (%s)", (lang) => {
       await type(text.serviceName, "Nettoyage");
       await type(text.duration, "30");
       await click(text.addService);
-      await expectBusy();
+      await expectActionBusy("form");
       // The service may exist: the list shows it before any new attempt.
       await waitFor(() => expect(count("GET /clinics/1/services")).toBe(2));
       expect(count("POST /clinics/1/services")).toBe(1);
+    });
+
+    it("on submission, with the plain message for the reading that follows", async () => {
+      answers["POST /clinics/1/services"] = [BUSY];
+      answers["GET /clinics/1/services"] = [ok([]), BUSY];
+      open();
+      await screen.findByRole("button", { name: text.addService });
+      await type(text.serviceName, "Nettoyage");
+      await type(text.duration, "30");
+      await click(text.addService);
+      await expectActionBusy("form");
+      await expectBusy();
+      expect(count("POST /clinics/1/services")).toBe(1);
+    });
+
+    it("when cancelling a slot", async () => {
+      const now = Date.now();
+      answers["GET /clinics/1/slots"] = [
+        ok([
+          {
+            id: 5,
+            clinicId: 1,
+            serviceId: 1,
+            practitionerName: "Dre Lavoie",
+            startsAt: new Date(now).toISOString(),
+            endsAt: new Date(now + 1_800_000).toISOString(),
+            status: "BOOKED",
+          },
+        ]),
+      ];
+      answers["GET /clinics/1/slots/5/cancel-preview"] = [
+        ok({
+          slotId: 5,
+          serviceId: 1,
+          serviceName: "Nettoyage",
+          waveSize: 3,
+          totalEligible: 0,
+          recipients: [],
+        }),
+      ];
+      answers["POST /clinics/1/slots/5/cancel"] = [BUSY];
+      visit("/dashboard");
+      open();
+      await click(text.cancelSlot);
+      await click(text.cancelConfirm);
+      await expectActionBusy("slot");
+      expect(count("POST /clinics/1/slots/5/cancel")).toBe(1);
+    });
+
+    it("when removing a patient", async () => {
+      answers["GET /clinics/1/waitlist"] = [ok([ENTRY])];
+      answers["POST /clinics/1/waitlist/7/cancel"] = [BUSY];
+      visit("/dashboard?tab=waitlist");
+      open();
+      await click(text.remove);
+      await click(text.removeConfirm);
+      await expectActionBusy("patient");
+      expect(count("POST /clinics/1/waitlist/7/cancel")).toBe(1);
+    });
+
+    it("when confirming a consent", async () => {
+      answers["GET /clinics/1/waitlist"] = [ok([ENTRY])];
+      answers["POST /clinics/1/waitlist/7/consent"] = [BUSY];
+      visit("/dashboard?tab=waitlist");
+      open();
+      await click(text.attest);
+      const group = screen.getByRole("group", { name: text.attest });
+      await userEvent.click(within(group).getByRole("checkbox"));
+      await click(text.attestConfirm);
+      await expectActionBusy("patient");
+      expect(count("POST /clinics/1/waitlist/7/consent")).toBe(1);
+    });
+
+    it("when saving the contact details", async () => {
+      answers["PATCH /clinics/1/contact"] = [BUSY];
+      open();
+      await screen.findByRole("button", { name: text.save });
+      await type(text.clinicPhone, "514-555-0123");
+      await click(text.save);
+      await expectActionBusy("contact");
+      expect(count("PATCH /clinics/1/contact")).toBe(1);
     });
   });
 });

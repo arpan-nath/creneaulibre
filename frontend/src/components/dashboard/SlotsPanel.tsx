@@ -222,7 +222,11 @@ export function SlotsPanel({
           onRefresh();
         } else {
           setCancelError(
-            message === "errorUncertain" ? "cancelUncertain" : message,
+            message === "errorUncertain"
+              ? "cancelUncertain"
+              : message === "errorBusyUncertain"
+                ? "cancelBusy"
+                : message,
           );
         }
       }

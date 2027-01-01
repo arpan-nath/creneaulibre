@@ -248,6 +248,7 @@ export function WaitlistPanel({
         return error.status === 404 ? "removeNotFound" : "removeConflict";
       }
     }
+    if (message === "errorBusyUncertain") return "patientBusy";
     return message === "errorUncertain" ? "removeUncertain" : message;
   }
 
@@ -275,6 +276,7 @@ export function WaitlistPanel({
       }
       if (error.code === "INVALID_CONTACT") return INVALID_CONTACTS[channel];
     }
+    if (message === "errorBusyUncertain") return "patientBusy";
     if (message === "errorUncertain") return "attestUncertain";
     // There is no field to check here.
     return message === "errorInvalid" ? "errorGeneric" : message;

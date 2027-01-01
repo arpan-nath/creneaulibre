@@ -30,6 +30,7 @@ import {
   isAuthError,
   isSubscriptionRequired,
   isUncertain,
+  toLoadErrorKey,
   toMessageKey,
   type MessageKey,
 } from "./shared";
@@ -143,7 +144,7 @@ function ClinicDashboard({
         if (isAccessDenied(error)) setAccessDenied(true);
         if (isAuthError(error)) expireSession(epoch);
         else {
-          const key = toMessageKey(error);
+          const key = toLoadErrorKey(error);
           setLoadError(LOAD_ERRORS.includes(key) ? key : null);
           setStatus("failed");
         }
