@@ -16,7 +16,7 @@ export interface LegalContent {
 export const privacy: Record<Lang, LegalContent> = {
   fr: {
     title: "Politique de confidentialité",
-    updated: "Dernière mise à jour : décembre 2026",
+    updated: "Dernière mise à jour : 31 décembre 2026",
     intro:
       "Cette politique explique quels renseignements personnels CréneauLibre recueille, à quoi ils servent, qui les traite et comment exercer vos droits, conformément à la Loi 25 du Québec et à la Loi canadienne anti-pourriel (LCAP).",
     sections: [
@@ -108,6 +108,14 @@ export const privacy: Record<Lang, LegalContent> = {
         ],
       },
       {
+        title: "Consentement et désinscription",
+        blocks: [
+          "Le consentement est demandé séparément pour chaque canal, SMS et courriel. Lorsqu'une personne s'inscrit elle-même en ligne, elle coche une case pour chaque canal choisi ; aucune case n'est cochée d'avance.",
+          "Lorsqu'une clinique ajoute elle-même un patient à sa liste d'attente, elle doit attester, pour chaque moyen de contact saisi, que ce patient a accepté de recevoir des messages de la clinique par ce canal au sujet des places libérées. La clinique est responsable d'obtenir ce consentement avant l'ajout.",
+          "Vous pouvez retirer votre consentement à tout moment : répondez STOP à un SMS pour ne plus recevoir de SMS de CréneauLibre, pour toutes les cliniques qui utilisent ce service, ou utilisez le lien de désinscription présent dans chaque courriel pour ne plus recevoir les courriels de cette clinique. La désinscription d'un canal ne s'applique pas à l'autre. La clinique ne peut pas annuler votre désinscription ni réactiver un canal dont vous vous êtes désinscrit.",
+        ],
+      },
+      {
         title: "Vos droits",
         blocks: [
           "Conformément à la Loi 25 et à la LCAP, vous disposez en tout temps des droits suivants :",
@@ -126,7 +134,7 @@ export const privacy: Record<Lang, LegalContent> = {
             },
             {
               term: "Retrait du consentement",
-              text: "cesser de recevoir des alertes et quitter la liste d'attente.",
+              text: "vous désinscrire d'un canal (STOP pour les SMS, dans toutes les cliniques utilisant ce service ; lien de désinscription pour les courriels de la clinique concernée) ou demander à la clinique de vous retirer de la liste d'attente.",
             },
           ],
           `Pour exercer ces droits, adressez-vous à votre clinique ou écrivez à ${CONTACT_EMAIL}. Pour ne plus recevoir de SMS, vous pouvez aussi répondre STOP à l'un de nos messages.`,
@@ -143,7 +151,7 @@ export const privacy: Record<Lang, LegalContent> = {
   },
   en: {
     title: "Privacy Policy",
-    updated: "Last updated: December 2026",
+    updated: "Last updated: December 31, 2026",
     intro:
       "This policy explains what personal information CréneauLibre collects, what it is used for, who processes it and how to exercise your rights, in accordance with Quebec's Law 25 and Canada's Anti-Spam Legislation (CASL).",
     sections: [
@@ -235,6 +243,14 @@ export const privacy: Record<Lang, LegalContent> = {
         ],
       },
       {
+        title: "Consent and unsubscribing",
+        blocks: [
+          "Consent is requested separately for each channel, text message (SMS) and email. When people sign up online themselves, they check one box for each channel they choose; no box is checked in advance.",
+          "When a clinic adds a patient to its waitlist itself, it must attest, for each contact method entered, that the patient agreed to receive messages from the clinic through that channel about freed-up slots. The clinic is responsible for obtaining this consent before adding the patient.",
+          "You can withdraw your consent at any time: reply STOP to a text message to stop receiving text messages from CréneauLibre, for every clinic that uses this service, or use the unsubscribe link in every email to stop receiving emails from that clinic. Unsubscribing from one channel does not apply to the other. The clinic cannot reverse your opt-out or reactivate a channel you unsubscribed from.",
+        ],
+      },
+      {
         title: "Your rights",
         blocks: [
           "In accordance with Law 25 and CASL, you have the following rights at any time:",
@@ -250,7 +266,7 @@ export const privacy: Record<Lang, LegalContent> = {
             { term: "Deletion", text: "have your information deleted." },
             {
               term: "Withdrawal of consent",
-              text: "stop receiving alerts and leave the waitlist.",
+              text: "unsubscribe from a channel (STOP for text messages, for every clinic using this service; unsubscribe link for that clinic's emails) or ask the clinic to remove you from the waitlist.",
             },
           ],
           `To exercise these rights, contact your clinic or write to ${CONTACT_EMAIL}. To stop receiving text messages, you can also reply STOP to any of them.`,

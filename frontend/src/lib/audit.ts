@@ -21,6 +21,12 @@ export const AUDIT_ACTIONS = [
   "STAFF_INVITATION_ACCEPTED",
   "STAFF_INVITATION_REVOKED",
   "STAFF_REMOVED",
+  "WAITLIST_CONSENT_RECORDED",
+  "WAITLIST_CONSENT_ATTESTED",
+  "WAITLIST_SMS_OPTED_OUT",
+  "WAITLIST_SMS_OPTED_IN",
+  "WAITLIST_SMS_CARRIER_OPT_OUT_21610",
+  "WAITLIST_EMAIL_UNSUBSCRIBED",
   "WAITLIST_ENTRY_DELETED",
   "CLINIC_CONTACT_UPDATED",
 ] as const satisfies readonly AuditAction[];
@@ -65,11 +71,44 @@ const TONES: Record<AuditAction, AuditTone> = {
   SERVICE_PRICE_CHANGED: "warning",
   SERVICE_DELETED: "danger",
   WAITLIST_ENTRY_DELETED: "danger",
+  WAITLIST_CONSENT_RECORDED: "success",
+  WAITLIST_CONSENT_ATTESTED: "success",
+  WAITLIST_SMS_OPTED_OUT: "danger",
+  // Not a success: START does not give a consent.
+  WAITLIST_SMS_OPTED_IN: "neutral",
+  WAITLIST_SMS_CARRIER_OPT_OUT_21610: "danger",
+  WAITLIST_EMAIL_UNSUBSCRIBED: "danger",
   CLINIC_CONTACT_UPDATED: "neutral",
 };
 
 export function auditActionTone(action: AuditLogItem["action"]): AuditTone {
   return lookup(TONES, action) ?? "muted";
+}
+
+/** Who did it: an account or, without one, what the source tells. */
+export function auditActorLabel(
+  {
+    action,
+    actorEmail,
+    metadata,
+  }: Pick<AuditLogItem, "action" | "actorEmail" | "metadata">,
+  lang: Lang,
+): string {
+  if (actorEmail) return actorEmail;
+  const { system, patientStop, patientStart, carrier, patientLink } =
+    dictionaries[lang].audit;
+  switch (metadata?.source) {
+    case "TWILIO_WEBHOOK":
+      if (action === "WAITLIST_SMS_OPTED_OUT") return patientStop;
+      if (action === "WAITLIST_SMS_OPTED_IN") return patientStart;
+      return system;
+    case "TWILIO_21610":
+      return carrier;
+    case "PUBLIC_UNSUBSCRIBE":
+      return patientLink;
+    default:
+      return system;
+  }
 }
 
 /** An unknown entity type is shown as sent by the API. */
@@ -147,6 +186,18 @@ const asSource: FormatValue = (value, lang) => {
   return source && (lookup(dictionaries[lang].audit.sources, source) ?? source);
 };
 
+const asChannel: FormatValue = (value, lang) => {
+  const channel = asText(value, lang);
+  if (!channel) return null;
+  const { audit, dashboard } = dictionaries[lang];
+  const names = { SMS: dashboard.badgeSms, EMAIL: dashboard.badgeEmail };
+  // A function, because "$" is special in a replacement string.
+  return audit.channel.replace(
+    "{channel}",
+    () => lookup<string>(names, channel) ?? channel,
+  );
+};
+
 const asOffers: FormatValue = (value, lang) => {
   if (typeof value !== "number") return null;
   const { offersOne, offersMany } = dictionaries[lang].audit;
@@ -163,6 +214,7 @@ const asServiceNumber: FormatValue = (value, lang) =>
 /** Metadata worth showing, in display order. The other fields are ignored. */
 const DETAILS: readonly [key: string, format: FormatValue][] = [
   ["source", asSource],
+  ["channel", asChannel],
   ["serviceName", asText],
   ["serviceId", asServiceNumber],
   ["name", asText],

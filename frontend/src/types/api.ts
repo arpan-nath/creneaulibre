@@ -134,6 +134,18 @@ export type NotifyChannel = "EMAIL" | "SMS" | "BOTH";
 
 export type WaitlistStatus = "WAITING" | "NOTIFIED" | "CLAIMED" | "CANCELLED";
 
+/** Consent of a patient for one channel. Only OK allows a message. */
+export type ChannelConsentStatus =
+  | "OK"
+  | "NO_CONSENT"
+  | "OPTED_OUT"
+  /** The channel cannot be used: the reason is never given nor shown. */
+  | "UNAVAILABLE"
+  | "NOT_PROVIDED";
+
+/** A single channel, unlike NotifyChannel. */
+export type ConsentChannel = Exclude<NotifyChannel, "BOTH">;
+
 export interface WaitlistEntryDto {
   id: number;
   clinicId: number;
@@ -144,6 +156,9 @@ export interface WaitlistEntryDto {
   notifyChannel: NotifyChannel;
   status: WaitlistStatus;
   createdAt: IsoDateString;
+  /** Read both through channelConsent(): one that is missing is unknown. */
+  smsStatus?: ChannelConsentStatus | null;
+  emailStatus?: ChannelConsentStatus | null;
 }
 
 /** Courriel et téléphone sont optionnels car NULL est permis dans le schéma. */
@@ -153,6 +168,14 @@ export interface CreateWaitlistEntryRequest {
   patientEmail?: string;
   patientPhone?: string;
   notifyChannel: NotifyChannel;
+  /** The clinic attests the consent of the patient for each contact it sends. */
+  smsConsentAttested?: true;
+  emailConsentAttested?: true;
+}
+
+export interface AttestConsentRequest {
+  channel: ConsentChannel;
+  consentAttested: true;
 }
 
 // 6. Réclamation publique
@@ -211,6 +234,12 @@ export interface PublicWaitlistJoinResponse {
   serviceName: string;
   notifyChannel: NotifyChannel;
   status: "WAITING";
+}
+
+/** Public email unsubscribe (section 8): same answer to GET and POST. */
+export interface PublicUnsubscribeDto {
+  clinicName: string;
+  emailUnsubscribed: boolean;
 }
 
 // 9. Billing and Stripe subscriptions
@@ -321,6 +350,12 @@ export type AuditAction =
   | "SERVICE_PRICE_CHANGED"
   | "SERVICE_DELETED"
   | "WAITLIST_ENTRY_DELETED"
+  | "WAITLIST_CONSENT_RECORDED"
+  | "WAITLIST_CONSENT_ATTESTED"
+  | "WAITLIST_SMS_OPTED_OUT"
+  | "WAITLIST_SMS_OPTED_IN"
+  | "WAITLIST_SMS_CARRIER_OPT_OUT_21610"
+  | "WAITLIST_EMAIL_UNSUBSCRIBED"
   | "CLINIC_CONTACT_UPDATED";
 
 export interface AuditLogItem {
@@ -329,7 +364,7 @@ export interface AuditLogItem {
   action: AuditAction | (string & {});
   entityType: string;
   entityId: number | null;
-  /** The actor fields are null for an event triggered by the system. */
+  /** The actor fields are null when nobody was signed in, such as a patient. */
   actorUserId: number | null;
   actorEmail: string | null;
   actorRole: UserRole | null;
@@ -422,6 +457,8 @@ export type KnownApiErrorCode =
   // 400
   | "VALIDATION_ERROR"
   | "BAD_REQUEST"
+  | "CONSENT_REQUIRED"
+  | "INVALID_CONTACT"
   | "INVALID_SIGNATURE"
   // 401
   | "UNAUTHORIZED"
@@ -440,6 +477,9 @@ export type KnownApiErrorCode =
   | "SLOT_ALREADY_CLAIMED"
   | "WAITLIST_ENTRY_INELIGIBLE"
   | "WAITLIST_ALREADY_JOINED"
+  | "CONTACT_NOT_PROVIDED"
+  | "CHANNEL_OPTED_OUT"
+  | "CHANNEL_UNAVAILABLE"
   | "SLOT_NOT_BOOKED"
   | "SUBSCRIPTION_ALREADY_ACTIVE"
   | "INVITATION_ALREADY_PENDING"

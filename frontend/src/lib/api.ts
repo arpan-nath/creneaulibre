@@ -2,6 +2,7 @@ import type {
   AcceptInvitationRequest,
   AdminStatsResponse,
   ApiErrorCode,
+  AttestConsentRequest,
   AuditLogPageResponse,
   AuditLogParams,
   AuthResponse,
@@ -12,11 +13,13 @@ import type {
   CalendarImportIcsResponse,
   CancelPreviewResponse,
   CancelSlotResponse,
+  ChannelConsentStatus,
   CheckoutSessionRequest,
   CheckoutSessionResponse,
   ClaimOfferResponse,
   ClinicContactRequest,
   ClinicContactResponse,
+  ConsentChannel,
   CreateServiceRequest,
   CreateSlotRequest,
   CreateStaffInvitationRequest,
@@ -28,6 +31,7 @@ import type {
   PublicClinicDto,
   PublicInvitationDto,
   PublicOfferResponse,
+  PublicUnsubscribeDto,
   PublicWaitlistJoinRequest,
   PublicWaitlistJoinResponse,
   RegisterRequest,
@@ -69,6 +73,29 @@ export class ApiError extends Error {
 /** The request was refused before being processed: it is safe to retry. */
 export function isRateLimited(error: unknown): boolean {
   return error instanceof ApiError && error.status === 429;
+}
+
+/**
+ * The contact that the API refused with INVALID_CONTACT, or null for any other
+ * error. Only the message, always in French, tells which one it is. If it names
+ * no contact of the request, the phone comes first, as in the checks of the API.
+ */
+export function rejectedContact(
+  error: unknown,
+  sent: { patientPhone?: string; patientEmail?: string },
+): ConsentChannel | null {
+  if (!(error instanceof ApiError) || error.code !== "INVALID_CONTACT") {
+    return null;
+  }
+  const { patientPhone, patientEmail } = sent;
+  if (patientPhone && error.message === "Le téléphone du patient est invalide.") {
+    return "SMS";
+  }
+  if (patientEmail && error.message === "Le courriel du patient est invalide.") {
+    return "EMAIL";
+  }
+  if (patientPhone) return "SMS";
+  return patientEmail ? "EMAIL" : null;
 }
 
 interface RequestOptions {
@@ -265,6 +292,29 @@ export function joinPublicWaitlist(
   });
 }
 
+// Public email unsubscribe. The token identifies the patient and the clinic.
+/** Read-only: mail scanners open links, so nothing changes before the POST. */
+export function getUnsubscribe(
+  token: string,
+  signal?: AbortSignal,
+): Promise<PublicUnsubscribeDto> {
+  return request(`/public/unsubscribe/${encodeURIComponent(token)}`, {
+    cache: "no-store",
+    signal,
+  });
+}
+
+/** Idempotent: safe to send again. */
+export function unsubscribeEmail(
+  token: string,
+  signal?: AbortSignal,
+): Promise<PublicUnsubscribeDto> {
+  return request(`/public/unsubscribe/${encodeURIComponent(token)}`, {
+    method: "POST",
+    signal,
+  });
+}
+
 // Services (session cookie)
 export function getServices(
   clinicId: number,
@@ -383,6 +433,48 @@ export function cancelWaitlistEntry(
     method: "POST",
     signal,
   });
+}
+
+/**
+ * Refused with 409 for a channel the patient opted out of, a missing contact or
+ * an entry that is no longer active: the code tells them apart.
+ */
+export function attestWaitlistConsent(
+  clinicId: number,
+  entryId: number,
+  channel: ConsentChannel,
+  signal?: AbortSignal,
+): Promise<WaitlistEntryDto> {
+  const body: AttestConsentRequest = { channel, consentAttested: true };
+  return request(`/clinics/${clinicId}/waitlist/${entryId}/consent`, {
+    method: "POST",
+    body,
+    signal,
+  });
+}
+
+const CONSENT_STATUSES: readonly string[] = [
+  "OK",
+  "NO_CONSENT",
+  "OPTED_OUT",
+  "UNAVAILABLE",
+  "NOT_PROVIDED",
+] satisfies ChannelConsentStatus[];
+
+/**
+ * Consent of an entry for one channel, or null when it is unknown: a status that
+ * is missing or new to this frontend never counts as a consent.
+ */
+export function channelConsent(
+  entry: WaitlistEntryDto,
+  channel: ConsentChannel,
+): ChannelConsentStatus | null {
+  const [status, contact] =
+    channel === "SMS"
+      ? [entry.smsStatus, entry.patientPhone]
+      : [entry.emailStatus, entry.patientEmail];
+  if (status != null && CONSENT_STATUSES.includes(status)) return status;
+  return contact ? null : "NOT_PROVIDED";
 }
 
 // Billing (session cookie)

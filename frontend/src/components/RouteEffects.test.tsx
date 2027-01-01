@@ -1,6 +1,7 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { metadata as claim } from "@/app/(patient)/claim/[token]/page";
+import { metadata as unsubscribe } from "@/app/(patient)/unsubscribe/[token]/page";
 import { metadata as waitlist } from "@/app/(patient)/waitlist/[clinicSlug]/page";
 import { metadata as audit } from "@/app/(site)/dashboard/audit/page";
 import { metadata as billing } from "@/app/(site)/dashboard/billing/page";
@@ -42,6 +43,7 @@ describe("titles", () => {
     ["/terms", terms],
     ["/claim/abc", claim],
     ["/waitlist/abc", waitlist],
+    ["/unsubscribe/abc", unsubscribe],
     ["/invite/abc", invite],
     ["/dashboard/team", team],
     ["/dashboard/calendar", calendar],

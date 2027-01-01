@@ -344,3 +344,57 @@ it.each([
     entityType: "CLINIC",
   });
 });
+
+it.each([
+  [
+    "fr",
+    [
+      ["Désinscription des SMS (STOP)", "Patient (STOP)", "Réponse par SMS · Canal : SMS"],
+      ["Désinscription des SMS annulée (START)", "Patient (START)", "Réponse par SMS · Canal : SMS"],
+      ["SMS bloqués par l'opérateur (21610)", "Opérateur (21610)", "Envoi refusé par Twilio (erreur 21610) · Canal : SMS"],
+      ["Désinscription des courriels", "Patient (lien de désinscription)", "Lien de désinscription · Canal : Courriel"],
+    ],
+  ],
+  [
+    "en",
+    [
+      ["Unsubscribed from SMS (STOP)", "Patient (STOP)", "Text message reply · Channel: SMS"],
+      ["SMS opt-out cancelled (START)", "Patient (START)", "Text message reply · Channel: SMS"],
+      ["SMS blocked by the carrier (21610)", "Carrier (21610)", "Message refused by Twilio (error 21610) · Channel: SMS"],
+      ["Unsubscribed from emails", "Patient (unsubscribe link)", "Unsubscribe link · Channel: Email"],
+    ],
+  ],
+] as const)("shows and filters the choices of the patients (%s)", async (lang, expected) => {
+  const choices = [
+    ["WAITLIST_SMS_OPTED_OUT", "TWILIO_WEBHOOK", "SMS"],
+    ["WAITLIST_SMS_OPTED_IN", "TWILIO_WEBHOOK", "SMS"],
+    ["WAITLIST_SMS_CARRIER_OPT_OUT_21610", "TWILIO_21610", "SMS"],
+    ["WAITLIST_EMAIL_UNSUBSCRIBED", "PUBLIC_UNSUBSCRIBE", "EMAIL"],
+  ] as const;
+  getLogs.mockResolvedValue(
+    pageOf(
+      choices.map(([action, source, channel], id) => ({
+        ...SYSTEM_EVENT,
+        id,
+        action,
+        entityType: "WAITLIST_ENTRY",
+        entityId: 7,
+        metadata: { source, channel },
+      })),
+    ),
+  );
+  renderInLanguage(lang, <AuditLogPanel role="OWNER" epoch={3} />);
+  const [, ...rows] = await screen.findAllByRole("row");
+  expect(rows).toHaveLength(choices.length);
+  for (const [index, texts] of expected.entries()) {
+    const row = within(rows[index]);
+    for (const text of texts) expect(row.getByText(text)).toBeVisible();
+  }
+  for (const [index, [action]] of choices.entries()) {
+    await userEvent.selectOptions(
+      screen.getByLabelText("Action"),
+      expected[index][0],
+    );
+    expect(lastParams()).toMatchObject({ page: 0, action });
+  }
+});

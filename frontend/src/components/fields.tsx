@@ -4,6 +4,7 @@ import { useState } from "react";
 import type {
   InputHTMLAttributes,
   ReactNode,
+  Ref,
   SelectHTMLAttributes,
   TextareaHTMLAttributes,
 } from "react";
@@ -191,6 +192,50 @@ export function TextAreaField({
         className={`${control} block py-2`}
       />
     </FieldLayout>
+  );
+}
+
+/** Explicit consent (CASL, Law 25): the caller must never check it in advance. */
+export function CheckboxField({
+  id,
+  name,
+  label,
+  error,
+  checked,
+  disabled,
+  ref,
+  onChange,
+}: Pick<FieldProps, "id" | "name" | "label" | "error"> & {
+  checked: boolean;
+  disabled?: boolean;
+  ref?: Ref<HTMLInputElement>;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="min-w-0">
+      <label
+        className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border bg-surface p-3.5 text-[0.9375rem] text-stone-900 has-checked:border-teal-800 has-checked:bg-teal-50 has-disabled:cursor-not-allowed ${error ? "border-rose-700" : "border-stone-500"}`}
+      >
+        <input
+          {...describe(id, error, error, undefined)}
+          ref={ref}
+          type="checkbox"
+          id={id}
+          name={name}
+          required
+          checked={checked}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.checked)}
+          className="mt-0.5 size-6 shrink-0 accent-teal-800"
+        />
+        <span className="min-w-0 break-words">{label}</span>
+      </label>
+      {error && (
+        <p id={`${id}-note`} className="mt-1.5 text-sm text-rose-700">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 
