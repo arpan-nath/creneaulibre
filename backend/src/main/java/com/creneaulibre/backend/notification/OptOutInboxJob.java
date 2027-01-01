@@ -147,7 +147,7 @@ public class OptOutInboxJob {
             // Not processed, and never deleted here: kept for inspection. Claimed until the end of the lease, so that it is
             // not reported at each run. The stored value is not logged: it could contain anything.
             log.error("{} id={}: unknown type, kept for inspection", OPT_OUT_NOT_APPLIED, request.id());
-            alerts.recordFailure(request.clinicId() != null ? Channel.EMAIL : Channel.SMS, OPT_OUT_NOT_APPLIED);
+            alerts.recordFailure(request.isAboutEmail() ? Channel.EMAIL : Channel.SMS, OPT_OUT_NOT_APPLIED);
             return false;
         }
         OptionalInt changed;

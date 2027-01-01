@@ -61,6 +61,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -550,6 +551,78 @@ class OptOutInboxTest {
         assertThat(status(marie, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.UNAVAILABLE);
         assertThat(status(other, ContactChannel.SMS)).isEqualTo(ChannelConsentStatus.UNAVAILABLE);
         verify(alerts, times(1)).recordFailure(Channel.SMS, "OPT_OUT_NOT_APPLIED");
+    }
+
+    /** An unsubscription is about one clinic: so is a request about an email that is not understood. */
+    @Test
+    void anUnknownTypeAboutAnEmailOnlyConcernsItsClinic(CapturedOutput output) {
+        WaitlistEntry elsewhere = marieInAnotherClinic();
+        long unknown = receiveUnknown(EMAIL, clinicId());
+
+        assertThat(email(marie, EMAIL).outcome()).isEqualTo(DeliveryResult.Outcome.REFUSED);
+        assertThat(email(elsewhere, EMAIL)).isEqualTo(DeliveryResult.sent());
+        assertThat(send(marie)).isEqualTo(DeliveryResult.sent());
+
+        CLOCK.advance(Duration.ofSeconds(1));
+        inbox.recordUnsubscription(marie.getId(), clinicId(), EMAIL, OptOutDeadline.start());
+        long waiting = lastId();
+        inbox.recordUnsubscription(elsewhere.getId(), elsewhere.getClinic().getId(), EMAIL, OptOutDeadline.start());
+        job.applyDue();
+        job.applyDue();
+
+        assertThat(status(elsewhere, ContactChannel.EMAIL)).isEqualTo(ChannelConsentStatus.OPTED_OUT);
+        assertThat(jdbc.queryForList("SELECT id FROM inbound_opt_outs ORDER BY id", Long.class))
+                .containsExactly(unknown, waiting);
+        assertThat(output.getOut().lines().filter(line -> line.contains("OPT_OUT_NOT_APPLIED"))).singleElement().asString()
+                .contains("ERROR", "id=" + unknown);
+        verify(alerts, times(1)).recordFailure(Channel.EMAIL, "OPT_OUT_NOT_APPLIED");
+        assertThat(output).doesNotContain(EMAIL);
+    }
+
+    /** Nobody knows which clinic it is about: when in doubt, nothing is sent. The SMS are not concerned. */
+    @Test
+    void anUnknownTypeAboutAnEmailWithoutAClinicConcernsThemAll() {
+        WaitlistEntry elsewhere = marieInAnotherClinic();
+        long unknown = receiveUnknown(EMAIL, null);
+
+        assertThat(email(marie, EMAIL).outcome()).isEqualTo(DeliveryResult.Outcome.REFUSED);
+        assertThat(email(elsewhere, EMAIL).outcome()).isEqualTo(DeliveryResult.Outcome.REFUSED);
+        assertThat(send(marie)).isEqualTo(DeliveryResult.sent());
+
+        CLOCK.advance(Duration.ofSeconds(1));
+        inbox.recordUnsubscription(elsewhere.getId(), elsewhere.getClinic().getId(), EMAIL, OptOutDeadline.start());
+        // What waits behind it is not claimed in vain at each run.
+        assertThat(inbox.findDue(CLOCK.instant(), 0, 10)).containsExactly(unknown);
+        job.applyDue();
+
+        assertThat(rows()).isEqualTo(2);
+        verify(alerts, times(1)).recordFailure(Channel.EMAIL, "OPT_OUT_NOT_APPLIED");
+    }
+
+    /** Like a STOP: about the number, in all the clinics, even if a clinic is written in the row. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anUnknownTypeAboutAPhoneConcernsAllTheClinics(boolean withClinic) {
+        WaitlistEntry elsewhere = marieInAnotherClinic();
+        long unknown = receiveUnknown(PHONE, withClinic ? clinicId() : null);
+
+        assertThat(send(marie).outcome()).isEqualTo(DeliveryResult.Outcome.REFUSED);
+        assertThat(send(elsewhere).outcome()).isEqualTo(DeliveryResult.Outcome.REFUSED);
+        assertThat(email(marie, EMAIL)).isEqualTo(DeliveryResult.sent());
+
+        CLOCK.advance(Duration.ofSeconds(1));
+        inbox.recordSms(Type.STOP, PHONE, null);
+        assertThat(inbox.findDue(CLOCK.instant(), 0, 10)).containsExactly(unknown);
+        job.applyDue();
+
+        assertThat(rows()).isEqualTo(2);
+        verify(alerts, times(1)).recordFailure(Channel.SMS, "OPT_OUT_NOT_APPLIED");
+    }
+
+    private long receiveUnknown(String contact, Long clinicId) {
+        jdbc.update("INSERT INTO inbound_opt_outs (type, contact_key, clinic_id, received_at) VALUES ('UNKNOWN', ?, ?, ?)",
+                contact, clinicId, LocalDateTime.ofInstant(CLOCK.instant(), ZoneOffset.UTC));
+        return lastId();
     }
 
     private long lastId() {

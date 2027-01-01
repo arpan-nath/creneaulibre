@@ -189,7 +189,7 @@ The worker that applies the opt-outs is a task of the backend, without a switch 
 
 **Every write in production needs Arpan's approval, one by one**: the `INSERT` and `UPDATE` below, and the changes in Railway, Cloudflare or Twilio. The `SELECT` queries also read production data, and need it too. Prefer fixing forward: a rollback loses the unsubscriptions by email that are attempted while the traffic is cut, and delays the `STOP` replies.
 
-There is no flag that refuses the sendings, on purpose: it would not stop the `STOP` replies from arriving, which is what fills the inbox. The messages that the new version still sends meanwhile (retries, follow-up waves) are safe: it checks the inbox right before each one.
+There is no flag that refuses the sendings, on purpose: it would not stop the `STOP` replies from arriving, which is what fills the inbox. (The **previous** version, which does not read the inbox, does run with its sendings disabled for a while: step 7.) The messages that the new version still sends meanwhile (retries, follow-up waves) are safe: it checks the inbox right before each one.
 
 **The inbox query**, used at each step. Never select `contact_key`, which is a phone number or an email:
 
@@ -234,9 +234,30 @@ FROM inbound_opt_outs WHERE processed_at IS NULL GROUP BY type;
    - Nothing: go on.
    - Any row: **do not start the previous version.** Deploy the new one again, still without any public domain, and go back to step 2. If it cannot start, apply each row by hand (below).
 6. **List the replies once more** (step 3), for those received since the last list. Nothing runs any more: apply them by hand, with "An opt-out without a row" below.
-7. **Deploy the previous version**, still without traffic, and keep the tables and columns of `V9`: it ignores them, and starts with them. Without traffic, it could still send the follow-up waves: deploy its commit with `EXPIRATION_ENABLED=false`, rather than with the **Rollback** of Railway, which restores the variables of the old deployment.
-8. **List the replies a last time**, before reopening the traffic (step 3), with the same margin, and apply by hand the opt-outs found, with "An opt-out without a row" below. Check that the opt-outs are applied to the entries: the previous version does not read `inbound_opt_outs`. Do not reopen the traffic before that.
-9. **Restore the traffic**, check `GET /api/health`, a login and the Twilio webhook, then set `EXPIRATION_ENABLED` back. Afterwards, only to verify, list the replies received between step 8 and the reopening, and apply any missing opt-out at once.
+7. **Deploy the previous version, still without traffic and with its sendings disabled**, and keep the tables and columns of `V9`: it ignores them, and starts with them. Deploy its commit, rather than with the **Rollback** of Railway, which restores the variables of the old deployment. Note the current values, then set, for this deployment:
+
+   ```env
+   # No message can leave: .invalid never exists (RFC 2606), so every call to a provider fails.
+   TWILIO_BASE_URL=https://sending-disabled.invalid
+   RESEND_BASE_URL=https://sending-disabled.invalid
+   # No follow-up wave.
+   EXPIRATION_ENABLED=false
+   # The browsers of the clinics are refused (403): nobody can cancel a slot.
+   CORS_ALLOWED_ORIGINS=https://closed.invalid
+   # For step 10: the instance that stops keeps answering Twilio while the next one starts.
+   RAILWAY_DEPLOYMENT_OVERLAP_SECONDS=60
+   RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30
+   ```
+
+   - Keep `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_FROM_NUMBER`: the token checks the signature of the replies, and without it every `STOP` would be refused. If `NOTIFICATION_WEBHOOK_URL` is set, give it the same `.invalid` address.
+   - This version tries a message once: one that fails here is lost, hence the last two locks. Check in the variables of the **active** deployment that all of them are there, before going on.
+8. **Reopen the network, so that the webhook receives the replies again**: undo step 1. The sendings are still disabled. Check `GET /api/health`, then that an unsigned request reaches the application: `curl -si -X POST https://api.creneaulibre.ca/api/webhooks/twilio/sms` must answer `403` with `INVALID_SIGNATURE` (a `403` of Cloudflare has no such code). Note the time in UTC: it is `T1`. From `T1` on, this version applies a `STOP` to the entries before it answers Twilio.
+9. **Only now, list the replies from `T0` minus 10 minutes until now** (step 3), at least one minute after `T1`, and apply by hand the opt-outs found, with "An opt-out without a row" below. This list leaves no gap: what was received before `T1` is in it, and what comes after is received by the webhook.
+   - For each number, only the last keyword counts, as in step 3.
+   - In Twilio, Monitor → Logs → Errors must show no error for the webhook (`11200`, or any other) since `T1`. Otherwise, fix it, take a new `T1`, and list again.
+   - `still_notifiable` must be `0` for each number. **Do not go on before that**: the previous version does not read `inbound_opt_outs`.
+10. **Enable the sendings again**: put back the values noted in step 7 for the first four variables, and for `NOTIFICATION_WEBHOOK_URL` if you changed it (remove `TWILIO_BASE_URL` and `RESEND_BASE_URL` if they were not set), in a single deployment. The network stays open, and the two instances overlap: both write a `STOP` to the entries directly, and both read them before each message. Check `GET /api/health` and a login.
+11. **Verify.** List the replies once more from `T1` minus 10 minutes, look for errors of the webhook in Twilio since `T1`, and apply any missing opt-out at once. Nothing should be missing. What is left is the risk of any deployment: a reply that Twilio could not deliver during the change of instance itself. Then remove the two `RAILWAY_DEPLOYMENT_*` variables, if they were not set before.
 
 The messages still `PENDING` in `notification_outbox` are not sent by the previous version. If the new one is deployed again, those whose offer has expired are not sent: they are reported as failures (`OFFER_EXPIRED`), or cancelled if they had become useless.
 
@@ -269,9 +290,48 @@ SELECT COUNT(*) FROM contact_send_locks;
 
 Also read the class of the exception after `OPT_OUT_NOT_APPLIED id=...` in the logs.
 
-A row whose `type` is unknown (log: `OPT_OUT_NOT_APPLIED id=... unknown type`) stays as it is, not processed, for inspection. It is reported again at each end of the lease. The other contacts are applied; the later requests of the same contact wait behind it, and the messages to this contact are refused. Inspect it first, then correct its type to the right one, or apply it by hand as a `STOP` or an `UNSUBSCRIBE`, **only with Arpan's approval** for any write in production.
+A row whose `type` is unknown (log: `OPT_OUT_NOT_APPLIED id=... unknown type`) stays as it is, not processed, for inspection. It is reported again at each end of the lease. The other contacts are applied; the later requests of the same contact wait behind it, and the messages to this contact are refused:
+
+- a phone number: its SMS, in all the clinics, like a `STOP`, whatever `clinic_id` says;
+- an email with a `clinic_id`: its emails from that clinic only;
+- an email without a `clinic_id`: its emails from **all** the clinics, since nobody knows which one it is about.
+
+Meanwhile, a patient of this email who uses the unsubscribe link gets "service busy" (`503 SERVICE_BUSY`) rather than a confirmation. Their unsubscription is recorded behind the row, and is applied once the row is.
+
+Inspect it first: find out which version wrote it, and what it means. Then choose, **only with Arpan's approval** for any write in production:
+
+- **Correct its type, while the application runs**: it then applies the row by itself within a minute, with the audit log. Prefer this. Type `STOP` for a phone number, `UNSUBSCRIBE` for an email, which also needs its clinic:
+
+  ```sql
+  -- A write: needs Arpan's approval. @id comes from step 1.
+  SET @right_type = 'STOP';    -- or 'UNSUBSCRIBE'
+  SET @right_clinic = NULL;    -- for an UNSUBSCRIBE: the id of its clinic, never NULL
+  UPDATE inbound_opt_outs SET type = @right_type, clinic_id = @right_clinic
+  WHERE id = @id AND processed_at IS NULL
+    AND (@right_type = 'STOP' AND contact_key LIKE '+%' AND @right_clinic IS NULL
+      OR @right_type = 'UNSUBSCRIBE' AND contact_key LIKE '%@%' AND @right_clinic IS NOT NULL);
+  SELECT ROW_COUNT() AS corrected; -- Must be 1.
+  ```
+
+- **Or apply it by hand** (step 2), if the application does not run. **Set `@type` first, as written there**: it still holds the unknown value, with which the `UPDATE` statements change nothing.
 
 **2. Apply it by hand**, only if the cause cannot be fixed. **These are writes in production: they need Arpan's explicit approval**, after a backup, and on the result of the queries above.
+
+**First, set what to apply.** Step 1 copied the type of the row into `@type`. If it is unknown, each `UPDATE` below would change **nothing, without any error**. Same session as step 1:
+
+```sql
+-- Only for a row of an unknown type, once its meaning is known: run one of these two. It changes the variable, not the row.
+-- SET @type = 'STOP';         -- a phone number
+-- SET @type = 'UNSUBSCRIBE';  -- an email
+-- Only for an email whose row has no clinic: the id of the clinic, or of each one in turn if nobody knows.
+-- SET @clinic = 0;
+
+-- Always. Must be 1. Otherwise, stop: nothing would be applied.
+SELECT COALESCE(@type IN ('STOP', 'CARRIER_21610') AND @key LIKE '+%'
+  OR @type = 'UNSUBSCRIBE' AND @clinic IS NOT NULL AND (@key LIKE '%@%' OR @key IS NULL AND @entry IS NOT NULL), 0) AS ready;
+```
+
+The clinics that hold an email, if its row has no clinic: `SELECT DISTINCT clinic_id FROM waitlist_entries WHERE LOWER(TRIM(patient_email)) = @key;`. Apply the `UNSUBSCRIBE` in each of them before closing the row, since it protects them all.
 
 For a `STOP` or a `CARRIER_21610`, in all the clinics. The clinics see `UNAVAILABLE`, since SQL does not say which one the patient answered:
 

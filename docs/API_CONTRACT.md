@@ -163,12 +163,13 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
   - `200 OK` -> `{ "clinicName": "Clinique Rosemont", "clinicSlug": "clinique-rosemont", "address": "12, rue Masson, Montréal (QC)", "phone": "514-555-0123", "services": [ { "id": 1, "name": "Nettoyage dentaire", "durationMinutes": 30 } ] }` (`address` and `phone` are `null` when not provided)
 - `POST /api/public/clinics/{slug}/waitlist` (rate-limited: 10 req/min/IP) -> `201 Created`, `400 VALIDATION_ERROR`, `400 INVALID_CONTACT` (same rules as in section 5), `404 NOT_FOUND`, `409 WAITLIST_ALREADY_JOINED`.
   - Records the consent (`PATIENT_FORM`) for the channels of `notifyChannel` only. An earlier opt-out still applies (SMS: from any clinic; email: from this clinic), since anyone can type the contact of somebody else. The response does not mention it.
-- `GET /api/public/unsubscribe/{token}` -> `200 OK` `{ "clinicName": "Clinique Rosemont", "emailUnsubscribed": false }` or `404 NOT_FOUND`
+- `GET /api/public/unsubscribe/{token}` -> `200 OK` `{ "clinicName": "Clinique Rosemont", "emailUnsubscribed": false }`, `404 NOT_FOUND` or `503 SERVICE_BUSY`
   - Read-only: opening the link never unsubscribes. `{token}` comes from the link of an email (`{APP_PUBLIC_BASE_URL}/unsubscribe/{token}`).
 - `POST /api/public/unsubscribe/{token}` (rate-limited: 20 req/min **per token**) -> `200 OK` `{ "clinicName": "Clinique Rosemont", "emailUnsubscribed": true }`, `404 NOT_FOUND` or `503 SERVICE_BUSY`
   - Unsubscribes the email of the entry from **the clinic that sent the email only**, `clinicName`: all its entries with this email, including future ones. The other clinics can still write to the patient. Idempotent. SMS are not affected; unlike this link, an SMS `STOP` applies to all the clinics (section 15).
   - Takes effect at once: no email leaves after this answer, and `GET` says `true`. `emailStatus` and the audit log of the clinic follow about a second later.
-  - `503 SERVICE_BUSY`, after 13 seconds at most, if it could not be recorded, because the database was too busy or refused it. Safe to repeat.
+  - `503 SERVICE_BUSY`, after 13 seconds at most, if it could not be recorded or confirmed, because the database was too busy or refused it. Safe to repeat.
+  - Also `503 SERVICE_BUSY`, for the `POST` and then for the `GET`, if the unsubscription is recorded but waits behind a request about the same email that the backend does not understand, until an administrator handles it (`docs/DEPLOYMENT.md`, section 7). No email leaves meanwhile. Without an unsubscription of the patient, the `GET` still says `false`: such a request is never shown as an unsubscription.
   - The limit is counted by token, not by IP address, because mail providers send the one-click requests of many patients from a few shared addresses. `429 TOO_MANY_REQUESTS` beyond it.
   - The body is ignored: none, JSON, or the `List-Unsubscribe=One-Click` form of RFC 8058. The emails carry the headers `List-Unsubscribe: <{APP_API_PUBLIC_BASE_URL}/api/public/unsubscribe/{token}>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
 

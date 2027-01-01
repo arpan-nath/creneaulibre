@@ -17,6 +17,19 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 
 ## Entries
 
+## 2027-01-01 — An unknown request is never shown as an unsubscription, and stays in its clinic
+
+- Question: a row of an unknown `type` in `inbound_opt_outs` made the unsubscribe page say "done" to a patient who had not unsubscribed, or whose unsubscription could not be applied. And it blocked its email in all the clinics, whatever its `clinic_id`.
+- Options for the answer: A / `200` with a third state. The page shows any successful `POST` as done, whatever its body: silent without a change of the frontend. B / a new error code. The page would show its generic error, "check your connection", which is wrong. C / `503 SERVICE_BUSY`, which it already shows in French and in English, with a button to try again.
+- Choice: C (`UnsubscriptionNotConfirmedException`). What is left: the text says "in a few seconds", whereas an administrator has to handle the row.
+  - `POST`: the unsubscription is committed first, then the inbox is read, without any lock. If it waits behind an unknown row: `503`. A failure of that read is a `503` too, and not an `UNSUBSCRIBE_NOT_RECORDED`, since it is recorded.
+  - `GET`: `503` in the same case. With an unknown row only, `false`, which is the truth: an error would hide the button, and the patient could not unsubscribe. An unsubscription received before the unknown row, or already applied, is done.
+- **Scope of an unknown row**: an email with a clinic, that clinic only. An email **without** a clinic, all of them: when in doubt, nothing is sent. A phone number, all of them, even if a clinic is written in the row: that is the scope of a `STOP`, and the clinics share one number.
+- `InboundOptOuts#findDue` follows the same scope: what waits behind an unknown row is not claimed in vain every second. `OPT_OUT_NOT_APPLIED` is reported on the channel of the contact, no longer guessed from `clinic_id`.
+- A row corrected by hand may have no `entry_id`: it made `ContactOptOuts#tryApply` fail. It now applies to the entries of the email.
+- **Procedures** (`docs/DEPLOYMENT.md`, section 7): applying a row by hand starts with `@type`, which held the unknown value and made every `UPDATE` change nothing. The rollback keeps the sendings of the previous version disabled until the webhook receives the replies again **and** those received before are applied. Its existing settings are enough: provider URLs in `.invalid`, no expiration task, no allowed browser origin. Removing the Twilio credentials instead would make it refuse the signature of every `STOP`.
+- Proof: `OptOutInboxTest#anUnknownType...`, `PublicUnsubscribeApiTest#anUnsubscriptionBehindAnUnknownRequestIsRecordedButNotShownAsDone`, `#anUnknownRequestInAnotherClinicChangesNothing`, `#anUnsubscriptionBeforeAnUnknownRequestIsDone`, `#anUnknownRequestOfAnEntryWithoutAnEmailIsNotAnUnsubscription`, `PublicUnsubscribeServiceTest`. SQL of the procedure run on MySQL 9.7.4 with fictitious data, and the settings of the rollback tried on the previous version (`454e9dc`): both providers fail, a signed `STOP` is applied.
+
 ## 2027-01-01 — At the same microsecond, the opt-out stays; an unknown type is reported
 
 - QA found that a `START` received at the same microsecond as the last opt-out cancelled it if its id was higher. An `INSERT` that is tried again gets a higher id, so the id does not tell the order of the patient. This replaces the tie-breaking of the entry below.
