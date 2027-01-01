@@ -11,7 +11,7 @@ description: CréneauLibre success metrics and targets, plus the locks tested be
 | --- | --- |
 | 0 double bookings | `SlotClaimServiceTest#onlyOneOfManyConcurrentPatientsWins`, `#theSameTokenClickedConcurrentlyWinsOnce`, `SlotOptimisticLockTest#rejectsAnUpdateBasedOnAStaleVersion`, `WaitlistCancelConcurrencyTest#cancellingAnEntryWhileItsOfferIsClaimedIsAtomic` / CI jobs `backend` (H2) and `backend-mysql` (MySQL 8) |
 | 0 messages without consent | `ConsentNotificationGuardTest` (all methods), `ConsentTextsSyncTest#theFrontendDisplaysTheTextsOfTheBackend` / CI jobs `backend` and `backend-mysql` |
-| 0 messages after an opt-out (STOP or unsubscribe) | `ConsentNotificationGuardTest` (all methods), `TwilioWebhookApiTest`, `PublicUnsubscribeApiTest`, `ContactNormalizerTest`, `OptOutRaceTest`, `ContactLockTest`, `StopUnderSaturationTest` / CI jobs `backend` and `backend-mysql` |
+| 0 messages after an opt-out (STOP or unsubscribe) | `ConsentNotificationGuardTest` (all methods), `TwilioWebhookApiTest`, `PublicUnsubscribeApiTest`, `ContactNormalizerTest`, `OptOutRaceTest`, `ContactLockTest`, `ContactSendLocksTest`, `StopUnderSaturationTest` / CI jobs `backend` and `backend-mysql` |
 | 0 cross-clinic data leaks | `CrossClinicIsolationGuardTest` (all methods) / CI jobs `backend` and `backend-mysql` |
 | 0 patient data in technical logs | `NoPatientPiiInLogsGuardTest#theLifeOfAnOfferLogsNoPatientData`, `#aDemoLogsNoPatientData` / CI jobs `backend` and `backend-mysql` |
 

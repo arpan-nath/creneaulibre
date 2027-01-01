@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.IntStream;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationState;
 import org.junit.jupiter.api.Test;
@@ -263,20 +264,28 @@ class SchemaMigrationTest {
     }
 
     /**
-     * Only a hash: no phone number nor email. No foreign key either: an opt-out is about a contact, whatever its entries,
-     * and a cascade could leave rows behind on MySQL 9.7.4.
+     * The only column is a number that the migration wrote: there is nowhere to store a contact, nor anything computed from
+     * it, such as a hash, which is personal data too. No foreign key: see V9.
      */
     @Test
-    void v9AddsTheContactLocksWithoutAnyPatientDataNorForeignKey() {
-        assertThat(columnsOf("contact_send_locks")).containsExactlyInAnyOrderEntriesOf(Map.of("contact_hash", "NO"));
-        assertThat(indexColumnsOf("contact_send_locks")).hasSize(1).containsValue(List.of("contact_hash"));
+    void v9AddsTheContactLocksWithNoOtherColumnThanTheStripe() {
+        assertThat(columnsOf("contact_send_locks")).containsExactlyInAnyOrderEntriesOf(Map.of("stripe", "NO"));
+        assertThat(indexColumnsOf("contact_send_locks")).hasSize(1).containsValue(List.of("stripe"));
         assertThat(jdbc.queryForObject("""
-                SELECT character_maximum_length FROM information_schema.columns
-                WHERE table_schema = SCHEMA() AND table_name = 'contact_send_locks'""", Integer.class)).isEqualTo(64);
+                SELECT LOWER(data_type) FROM information_schema.columns
+                WHERE table_schema = SCHEMA() AND table_name = 'contact_send_locks'""", String.class))
+                .isIn("int", "integer");
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.table_constraints
                 WHERE table_schema = SCHEMA() AND table_name = 'contact_send_locks'
                     AND constraint_type = 'FOREIGN KEY'""", Integer.class)).isZero();
+    }
+
+    /** In the shared database, so after whatever the other tests did: nothing adds nor deletes a row. */
+    @Test
+    void v9CreatesAllTheStripes() {
+        assertThat(jdbc.queryForList("SELECT stripe FROM contact_send_locks ORDER BY stripe", Integer.class))
+                .isEqualTo(IntStream.range(0, 4096).boxed().toList());
     }
 
     /**
@@ -350,6 +359,7 @@ class SchemaMigrationTest {
 
         assertThat(old.queryForObject("SELECT COUNT(*) FROM slot_offers", Integer.class)).isEqualTo(1);
         assertThat(old.queryForObject("SELECT COUNT(*) FROM notification_outbox", Integer.class)).isZero();
+        assertThat(old.queryForObject("SELECT COUNT(*) FROM contact_send_locks", Integer.class)).isEqualTo(4096);
     }
 
     private static String date(ResultSet rs, String column) throws SQLException {

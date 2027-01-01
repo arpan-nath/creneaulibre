@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
@@ -32,6 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
@@ -49,7 +51,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Guard of the order of the locks, observed from the outside in the real database. No deadlock is possible as long as:
  * <ul>
- * <li>a sending only holds the lock of its contact (contact_send_locks);
+ * <li>a sending only holds the lock of its contact (its stripe in contact_send_locks);
  * <li>an opt-out takes the lock of the contact, then the entries by increasing id;
  * <li>a claim takes the slot, the offers, then the entries, and never the lock of a contact.
  * </ul>
@@ -60,6 +62,9 @@ class ContactLockTest {
 
     private static final String PHONE = "+15145550101";
     private static final String EMAIL = "marie@example.com";
+    private static final String PHONE_AS_TYPED = "(514) 555-0101";
+    private static final String EMAIL_AS_TYPED = " Marie@Example.com ";
+    private static final int STRIPES = 4096;
 
     private static volatile Supplier<DeliveryResult> provider;
 
@@ -123,9 +128,7 @@ class ContactLockTest {
     @ParameterizedTest
     @EnumSource(Change.class)
     void anOptOutTakesTheContactBeforeTheEntries(Change change) throws Exception {
-        createLock(hashOf(change));
-        try (Held contact = hold("SELECT contact_hash FROM contact_send_locks WHERE contact_hash = ? FOR UPDATE",
-                hashOf(change))) {
+        try (Held contact = holdStripe(stripeOf(change))) {
             Future<?> optOut = threads.submit(() -> apply(change));
             Thread.sleep(700);
 
@@ -140,13 +143,12 @@ class ContactLockTest {
     @ParameterizedTest
     @EnumSource(Change.class)
     void anOptOutLocksTheEntriesByIncreasingId(Change change) throws Exception {
-        createLock(hashOf(change));
         List<Long> ids = ids();
         try (Held second = hold("SELECT id FROM waitlist_entries WHERE id = ? FOR UPDATE", ids.get(1))) {
             Future<?> optOut = threads.submit(() -> apply(change));
 
             await().atMost(Duration.ofSeconds(8)).until(() -> !freeEntries().contains(ids.get(0)));
-            assertThat(freeContacts()).doesNotContain(hashOf(change));
+            assertThat(lockedStripes()).containsExactly(stripeOf(change));
             assertThat(freeEntries()).containsExactly(ids.get(2));
             assertThat(optOut).isNotDone();
             second.close();
@@ -175,7 +177,7 @@ class ContactLockTest {
         List<List<?>> free = new CopyOnWriteArrayList<>();
         List<Held> held = new CopyOnWriteArrayList<>();
         provider = () -> {
-            free.addAll(onAnotherThread(() -> List.of(freeContacts(), freeEntries(),
+            free.addAll(onAnotherThread(() -> List.of(lockedStripes(), freeEntries(),
                     free("SELECT id FROM slots", Long.class), free("SELECT id FROM slot_offers", Long.class))));
             // As in a claim. The dispatch of the SMS still has to be settled under the lock of the contact.
             held.add(hold("SELECT id FROM slots FOR UPDATE"));
@@ -190,28 +192,35 @@ class ContactLockTest {
             held.forEach(Held::close);
         }
 
-        assertThat(free).containsExactly(List.of(), ids(), List.of(slot.getId()), List.of(offer.getId()));
+        assertThat(free).containsExactly(
+                List.of(channel == Channel.SMS ? stripeOf(Change.STOP) : stripeOf(Change.UNSUBSCRIBE)), ids(),
+                List.of(slot.getId()), List.of(offer.getId()));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sms_dispatches", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT last_error_code FROM notification_outbox", String.class))
                 .isEqualTo("TWILIO_HTTP_429");
     }
 
+    /** The opt-outs of this class are spelled like this too: both sides must normalize before they choose the lock. */
+    @ParameterizedTest
+    @EnumSource(Channel.class)
+    void aSendingTakesTheSameLockWhateverTheSpelling(Channel channel) {
+        List<Integer> locked = optOuts.withoutConcurrentOptOut(channel.contact(), sameContact.get(0).getId(),
+                channel == Channel.SMS ? PHONE_AS_TYPED : EMAIL_AS_TYPED, () -> onAnotherThread(this::lockedStripes));
+
+        assertThat(locked).containsExactly(stripeOf(channel == Channel.SMS ? Change.STOP : Change.UNSUBSCRIBE));
+    }
+
     @Test
     void aClaimNeverWaitsForTheLockOfAContact() throws Exception {
         SlotOffer offer = data.offer(slot, sameContact.get(0), OfferStatus.PENDING, NOW.plusSeconds(900));
-        for (Change change : Change.values()) {
-            createLock(hashOf(change));
-        }
-        try (Held contacts = hold("SELECT contact_hash FROM contact_send_locks FOR UPDATE")) {
+        try (Held contacts = hold("SELECT stripe FROM contact_send_locks FOR UPDATE")) {
             threads.submit(() -> claims.claim(offer.getToken())).get(1, TimeUnit.SECONDS);
         }
         assertThat(jdbc.queryForObject("SELECT status FROM slots", String.class)).isEqualTo("CLAIMED");
     }
 
-    /** The row does not exist yet: all of them try to create it, then take it one after the other. */
     @RepeatedTest(5)
-    void theFirstUsersOfAContactDoNotDeadlock() throws Exception {
-        jdbc.update("DELETE FROM contact_send_locks");
+    void theUsersOfAContactGoOneAfterTheOther() throws Exception {
         int users = 10;
         CyclicBarrier start = new CyclicBarrier(users);
         List<Integer> inside = new CopyOnWriteArrayList<>();
@@ -223,7 +232,7 @@ class ContactLockTest {
                 start.await();
                 return optOuts.withoutConcurrentOptOut(Channel.SMS.contact(), sameContact.get(user % 3).getId(),
                         // The same number, whatever its spelling.
-                        user % 2 == 0 ? PHONE : "(514) 555-0101", () -> {
+                        user % 2 == 0 ? PHONE : PHONE_AS_TYPED, () -> {
                             inside.add(user);
                             together.add(inside.size());
                             inside.remove((Object) user);
@@ -236,60 +245,119 @@ class ContactLockTest {
         }
 
         assertThat(together).hasSize(users).containsOnly(1);
-        assertThat(contacts()).containsExactly(sha256("SMS:" + PHONE));
     }
 
-    /** The key of an email holds its clinic: an unsubscription does not apply to the others. */
+    /** Two contacts can share a stripe: one waits for the other, and nothing else changes for either of them. */
     @Test
-    void onlyStoresTheHashOfTheNormalizedContact() {
-        jdbc.update("DELETE FROM contact_send_locks");
+    void aCollisionOnlyMakesTheOtherContactWait() throws Exception {
+        String otherPhone = phoneWithTheSameStripe();
+        WaitlistEntry other = entries.save(TestData.consentingEntry(slot.getClinic(), slot.getService(), "Paul",
+                "paul@example.com", otherPhone, NotifyChannel.SMS, NOW));
+        SlotOffer offer = data.offer(slot, sameContact.get(0), OfferStatus.PENDING, NOW.plusSeconds(900));
+        long id = new TransactionTemplate(transactions).execute(status -> outbox.add(offer, Channel.SMS, NOW)).outboxId();
+        CountDownLatch called = new CountDownLatch(1);
+        CountDownLatch answer = new CountDownLatch(1);
+        provider = () -> {
+            called.countDown();
+            awaitQuietly(answer);
+            return DeliveryResult.sent();
+        };
+        Future<?> sending = threads.submit(() -> dispatcher.dispatch(id));
+        assertThat(called.await(10, TimeUnit.SECONDS)).isTrue();
 
+        Future<Integer> stop = threads.submit(() -> optOuts.optOutSms(otherPhone, OptOutSource.TWILIO_WEBHOOK));
+        Thread.sleep(700);
+        assertThat(stop).isNotDone();
+        assertThat(freeEntries()).hasSize(4);
+        answer.countDown();
+
+        assertThat(stop.get(20, TimeUnit.SECONDS)).isEqualTo(1);
+        sending.get(20, TimeUnit.SECONDS);
+        assertThat(jdbc.queryForObject("SELECT status FROM notification_outbox", String.class)).isEqualTo("SENT");
+        assertThat(jdbc.queryForList("SELECT id FROM waitlist_entries WHERE sms_opted_out_at IS NOT NULL", Long.class))
+                .containsExactly(other.getId());
+    }
+
+    /** The table holds the same rows for ever, and so nothing about the patients, not even how many they are. */
+    @Test
+    void neitherTheMessagesNorTheOptOutsChangeTheRows() {
+        SlotOffer offer = data.offer(slot, sameContact.get(0), OfferStatus.PENDING, NOW.plusSeconds(900));
+        for (Channel channel : Channel.values()) {
+            long id = new TransactionTemplate(transactions).execute(status -> outbox.add(offer, channel, NOW)).outboxId();
+            dispatcher.dispatch(id);
+        }
+        assertThat(jdbc.queryForList("SELECT status FROM notification_outbox", String.class))
+                .containsExactly("SENT", "SENT");
+        for (Change change : Change.values()) {
+            apply(change);
+        }
         apply(Change.STOP);
-        apply(Change.UNSUBSCRIBE);
+        assertThat(optOuts.optOutSms("+15145559999", OptOutSource.TWILIO_WEBHOOK)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries WHERE sms_opted_out_at IS NOT NULL "
+                + "AND email_unsubscribed_at IS NOT NULL", Integer.class)).isEqualTo(3);
 
-        assertThat(contacts()).containsExactlyInAnyOrder(hashOf(Change.STOP), hashOf(Change.UNSUBSCRIBE));
+        assertThat(stripes()).isEqualTo(IntStream.range(0, STRIPES).boxed().toList());
     }
 
-    /** Anybody can write to the number: a stranger leaves no trace. */
+    /** Anybody can write to the number: a stranger does not wait for the messages of the patients. */
     @Test
-    void aStopFromAnUnknownNumberStoresNothing() {
-        jdbc.update("DELETE FROM contact_send_locks");
-
-        assertThat(optOuts.optOutSms("+15145559999", OptOutSource.TWILIO_WEBHOOK)).isZero();
-
-        assertThat(contacts()).isEmpty();
+    void aStopFromAnUnknownNumberWaitsForNobody() throws Exception {
+        try (Held all = hold("SELECT stripe FROM contact_send_locks FOR UPDATE")) {
+            assertThat(threads.submit(() -> optOuts.optOutSms("+15145559999", OptOutSource.TWILIO_WEBHOOK))
+                    .get(5, TimeUnit.SECONDS)).isZero();
+        }
     }
 
     private int apply(Change change) {
         switch (change) {
-            case STOP -> optOuts.optOutSms(PHONE, OptOutSource.TWILIO_WEBHOOK);
-            case START -> optOuts.optInSms(PHONE, OptOutSource.TWILIO_WEBHOOK);
+            case STOP -> optOuts.optOutSms(PHONE_AS_TYPED, OptOutSource.TWILIO_WEBHOOK);
+            case START -> optOuts.optInSms(PHONE_AS_TYPED, OptOutSource.TWILIO_WEBHOOK);
             case UNSUBSCRIBE -> optOuts.unsubscribeEmailOf(sameContact.get(0).getId(), slot.getClinic().getId(),
-                    " Marie@Example.com ");
+                    EMAIL_AS_TYPED);
         }
         return 0;
     }
 
-    /** Computed here again, so that the format cannot change unnoticed: two versions would not exclude each other. */
-    private String hashOf(Change change) {
-        return sha256(change == Change.UNSUBSCRIBE ? "EMAIL:" + slot.getClinic().getId() + ":" + EMAIL : "SMS:" + PHONE);
+    private int stripeOf(Change change) {
+        return stripeOf(change == Change.UNSUBSCRIBE ? "EMAIL:" + slot.getClinic().getId() + ":" + EMAIL : "SMS:" + PHONE);
     }
 
-    private static String sha256(String key) {
+    /** Computed here again, so that it cannot change unnoticed: two versions would not exclude each other. */
+    private static int stripeOf(String key) {
         try {
-            return HexFormat.of().formatHex(
+            String hash = HexFormat.of().formatHex(
                     MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8)));
+            return (int) (Long.parseLong(hash.substring(0, 8), 16) % STRIPES);
         } catch (java.security.NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
     }
 
-    private void createLock(String hash) {
-        jdbc.update("INSERT IGNORE INTO contact_send_locks (contact_hash) VALUES (?)", hash);
+    private static String phoneWithTheSameStripe() {
+        return IntStream.range(0, 100_000).mapToObj(i -> "+143855%05d".formatted(i))
+                .filter(phone -> stripeOf("SMS:" + phone) == stripeOf("SMS:" + PHONE)).findFirst().orElseThrow();
     }
 
-    private List<String> contacts() {
-        return jdbc.queryForList("SELECT contact_hash FROM contact_send_locks", String.class);
+    private Held holdStripe(int stripe) {
+        return hold("SELECT stripe FROM contact_send_locks WHERE stripe = ? FOR UPDATE", stripe);
+    }
+
+    private List<Integer> stripes() {
+        return jdbc.queryForList("SELECT stripe FROM contact_send_locks ORDER BY stripe", Integer.class);
+    }
+
+    private List<Integer> lockedStripes() {
+        List<Integer> locked = new ArrayList<>(stripes());
+        locked.removeAll(new HashSet<>(free("SELECT stripe FROM contact_send_locks", Integer.class)));
+        return locked;
+    }
+
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private List<Long> ids() {
@@ -298,10 +366,6 @@ class ContactLockTest {
 
     private List<Long> freeEntries() {
         return free("SELECT id FROM waitlist_entries", Long.class);
-    }
-
-    private List<String> freeContacts() {
-        return free("SELECT contact_hash FROM contact_send_locks", String.class);
     }
 
     /** The rows that nobody has locked. */

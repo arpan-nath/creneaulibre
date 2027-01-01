@@ -67,8 +67,9 @@ public class ContactOptOuts {
 
     /**
      * How long an opt-out that gets no connection may be tried again. The last attempt starts before the end of it, and
-     * waits for a connection twice at most (spring.datasource.hikari.connection-timeout): 8 + 2 x 3 seconds, below the 15
-     * seconds of Twilio and of the frontend. ApplicationSettingsTest checks it.
+     * waits for a connection once (spring.datasource.hikari.connection-timeout), and again if it has to start over after a
+     * conflict: 8 + 3 seconds, or 8 + 2 x 3, below the 15 seconds of Twilio and of the frontend. ApplicationSettingsTest
+     * checks the latter.
      */
     public static final Duration CONNECTION_RETRY_WINDOW = Duration.ofSeconds(8);
 
@@ -123,16 +124,11 @@ public class ContactOptOuts {
         if (normalized == null) {
             throw new IllegalArgumentException("Invalid contact");
         }
-        String lock = retriedOnConflict(() -> newTransaction.execute(status -> {
-            // Without the entry, the check of the consent refuses the message.
-            Long clinicId = channel == ContactChannel.EMAIL ? entries.findClinicId(entryId).orElse(null) : null;
-            String hash = ContactSendLocks.hashOf(channel, clinicId, normalized);
-            locks.createIfAbsent(hash);
-            return hash;
-        }));
         TransactionStatus held = transactionManager.getTransaction(newTransaction);
         try {
-            locks.acquire(lock);
+            // Without the entry, the check of the consent refuses the message.
+            Long clinicId = channel == ContactChannel.EMAIL ? entries.findClinicId(entryId).orElse(null) : null;
+            locks.acquire(List.of(ContactSendLocks.stripeOf(channel, clinicId, normalized)));
             return work.get();
         } finally {
             release(held);
@@ -405,30 +401,18 @@ public class ContactOptOuts {
     private int changeEntries(ContactChannel channel, Supplier<Set<Long>> ids, Long clinicId, String contact,
             ToIntFunction<List<WaitlistEntry>> change) {
         String normalized = ContactNormalizer.normalize(channel, contact);
-        String lock = normalized == null ? null : ContactSendLocks.hashOf(channel, clinicId, normalized);
-        return retriedWithoutConnection(() -> retriedOnConflict(() -> {
-            boolean known = newTransaction.execute(status -> {
-                if (ids.get().isEmpty()) {
-                    // Nothing is stored about a stranger, not even a hash.
-                    return false;
-                }
-                if (lock != null) {
-                    locks.createIfAbsent(lock);
-                }
-                return true;
-            });
-            if (!known) {
+        List<Integer> stripes = normalized == null
+                ? List.of() : List.of(ContactSendLocks.stripeOf(channel, clinicId, normalized));
+        return retriedWithoutConnection(() -> retriedOnConflict(() -> newTransaction.execute(status -> {
+            if (ids.get().isEmpty()) {
+                // A stranger waits for nobody, and makes nobody wait.
                 return 0;
             }
-            return newTransaction.execute(status -> {
-                // Always before the entries: see ContactSendLocks.
-                if (lock != null) {
-                    locks.acquire(lock);
-                }
-                Set<Long> current = ids.get();
-                return current.isEmpty() ? 0 : change.applyAsInt(entries.findAllByIdForUpdate(current));
-            });
-        }));
+            // Always before the entries: see ContactSendLocks.
+            locks.acquire(stripes);
+            Set<Long> current = ids.get();
+            return current.isEmpty() ? 0 : change.applyAsInt(entries.findAllByIdForUpdate(current));
+        })));
     }
 
     private static <T> T retriedOnConflict(Supplier<T> work) {

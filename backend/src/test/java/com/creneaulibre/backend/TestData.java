@@ -50,9 +50,9 @@ public class TestData {
     }
 
     /**
-     * ON DELETE CASCADE empties all the other tables, except the demo counts and the locks of the
-     * contacts, which refer to no clinic. The offers,
-     * slots and entries go first, as in DemoClinicCleanupService: from a clinic alone, the cascades of MySQL 9.7 can
+     * ON DELETE CASCADE empties all the other tables, except the demo counts, which refer to no clinic, and the stripes of
+     * contact_send_locks, which must stay: they are created by the migration only. The offers, slots and entries go
+     * first, as in DemoClinicCleanupService: from a clinic alone, the cascades of MySQL 9.7 can
      * leave some of them behind (docs/decisions.md).
      */
     public void clear() {
@@ -61,7 +61,6 @@ public class TestData {
         jdbc.update("DELETE FROM waitlist_entries");
         jdbc.update("DELETE FROM clinics");
         jdbc.update("DELETE FROM demo_session_daily");
-        jdbc.update("DELETE FROM contact_send_locks");
     }
 
     public Slot slot(SlotStatus status) {

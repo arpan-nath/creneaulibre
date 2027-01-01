@@ -59,7 +59,7 @@ class ApplicationSettingsTest {
         assertThat(pool.getMaximumPoolSize()).isEqualTo(10 + NotificationConfig.MAX_POOL_SIZE);
     }
 
-    /** The last attempt of a STOP starts at the end of the window, then can wait for a connection twice. */
+    /** The last attempt of a STOP starts at the end of the window, then waits for a connection, twice after a conflict. */
     @Test
     void aStopWithoutAConnectionGivesUpBeforeTwilioDoes() {
         HikariConfig pool = settings.bind("spring.datasource.hikari", HikariConfig.class).get();

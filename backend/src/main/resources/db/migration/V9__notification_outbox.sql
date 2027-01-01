@@ -26,10 +26,23 @@ CREATE TABLE notification_outbox (
   INDEX idx_outbox_due (status, next_attempt_at, claimed_until)
 );
 
--- One row to lock for each contact, so that a message and an opt-out of the same contact go one after the other, without
--- locking the waitlist entries, which the claims need. Created at the first message or opt-out, then kept.
--- SHA-256, in lower case hexadecimal, of "SMS:" + the E.164 phone number, or of "EMAIL:" + the id of the clinic + ":" +
--- the normalized email. Never the contact itself. No foreign key: a contact belongs to no entry, and see above.
+-- Rows to lock, so that a message and an opt-out of the same contact go one after the other, without locking the waitlist
+-- entries, which the claims need. The application computes the stripe of a contact in memory, and never stores it: the
+-- table holds nothing about the patients. Never add a column nor a row: see ContactSendLocks and docs/decisions.md.
 CREATE TABLE contact_send_locks (
-  contact_hash CHAR(64) NOT NULL PRIMARY KEY
+  stripe INT NOT NULL PRIMARY KEY
 );
+
+-- All the stripes, from 0 to 4095: 16 x 16 x 16. Not a recursive query, which MySQL stops after 1000 rows by default
+-- (cte_max_recursion_depth).
+INSERT INTO contact_send_locks (stripe)
+SELECT a.n + 16 * b.n + 256 * c.n
+FROM (SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5
+    UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9 UNION ALL SELECT 10 UNION ALL SELECT 11
+    UNION ALL SELECT 12 UNION ALL SELECT 13 UNION ALL SELECT 14 UNION ALL SELECT 15) a
+CROSS JOIN (SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5
+    UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9 UNION ALL SELECT 10 UNION ALL SELECT 11
+    UNION ALL SELECT 12 UNION ALL SELECT 13 UNION ALL SELECT 14 UNION ALL SELECT 15) b
+CROSS JOIN (SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5
+    UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9 UNION ALL SELECT 10 UNION ALL SELECT 11
+    UNION ALL SELECT 12 UNION ALL SELECT 13 UNION ALL SELECT 14 UNION ALL SELECT 15) c;

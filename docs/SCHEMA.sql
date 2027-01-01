@@ -183,8 +183,9 @@ CREATE TABLE notification_outbox (
   INDEX idx_outbox_due (status, next_attempt_at, claimed_until)
 );
 
--- One row to lock for each contact (V9): a message and an opt-out of the same contact go one after the other, and a claim
--- waits for neither. SHA-256 of "SMS:<E.164 phone>" or "EMAIL:<clinic id>:<normalized email>", never the contact itself.
+-- Rows to lock (V9): a message and an opt-out of the same contact go one after the other, and a claim waits for neither.
+-- V9 creates all of them, from 0 to 4095, and nothing adds or deletes any. The stripe of a contact is computed in memory
+-- and never stored: the table holds nothing about the patients. Never add a column.
 CREATE TABLE contact_send_locks (
-  contact_hash CHAR(64) NOT NULL PRIMARY KEY
+  stripe INT NOT NULL PRIMARY KEY
 );
