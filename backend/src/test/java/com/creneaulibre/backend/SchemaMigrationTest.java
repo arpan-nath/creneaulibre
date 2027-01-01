@@ -272,6 +272,49 @@ class SchemaMigrationTest {
                 .containsValue(List.of("provider_message_id"));
     }
 
+    /** m7: the creation of an outbox row is stored to the microsecond, so that the latency is measured to the millisecond. */
+    @Test
+    void v10StoresTheCreationOfTheOutboxToTheMicrosecond() {
+        assertThat(jdbc.queryForObject("""
+                SELECT datetime_precision FROM information_schema.columns WHERE table_schema = SCHEMA()
+                    AND table_name = 'notification_outbox' AND column_name = 'created_at'
+                """, Integer.class)).isEqualTo(6);
+    }
+
+    /**
+     * V10 is a Java migration whose steps skip what is already done: running it again on a schema that already has it
+     * changes nothing and fails nowhere, as after a failure in the middle followed by flyway repair.
+     */
+    @Test
+    void v10CanBeRunAgainWithoutError() {
+        String url = "jdbc:h2:mem:migration-v10-again;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
+                + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
+        JdbcTemplate fresh = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
+        Flyway.configure().dataSource(url, "sa", "").load().migrate();
+        fresh.execute((ConnectionCallback<Void>) connection -> {
+            new db.migration.V10__delivery_status().migrate(new org.flywaydb.core.api.migration.Context() {
+                @Override
+                public org.flywaydb.core.api.configuration.Configuration getConfiguration() {
+                    return null;
+                }
+
+                @Override
+                public java.sql.Connection getConnection() {
+                    return connection;
+                }
+            });
+            return null;
+        });
+        assertThat(fresh.queryForObject("""
+                SELECT datetime_precision FROM information_schema.columns WHERE table_schema = SCHEMA()
+                    AND table_name = 'notification_outbox' AND column_name = 'created_at'
+                """, Integer.class)).isEqualTo(6);
+        assertThat(fresh.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = SCHEMA()
+                    AND table_name = 'notification_outbox' AND column_name LIKE 'delivery_%'
+                """, Integer.class)).isEqualTo(4);
+    }
+
     /**
      * The only column is a number that the migration wrote: there is nowhere to store a contact, nor anything computed from
      * it, such as a hash, which is personal data too. No foreign key: see V9.

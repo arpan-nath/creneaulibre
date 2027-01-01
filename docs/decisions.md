@@ -265,7 +265,7 @@ The price of a lease that ends too early is therefore a failure reported for a m
 - A message whose offer expires while the application is stopped is only reported as `FAILED` once it has restarted. If the slot started or was claimed meanwhile, it is `CANCELLED`, with a warning only.
 - **Follow-up: `notification_outbox` is never purged.** It grows by one row per offer and channel, without any patient data. A purge would delete production data: it needs Arpan's green light, and a retention period.
 - The offer, the slot and the clinic are checked right before the call, under the lock of the contact. That lock does not stop a claim: one committed during the call itself can still cross the message. One committed before, including while the message waited for its turn, cancels it.
-- The status is not visible to the clinic, and nothing alerts when the service itself stops: Loop 3.
+- The status is visible to the clinic since Loop 3 (GET /api/slots/{slotId}/deliveries), and a delivery failure reported by Twilio raises the grouped NOTIFICATION_DELIVERY_FAILED alert. Nothing alerts yet when the service itself stops.
 - "Sent" means accepted by the provider, not received by the patient.
 - **MySQL 9.7.4 can orphan rows when a clinic is deleted directly.** Production runs MySQL 9.7.4 (image mysql:9 on Railway). With the first V9, DELETE FROM clinics left a slot_offers row whose slot and waitlist entry were already gone.
   - Cause: since MySQL 9.6, foreign key cascades are handled by the SQL layer unless innodb_native_foreign_keys=ON (default OFF). See the [MySQL 9.7 release notes](https://dev.mysql.com/doc/relnotes/mysql/9.7/en/) and the [Oracle blog of 2026-01-30](https://blogs.oracle.com/mysql/no-more-hidden-changes-how-mysql-9-6-transforms-foreign-key-management). [Bug #121880](https://bugs.mysql.com/bug.php?id=121880) (open, 9.7.4): a multi-level ON DELETE CASCADE leaves children of the second level. Reproduced locally: the bug script leaves B=3, C=6 on 9.7.4 and 0 on 8.0.44.
@@ -508,4 +508,47 @@ Totals (always bounded above by the offer deadline `min(slot.startsAt, offer.exp
 - **Worst case with `Retry-After: 5m` on all 4 retries**: `1200s + 60s + 35s = 1295s` (**21 min 35 s**).
 - **Hard ceiling**: the offer deadline (30 min by default), after which no retry is scheduled.
 
-**Frontend polling**: the frontend polls the API every 60 s, for up to 30 min, because the worst case of a send (658 s without `Retry-After`, 1295 s with `Retry-After`) exceeds 10 min, and 30 min corresponds to the offer ceiling. The frontend adapts to these durations; the backend retry configuration remains unchanged.
+**Frontend polling**: the frontend polls the API every 5 s at first, then every 30 s, then every 60 s, for up to 30 min, because the worst case of a send (658 s without `Retry-After`, 1295 s with `Retry-After`) exceeds 10 min, and 30 min corresponds to the offer ceiling. The frontend adapts to these durations; the backend retry configuration remains unchanged.
+
+## Delivery status: lost callbacks, reconciliation, and latency (QA of PR #23)
+
+**Connection overrides on the StatusCallback.** Each SMS is sent with
+`StatusCallback = ${APP_API_PUBLIC_BASE_URL}/api/webhooks/twilio/status#rc=3&rp=ct,rt,5xx`, and only if
+`APP_API_PUBLIC_BASE_URL` is a public `https://` address (not absent, empty, `http://`, `localhost`, `127.x` or
+`[::1]`). Sources, checked on 2027-01-01:
+
+- [Webhook connection overrides](https://www.twilio.com/docs/usage/webhooks/webhooks-connection-overrides): the overrides
+  are a URL fragment (`#`, then `key=value` pairs separated by `&`); `rc` is the retry count (0 to 5, default 1) and
+  `rp` the retry policy (`4xx`, `5xx`, `ct`, `rt`, `all`; default `ct`, a TCP connect or TLS handshake failure).
+  "When you validate signatures from Twilio webhooks, omit the fragment. Twilio doesn't include the fragment in the
+  signature computation." And: "You can override connections on all product webhooks except for Twilio Conversations and
+  Twilio Frontline. You can specify the overrides in webhook URLs in both the API resource properties and TwiML
+  attributes." The `StatusCallback` of a message is such an API resource property.
+- [Message resource](https://www.twilio.com/docs/messaging/api/message-resource): "Whenever a Message resource's
+  `Status` changes, Twilio sends a `POST` request to the Message resource's `StatusCallback` URL."
+
+So Twilio retries a callback that got a 5xx (such as the 503 of a busy database), a connection failure or a read timeout,
+up to 3 times, within the total time `tt` (15 s by default). The fragment never reaches the server, so the signature is
+checked on the URL without it. Twilio recommends the Webhooks configuration API instead of the overrides; the overrides
+remain supported.
+
+**Reconciliation, the safety net.** Every 60 s, `DeliveryReconciliationJob` takes at most 20 SMS rows that Twilio
+accepted, with a SID, without a final delivery status (`DELIVERED`, `UNDELIVERED`, `FAILED`), accepted more than
+2 minutes ago, and asks Twilio for each one (`GET /2010-04-01/Accounts/{AccountSid}/Messages/{Sid}.json`), at most once
+a minute per row. The status is applied by `TwilioDeliveryRecorder`, the same monotonic path as the callbacks, with the
+grouped `NOTIFICATION_DELIVERY_FAILED` alert on UNDELIVERED or FAILED, and the carrier opt-out on 21610. A Twilio error
+is retried silently at a later run. After the end of the offer (`slot_offers.expires_at`) plus 15 minutes, a row still
+without a final status gets `delivery_unresolved_at`, is no longer checked, and is counted (log
+`DELIVERY_STATUS_UNRESOLVED`). A signed callback whose SID matches no row still gets 200, is counted, and is logged once
+every 100 times (`DELIVERY_STATUS_UNKNOWN_SID`), without the SID. A busy database still gets 503. Only when Twilio is
+configured. Logs contain ids and counts only.
+
+**Latency.** `created_at` of `notification_outbox` is DATETIME(6), written to the microsecond, so the latency is
+measured to the millisecond. `under30sPct` = SMS delivered in 30 s or less / all SMS with a final status, the failed
+ones included (UNDELIVERED, FAILED, or a sending that failed); `failedPct` = failed SMS / the same total. `count` and
+the percentiles remain those of the delivered SMS. The window is on `created_at`.
+
+**V10 is idempotent.** V10 is not on `main`. MySQL commits each DDL statement on its own, so a failure in the middle
+leaves the previous statements applied. V10 is a Java migration (`db/migration/V10__delivery_status.java`) whose steps
+check `information_schema` (or the JDBC metadata for indexes) and skip what is already done: after a failure,
+`flyway repair` followed by a new start finishes it.

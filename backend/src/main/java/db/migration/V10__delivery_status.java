@@ -73,7 +73,7 @@ public class V10__delivery_status extends BaseJavaMigration {
     /** information_schema.statistics is MySQL only: the JDBC metadata works on H2 as well. */
     private static void addIndex(Connection connection, String index, String columns) throws SQLException {
         DatabaseMetaData meta = connection.getMetaData();
-        try (ResultSet indexes = meta.getIndexInfo(schema(connection), null, meta.storesUpperCaseIdentifiers()
+        try (ResultSet indexes = meta.getIndexInfo(connection.getCatalog(), schema(connection), meta.storesUpperCaseIdentifiers()
                 ? TABLE.toUpperCase(java.util.Locale.ROOT) : TABLE, false, false)) {
             while (indexes.next()) {
                 String name = indexes.getString("INDEX_NAME");
@@ -100,7 +100,10 @@ public class V10__delivery_status extends BaseJavaMigration {
         try (Statement statement = connection.createStatement();
                 ResultSet rows = statement.executeQuery("SELECT DATABASE()")) {
             rows.next();
-            return rows.getString(1);
+            String database = rows.getString(1);
+            // MySQL: DATABASE() is the schema. H2 in MySQL mode: DATABASE() is the database name, and the schema is PUBLIC.
+            String schema = connection.getSchema();
+            return schema == null || schema.isBlank() ? database : schema;
         }
     }
 

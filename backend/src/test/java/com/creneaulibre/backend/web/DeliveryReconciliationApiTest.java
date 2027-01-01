@@ -8,6 +8,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.creneaulibre.backend.MutableClock;
 import com.creneaulibre.backend.notification.DeliveryReconciliationJob;
 import com.creneaulibre.backend.notification.DeliveryResult;
 import com.creneaulibre.backend.notification.NotificationSender;
@@ -17,6 +18,8 @@ import com.sun.net.httpserver.HttpServer;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -32,6 +35,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 /** The reconciliation reads Twilio through a local HTTP server: never the real Twilio. */
@@ -72,6 +76,15 @@ class DeliveryReconciliationApiTest extends ApiTestSupport {
         twilio.stop(0);
     }
 
+    private static final MutableClock CLOCK = new MutableClock(com.creneaulibre.backend.FixedClockConfig.NOW);
+
+    @TestBean(name = "fixedClock")
+    private Clock clock;
+
+    static Clock clock() {
+        return CLOCK;
+    }
+
     @Autowired
     private JdbcTemplate jdbc;
 
@@ -88,6 +101,7 @@ class DeliveryReconciliationApiTest extends ApiTestSupport {
 
     @BeforeEach
     void acceptedSmsWithoutFinalStatus() throws Exception {
+        CLOCK.set(com.creneaulibre.backend.FixedClockConfig.NOW);
         reset(alerts, notificationSender);
         requests.clear();
         twilioStatus = 200;
@@ -193,6 +207,47 @@ class DeliveryReconciliationApiTest extends ApiTestSupport {
 
         reconciliation.reconcileDue();
         assertThat(reconciliation.unresolvedCount()).isEqualTo(1);
+    }
+
+
+    /** m7: the creation of the row is written to the microsecond, not truncated to the second. */
+    @Test
+    void storesTheCreationToTheMicrosecond() {
+        CLOCK.set(com.creneaulibre.backend.FixedClockConfig.NOW.plus(Duration.ofNanos(123_456_000)));
+        Session clinic;
+        try {
+            clinic = register("Clinique Micro", "micro@rosemont.ca");
+            postAs(clinic.token(), clinic.path("/waitlist"), """
+                    {"serviceId": %d, "patientName": "Bruno Gagnon", "patientPhone": "+15145550198",
+                     "notifyChannel": "SMS", "smsConsentAttested": true}
+                    """.formatted(clinic.serviceId())).andExpect(status().isCreated());
+            long slotId = createdId(postAs(clinic.token(), clinic.path("/slots"), json.writeValueAsString(Map.of(
+                    "serviceId", clinic.serviceId(),
+                    "startsAt", "2027-01-15T16:30:00Z",
+                    "endsAt", "2027-01-15T17:00:00Z",
+                    "practitionerName", "Dr. Tremblay"))));
+            doReturn(DeliveryResult.sent("SM3333333333333333333333333333abcd")).when(notificationSender).send(any(), any());
+            postAs(clinic.token(), clinic.path("/slots/" + slotId + "/cancel"), null).andExpect(status().isOk());
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+        long deadline = System.currentTimeMillis() + 5_000;
+        Integer micros = null;
+        while (System.currentTimeMillis() < deadline) {
+            var rows = jdbc.queryForList(
+                    "SELECT created_at FROM notification_outbox WHERE provider_message_id = 'SM3333333333333333333333333333abcd'",
+                    java.time.LocalDateTime.class);
+            if (!rows.isEmpty()) {
+                micros = rows.getFirst().getNano() / 1_000;
+                break;
+            }
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        assertThat(micros).isEqualTo(123_456);
     }
 
     private long awaitRow() throws InterruptedException {

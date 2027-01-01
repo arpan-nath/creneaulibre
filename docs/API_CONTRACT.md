@@ -132,7 +132,8 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
 ```
   - Status mapping: queued or retrying -> `PENDING`; `ACCEPTED` or `SENT` -> `SENT`; `DELIVERED` -> `DELIVERED`; `UNDELIVERED` or `FAILED` -> `FAILED`; cancelled -> `CANCELLED`.
   - Email stays at `SENT` once accepted by Resend (Resend webhooks are out of scope).
-  - `maskedContact` is `•••-•••-1234` for a phone number and `a•••@domain` for an email. `errorCode` is omitted unless `status` is `FAILED`.
+  - `maskedContact` is `•••-•••-1234` for a phone number and `a•••@domain` for an email (`•••@domain` if the local part has one character).
+  - `errorCode` has one format: the numeric code of the carrier, as a string (e.g. `"30003"`). It is absent (or `null`) unless `status` is `FAILED` and the carrier gave a code; an application code is never returned.
   - Returns the complete list of items for the slot (no pagination). `id` is the stable, unique numeric outbox row identifier.
   - Worst-case time a row can remain `PENDING` with retries (from `application.yml` defaults): **10 min 58 s** (658 s) under max +25% exponential jitter + poll + HTTP timeouts, or **21 min 35 s** (1295 s) with `Retry-After: 5m` on all 4 retries (always capped by the 30-min offer deadline; see `docs/decisions.md`).
 
@@ -353,7 +354,9 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
 - `smsLatency` (optional query param `?window=7d|30d`, default `7d`; invalid value -> `400 INVALID_PARAMETER`):
   - `{ "window": "7d", "count": 20, "p50Ms": 11000, "p95Ms": 20900, "under30sPct": 95.0, "queueP50Ms": 1000, "queueP95Ms": 1900, "carrierP50Ms": 10000, "carrierP95Ms": 19000 }`
   - Measured on delivered SMS rows (`channel = 'SMS'`, `delivery_status = 'DELIVERED'`) from outbox `created_at` to `delivered_at`, split into queue time (`created_at -> provider_accepted_at`) and carrier time (`provider_accepted_at -> delivered_at`).
-  - Uses deterministic nearest-rank percentiles (`ceil((p / 100) * n) - 1` on sorted samples). Target: 95% under 30 seconds (`<= 30000 ms`). All percentile/percentage fields are `null` when `count == 0`. Aggregates only; never per patient.
+  - Uses deterministic nearest-rank percentiles (`ceil((p / 100) * n) - 1` on sorted samples). `count` and the percentiles are those of the delivered SMS.
+  - `under30sPct`: SMS delivered in 30 seconds or less (`<= 30000 ms`), divided by all the SMS with a final status, the failed ones included (UNDELIVERED, FAILED, or a sending that failed). `failedPct`: failed SMS, divided by the same total. The window is on the creation of the row, stored to the microsecond. Target: 95% under 30 seconds.
+  - All percentile and percentage fields are `null` when no SMS has a final status. Aggregates only; never per patient.
 - **No personal data**: the response never contains the name, email, phone or offer token of a patient, nor the email of a user.
 
 ## 15. Twilio Inbound SMS Webhook (unauthenticated, signed by Twilio)
@@ -372,9 +375,11 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
 
 ## 16. Twilio Delivery Status Webhook (unauthenticated, signed by Twilio)
 - `POST /api/webhooks/twilio/status` (`application/x-www-form-urlencoded`)
-  - **Configuration**: `StatusCallback` (`${APP_API_PUBLIC_BASE_URL}/api/webhooks/twilio/status`) is set per message on every outbound Twilio SMS request; **no Twilio Console configuration change is needed**.
+  - **Configuration**: `StatusCallback` (`${APP_API_PUBLIC_BASE_URL}/api/webhooks/twilio/status#rc=3&rp=ct,rt,5xx`) is set per message on every outbound Twilio SMS request, only when `APP_API_PUBLIC_BASE_URL` is a public `https://` address; **no Twilio Console configuration change is needed**. The fragment asks Twilio to retry the callback up to 3 times on a connection failure, a read timeout or a 5xx; Twilio does not include the fragment in the signature.
   - `X-Twilio-Signature` is verified with `TWILIO_AUTH_TOKEN` using the same verifier as `/api/webhooks/twilio/sms` (against `APP_API_PUBLIC_BASE_URL + path` when proxied, or the request URL directly). Missing or invalid signature -> `403 INVALID_SIGNATURE`.
   - **Idempotent and monotonic**: `ACCEPTED -> SENT -> (DELIVERED | UNDELIVERED | FAILED)`. Out-of-order callbacks never downgrade a higher/terminal status (e.g. a late `sent` never overwrites `DELIVERED`), and duplicates are no-ops.
-  - Unknown `MessageSid` -> `200 OK` with no PII logged.
-  - Busy database / pool timeout -> `503 SERVICE_BUSY` with `Retry-After: 2` so Twilio retries.
+  - Unknown `MessageSid` -> `200 OK` with no PII logged; counted, and logged once every 100 times without the SID.
+  - A row that is no longer `SENT` (cancelled) is never updated.
+  - `ErrorCode=21610` (the recipient opted out) records the carrier opt-out in the inbox, as when Twilio refuses the sending.
+  - Busy database / pool timeout -> `503 SERVICE_BUSY` with `Retry-After: 2`. Twilio retries it thanks to the connection overrides above; without them, Twilio does not retry a 5xx by default. The reconciliation job is the safety net: it reads from Twilio the status of the SMS still without a final status (see `docs/decisions.md`).
   - `UNDELIVERED` or `FAILED` records the sanitized numeric `ErrorCode` (never the message body or phone number) and feeds the grouped `NOTIFICATION_DELIVERY_FAILED` ops alert once per transition.
