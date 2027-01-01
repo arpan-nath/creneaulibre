@@ -873,6 +873,121 @@ describe("polling", () => {
     expectReads(total);
   });
 
+  it("reads nothing and shows the pause on time when a version change waits past the window end", async () => {
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    const update = await openAlone();
+    await setVisibility("hidden");
+    await advance(DELIVERY_POLL_LIMIT_MS - 20_000);
+    read.mockRejectedValueOnce(busy(30));
+    await setVisibility("visible");
+    expectReads(2);
+
+    // A new version, during the window, would wait for Retry-After past its end.
+    await advance(5_000);
+    await update("2");
+    expectReads(2);
+    await advance(15_000 - 1);
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+    await advance(1);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expectReads(2);
+  });
+
+  it("also respects the window end for a version change after an earlier Réessayer", async () => {
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    const update = await openAlone();
+    read.mockRejectedValueOnce(down());
+    await advance(DELIVERY_POLL_MS);
+    await click(TEXTS.fr.retry);
+    expectReads(3);
+
+    await setVisibility("hidden");
+    await advance(DELIVERY_POLL_LIMIT_MS - DELIVERY_POLL_MS - 20_000);
+    read.mockRejectedValueOnce(busy(30));
+    await setVisibility("visible");
+    expectReads(4);
+    await update("2");
+    await advance(20_000);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expectReads(4);
+  });
+
+  it("empty, then 30 min pass, then a pending id arrives, then it turns FAILED and FAILED is shown", async () => {
+    read.mockResolvedValue(answer());
+    const update = await openAlone();
+    expect(summary().textContent).toBe(TEXTS.fr.empty);
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expectReads(1);
+
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    await update("2");
+    expectReads(2);
+    expect(summary().textContent).toBe("1 en attente");
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+
+    read.mockResolvedValue(answer(["SMS", "FAILED"]));
+    await advance(DELIVERY_POLL_MS);
+    expectReads(3);
+    expect(summary().textContent).toContain("1 échec");
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+  });
+
+  it("shows no pause when a read after the window finds every item final", async () => {
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    const update = await openAlone();
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+
+    read.mockResolvedValue(answer(["SMS", "DELIVERED"]));
+    await update("2");
+    expect(summary().textContent).toBe("1 livré");
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: TEXTS.fr.refresh }),
+    ).toBeNull();
+    read.mockClear();
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expectReads(0);
+  });
+
+  it("shows no pause when a read after the window answers 404", async () => {
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    const update = await openAlone();
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+
+    read.mockRejectedValue(new ApiError(404, "NOT_FOUND", "No"));
+    await update("2");
+    expect(summary().textContent).toBe(TEXTS.fr.unavailable);
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: TEXTS.fr.refresh }),
+    ).toBeNull();
+  });
+
+  it("counts the windows opened by Actualiser toward the 10 windows", async () => {
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    const update = await openAlone();
+    for (let window = 2; window <= DELIVERY_MAX_WINDOWS; window++) {
+      await advance(DELIVERY_POLL_LIMIT_MS);
+      expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+      await click(TEXTS.fr.refresh);
+      expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+    }
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+
+    // The manual windows used up the cap: a new wave opens no other one.
+    read.mockResolvedValue(withIds(answer(["SMS", "PENDING"]), 2));
+    await update("2");
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+    read.mockClear();
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expectReads(0);
+  });
+
   it("keeps its end when a new version is followed by failures", async () => {
     read.mockResolvedValue(answer(["SMS", "PENDING"]));
     const update = await openAlone();
@@ -1077,6 +1192,31 @@ describe("a busy API", () => {
     expectReads(4);
     await advance(DELIVERY_POLL_MS);
     expectReads(5);
+  });
+
+  it("retries by itself after Retry-After when Réessayer meets a busy API during the window", async () => {
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    await open();
+    read.mockRejectedValueOnce(down());
+    await advance(DELIVERY_POLL_MS);
+    expectReads(2);
+
+    read.mockRejectedValueOnce(busy(10));
+    await click(TEXTS.fr.retry);
+    expectReads(3);
+    expect(screen.getByText(BUSY_TEXTS.fr)).toBeVisible();
+    await advance(10_000 - 1);
+    expectReads(3);
+    await advance(1);
+    expectReads(4);
+    expect(screen.queryByText(BUSY_TEXTS.fr)).toBeNull();
+    expect(summary().textContent).toBe("1 en attente");
+
+    // The window did not start again: it ends 30 minutes after the first read.
+    await advance(DELIVERY_POLL_LIMIT_MS - DELIVERY_POLL_MS - 10_000 - 1);
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+    await advance(1);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
   });
 
   it("goes on after a rate limit while polling", async () => {

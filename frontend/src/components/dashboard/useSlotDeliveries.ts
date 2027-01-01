@@ -23,7 +23,7 @@ export const DELIVERY_LATER_POLL_MS = 60_000;
  * with it, and never goes past the offer deadline, 30 minutes by default.
  */
 export const DELIVERY_POLL_LIMIT_MS = 1_800_000;
-/** Windows opened by a new wave, or by the user, in one open panel. */
+/** Windows of one open panel, manual « Actualiser » clicks included. */
 export const DELIVERY_MAX_WINDOWS = 10;
 
 /**
@@ -60,6 +60,8 @@ interface Read {
   kind: "first" | "retry" | "poll";
   /** When it is due. */
   at: number;
+  /** A read of a version change, asked before the end of the window. */
+  bounded?: boolean;
 }
 
 interface Result {
@@ -77,7 +79,10 @@ interface Result {
 export interface SlotDeliveriesOptions extends Pick<PanelProps, "onError"> {
   /** Must not change while mounted: use it as a key. */
   slotId: number;
-  /** Another value starts the tracking again. */
+  /**
+   * Another value reads the deliveries again, in the same window. Only new ids,
+   * or « Actualiser » after the pause, start another window.
+   */
   version: string;
   /** A delayed read of the dashboard is coming: no automatic read until then. */
   paused: boolean;
@@ -117,6 +122,14 @@ export function useSlotDeliveries({
   const seenIdsRef = useRef(new Set<unknown>());
   /** Windows opened in this panel, the first one included. */
   const windowsRef = useRef(1);
+  /** At least one read of this panel succeeded, even with no items. */
+  const hadSuccessRef = useRef(false);
+  /** The attempt asked by the user, who may always read once. */
+  const userReadRef = useRef<{ attempt: number; version: string } | null>(
+    null,
+  );
+  /** A manual « Actualiser » already counted the window of the next answer. */
+  const manualWindowRef = useRef(false);
   const request = `${version}-${attempt}`;
 
   const isPaused = useEffectEvent(() => paused);
@@ -146,7 +159,7 @@ export function useSlotDeliveries({
       const windowStart = windowStartRef.current;
       // Never scheduled after the end of the window, even during a Retry-After
       // wait: the pause is then said on time, without a read.
-      if (read.kind !== "first" && windowStart !== null) {
+      if ((read.kind !== "first" || read.bounded) && windowStart !== null) {
         at = Math.min(at, windowStart + DELIVERY_POLL_LIMIT_MS);
       }
       timer = setTimeout(() => start(read), Math.max(0, at - Date.now()));
@@ -200,7 +213,7 @@ export function useSlotDeliveries({
     function start(read: Read) {
       const windowStart = windowStartRef.current;
       if (
-        read.kind !== "first" &&
+        (read.kind !== "first" || read.bounded) &&
         windowStart !== null &&
         Date.now() >= windowStart + DELIVERY_POLL_LIMIT_MS
       ) {
@@ -208,7 +221,8 @@ export function useSlotDeliveries({
         expiredRef.current = true;
         // Nothing is retried any more: the button is left.
         setResult(
-          (known) => known && { ...known, expired: true, retrying: false },
+          (known) =>
+            known && { ...known, request, expired: true, retrying: false },
         );
         return;
       }
@@ -235,11 +249,29 @@ export function useSlotDeliveries({
           const ids = items
             .map((item) => (item as { id?: unknown }).id)
             .filter((id) => id !== undefined && id !== null);
+          const windowOver =
+            expiredRef.current ||
+            (windowStartRef.current !== null &&
+              Date.now() >= windowStartRef.current + DELIVERY_POLL_LIMIT_MS);
+          // The first ids after an empty answer, or after the end of the
+          // window, are a new wave too.
+          const firstIds =
+            seenIdsRef.current.size === 0 &&
+            ids.length > 0 &&
+            (hadSuccessRef.current || windowOver);
+          hadSuccessRef.current = true;
           const newWave =
-            seenIdsRef.current.size > 0 &&
-            ids.some((id) => !seenIdsRef.current.has(id));
+            firstIds ||
+            (seenIdsRef.current.size > 0 &&
+              ids.some((id) => !seenIdsRef.current.has(id)));
           for (const id of ids) seenIdsRef.current.add(id);
-          if (newWave && windowsRef.current < DELIVERY_MAX_WINDOWS) {
+          const counted = manualWindowRef.current;
+          manualWindowRef.current = false;
+          if (
+            newWave &&
+            !counted &&
+            windowsRef.current < DELIVERY_MAX_WINDOWS
+          ) {
             windowsRef.current += 1;
             windowStartRef.current = Date.now();
             succeededRef.current = true;
@@ -285,14 +317,28 @@ export function useSlotDeliveries({
       current = null;
     }
 
-    plan({ kind: "first", at: Date.now() });
+    // Asked before the end, a read of a new version respects that end. After
+    // the end, one read may still find a new wave; the user may always read.
+    const windowStart = windowStartRef.current;
+    const asked = userReadRef.current;
+    if (asked && (asked.attempt !== attempt || asked.version !== version)) {
+      userReadRef.current = null;
+    }
+    plan({
+      kind: "first",
+      at: Date.now(),
+      bounded:
+        userReadRef.current === null &&
+        windowStart !== null &&
+        Date.now() < windowStart + DELIVERY_POLL_LIMIT_MS,
+    });
     document.addEventListener("visibilitychange", handleVisibility);
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
       clearTimeout(timer);
       current?.controller.abort();
     };
-  }, [slotId, request]);
+  }, [slotId, request, attempt, version]);
 
   /**
    * Asked by the user: reads at once, even during a Retry-After wait. After the
@@ -301,11 +347,13 @@ export function useSlotDeliveries({
    */
   function restart(byUser = false) {
     busyUntilRef.current = 0;
+    userReadRef.current = { attempt: attempt + 1, version };
     if (byUser && expiredRef.current) {
       expiredRef.current = false;
       windowStartRef.current = null;
       succeededRef.current = false;
       windowsRef.current += 1;
+      manualWindowRef.current = true;
     }
     setResult((known) => known && { ...known, error: null });
     setAttempt((value) => value + 1);
@@ -322,7 +370,11 @@ export function useSlotDeliveries({
     loading,
     error: shown?.error ?? null,
     retrying: waiting || (shown?.retrying ?? false),
-    expired: shown?.expired ?? false,
+    // Nothing left to track: no pause once every item is final, or after a 404.
+    expired:
+      (shown?.expired ?? false) &&
+      shown?.error !== "deliveriesUnavailable" &&
+      (shown?.items == null || shown.items.some(isInProgress)),
     restart,
   };
 }
