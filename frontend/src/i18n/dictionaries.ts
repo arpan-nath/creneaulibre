@@ -18,6 +18,12 @@ const fr = {
     patient:
       "Vous veniez d'un SMS ou d'un courriel de votre clinique ? Rouvrez le lien au complet depuis le message.",
   },
+  /** Any page that crashed, including those of the patients. */
+  pageError: {
+    title: "Une erreur est survenue",
+    text: "Cette page n'a pas pu s'afficher. Réessayez. Si le problème continue, revenez un peu plus tard.",
+    retry: "Réessayer",
+  },
   theme: {
     label: "Apparence",
     system: "Auto",
@@ -605,6 +611,9 @@ const fr = {
       "Le suivi des envois n'est pas disponible pour ce créneau.",
     deliveriesFailed:
       "Impossible de charger le suivi des envois. Vérifiez votre connexion et réessayez.",
+    deliveriesInvalid:
+      "Le suivi des envois a reçu une réponse inattendue. Réessayez.",
+    deliveriesPaused: "Suivi mis en pause",
     deliveriesShow: "Voir le détail",
     deliveriesHide: "Masquer le détail",
     deliveriesEmailNote:
@@ -614,6 +623,7 @@ const fr = {
     deliveryPending: "En attente",
     deliveryFailed: "Échec",
     deliveryCancelled: "Annulé",
+    deliveryUnknown: "Statut inconnu",
     countDeliveredOne: "{count} livré",
     countDeliveredMany: "{count} livrés",
     countSentOne: "{count} envoyé",
@@ -624,8 +634,10 @@ const fr = {
     countFailedMany: "{count} échecs",
     countCancelledOne: "{count} annulé",
     countCancelledMany: "{count} annulés",
+    countUnknownOne: "{count} statut inconnu",
+    countUnknownMany: "{count} statuts inconnus",
     deliveryFailedHint:
-      "Non livré. Contactez cette personne par un autre moyen.",
+      "Envoi non confirmé. Contactez cette personne par un autre moyen.",
     deliveryJustNow: "à l'instant",
     badgeEmail: "Courriel",
     badgeSms: "SMS",
@@ -1100,6 +1112,11 @@ const en: Dictionary = {
     home: "Go to the home page",
     patient:
       "Did you come from a text or an email from your clinic? Open the full link again from the message.",
+  },
+  pageError: {
+    title: "Something went wrong",
+    text: "This page could not be displayed. Try again. If the problem continues, come back a little later.",
+    retry: "Try again",
   },
   theme: {
     label: "Appearance",
@@ -1675,6 +1692,9 @@ const en: Dictionary = {
     deliveriesUnavailable: "Delivery tracking is not available for this slot.",
     deliveriesFailed:
       "Could not load delivery tracking. Check your connection and try again.",
+    deliveriesInvalid:
+      "Delivery tracking received an unexpected response. Try again.",
+    deliveriesPaused: "Tracking paused",
     deliveriesShow: "Show details",
     deliveriesHide: "Hide details",
     deliveriesEmailNote:
@@ -1684,6 +1704,7 @@ const en: Dictionary = {
     deliveryPending: "Pending",
     deliveryFailed: "Failed",
     deliveryCancelled: "Cancelled",
+    deliveryUnknown: "Unknown status",
     countDeliveredOne: "{count} delivered",
     countDeliveredMany: "{count} delivered",
     countSentOne: "{count} sent",
@@ -1694,7 +1715,10 @@ const en: Dictionary = {
     countFailedMany: "{count} failed",
     countCancelledOne: "{count} cancelled",
     countCancelledMany: "{count} cancelled",
-    deliveryFailedHint: "Not delivered. Contact this person another way.",
+    countUnknownOne: "{count} unknown status",
+    countUnknownMany: "{count} unknown statuses",
+    deliveryFailedHint:
+      "Delivery not confirmed. Contact this person another way.",
     deliveryJustNow: "just now",
     badgeEmail: "Email",
     badgeSms: "SMS",

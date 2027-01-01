@@ -9,17 +9,52 @@ import {
 import type { DeliveryItem } from "@/types/api";
 import { isAccessDenied, type MessageKey, type PanelProps } from "./shared";
 
+/** At first, when most of the messages are delivered. */
 export const DELIVERY_POLL_MS = 5_000;
-/** Counted from the first successful read, hidden time included. */
-export const DELIVERY_POLL_LIMIT_MS = 120_000;
+export const DELIVERY_FAST_PHASE_MS = 120_000;
+/** From 2 to 10 minutes. */
+export const DELIVERY_SLOW_POLL_MS = 30_000;
+export const DELIVERY_MEDIUM_PHASE_MS = 600_000;
+/** Last phase, until the end of the window. */
+export const DELIVERY_LATER_POLL_MS = 60_000;
+/**
+ * Counted from the first successful read of the window, hidden time included.
+ * A send takes at most about 11 minutes without Retry-After, about 22 minutes
+ * with it, and never goes past the offer deadline, 30 minutes by default.
+ */
+export const DELIVERY_POLL_LIMIT_MS = 1_800_000;
 
-/** An email that was sent is final: nothing confirms its delivery. */
+/**
+ * An email that was sent is final: nothing confirms its delivery. So is a status
+ * that this frontend does not know.
+ */
 function isInProgress({ channel, status }: DeliveryItem): boolean {
   return status === "PENDING" || (status === "SENT" && channel === "SMS");
 }
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Checks what the display cannot do without. The rest may be unknown. */
+function isDeliveryItem(value: unknown): value is DeliveryItem {
+  return (
+    isObject(value) &&
+    isObject(value.recipient) &&
+    typeof value.recipient.displayName === "string" &&
+    typeof value.recipient.maskedContact === "string"
+  );
+}
+
+/** Null if the response is invalid. Never log it: it holds patient data. */
+function readItems(response: unknown): DeliveryItem[] | null {
+  if (!isObject(response) || !Array.isArray(response.items)) return null;
+  const items: unknown[] = response.items;
+  return items.every(isDeliveryItem) ? items : null;
+}
+
 interface Read {
-  /** first: asked by the user or the dashboard. retry: after a SERVICE_BUSY. */
+  /** first: asked by the user or the dashboard. retry: after a busy answer. */
   kind: "first" | "retry" | "poll";
   /** When it is due. */
   at: number;
@@ -33,20 +68,23 @@ interface Result {
   error: MessageKey | null;
   /** The automatic retry has not answered yet. */
   retrying: boolean;
+  /** The window ended while something was still in progress. */
+  expired: boolean;
 }
 
 export interface SlotDeliveriesOptions extends Pick<PanelProps, "onError"> {
   /** Must not change while mounted: use it as a key. */
   slotId: number;
-  /** Changes when the deliveries have to be read again. */
+  /** Another value starts the tracking again. */
   version: string;
   /** A delayed read of the dashboard is coming: no automatic read until then. */
   paused: boolean;
 }
 
 /**
- * Deliveries of a slot, read at once, then every 5 seconds while one is in
- * progress. There is a single read at a time, and none while the page is hidden.
+ * Deliveries of a slot, read at once, then regularly for 30 minutes while one is
+ * in progress. There is a single read at a time, and none while the page is
+ * hidden. A new version, or the user, starts another window of 30 minutes.
  */
 export function useSlotDeliveries({
   slotId,
@@ -56,88 +94,125 @@ export function useSlotDeliveries({
 }: SlotDeliveriesOptions) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
-  /** End of the polling, known after the first successful read. */
-  const pollUntilRef = useRef<number | null>(null);
   /** According to the last successful read. */
   const inProgressRef = useRef(false);
+  /** No automatic read before this time, whatever the version. */
+  const busyUntilRef = useRef(0);
   const request = `${version}-${attempt}`;
 
   const isPaused = useEffectEvent(() => paused);
   const toMessage = useEffectEvent((error: unknown): MessageKey => {
     // For the others, onError would read the dashboard, hence this, in a loop.
     if (isAccessDenied(error)) return onError(error);
+    if (isRateLimited(error)) return "errorRateLimited";
     if (isServiceBusy(error)) return "errorBusy";
-    return error instanceof ApiError && error.status === 404
-      ? "deliveriesUnavailable"
-      : "deliveriesFailed";
+    if (error instanceof ApiError) {
+      if (error.status === 404) return "deliveriesUnavailable";
+      // A success whose body is not JSON.
+      if (error.status >= 200 && error.status < 300) return "deliveriesInvalid";
+    }
+    return "deliveriesFailed";
   });
 
   useEffect(() => {
     let next: Read | null = null;
     let current: { read: Read; controller: AbortController } | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    /** Null until the first successful read of the window. */
+    let windowStart: number | null = null;
 
     function plan(read: Read | null) {
       next = read;
       clearTimeout(timer);
       if (!read || document.visibilityState !== "visible") return;
-      timer = setTimeout(() => start(read), Math.max(0, read.at - Date.now()));
+      const at = Math.max(read.at, busyUntilRef.current);
+      timer = setTimeout(() => start(read), Math.max(0, at - Date.now()));
     }
 
     function planPoll() {
-      plan(
-        inProgressRef.current
-          ? { kind: "poll", at: Date.now() + DELIVERY_POLL_MS }
-          : null,
-      );
+      if (!inProgressRef.current) {
+        plan(null);
+        return;
+      }
+      const now = Date.now();
+      const elapsed = windowStart === null ? 0 : now - windowStart;
+      const delay =
+        elapsed < DELIVERY_FAST_PHASE_MS
+          ? DELIVERY_POLL_MS
+          : elapsed < DELIVERY_MEDIUM_PHASE_MS
+            ? DELIVERY_SLOW_POLL_MS
+            : DELIVERY_LATER_POLL_MS;
+      // Not later than the end of the window, to say so on time.
+      const end =
+        windowStart === null ? Infinity : windowStart + DELIVERY_POLL_LIMIT_MS;
+      plan({ kind: "poll", at: Math.min(now + delay, end) });
+    }
+
+    function fail(read: Read, error: MessageKey, retrying = false) {
+      const unavailable = error === "deliveriesUnavailable";
+      if (unavailable) inProgressRef.current = false;
+      // Any other failed read does not erase the deliveries on screen.
+      setResult((known) => ({
+        request,
+        items: unavailable ? null : (known?.items ?? null),
+        error,
+        retrying,
+        expired: false,
+      }));
+      if (retrying) {
+        plan({ kind: "retry", at: busyUntilRef.current });
+      } else if (
+        (error === "deliveriesFailed" || error === "deliveriesInvalid") &&
+        read.kind !== "retry"
+      ) {
+        planPoll();
+      }
     }
 
     function start(read: Read) {
+      if (
+        read.kind === "poll" &&
+        windowStart !== null &&
+        Date.now() >= windowStart + DELIVERY_POLL_LIMIT_MS
+      ) {
+        next = null;
+        setResult((known) => known && { ...known, expired: true });
+        return;
+      }
       if (read.kind !== "first" && isPaused()) {
         plan({ ...read, at: Date.now() + DELIVERY_POLL_MS });
         return;
       }
       next = null;
-      if (
-        read.kind === "poll" &&
-        pollUntilRef.current !== null &&
-        Date.now() >= pollUntilRef.current
-      ) {
-        return;
-      }
       const controller = new AbortController();
       const { signal } = controller;
       current = { read, controller };
       getSlotDeliveries(slotId, signal).then(
-        ({ items }) => {
+        (response) => {
           if (signal.aborted) return;
           current = null;
-          pollUntilRef.current ??= Date.now() + DELIVERY_POLL_LIMIT_MS;
+          const items = readItems(response);
+          if (!items) {
+            fail(read, "deliveriesInvalid");
+            return;
+          }
+          windowStart ??= Date.now();
           inProgressRef.current = items.some(isInProgress);
-          setResult({ request, items, error: null, retrying: false });
+          setResult({
+            request,
+            items,
+            error: null,
+            retrying: false,
+            expired: false,
+          });
           planPoll();
         },
         (error: unknown) => {
           if (signal.aborted) return;
           current = null;
-          const message = toMessage(error);
-          const retrying = isServiceBusy(error) && read.kind !== "retry";
-          // A failed read does not erase the deliveries on screen.
-          setResult((known) => ({
-            request,
-            items: known?.items ?? null,
-            error: message,
-            retrying,
-          }));
-          if (retrying) {
-            plan({ kind: "retry", at: Date.now() + busyDelayMs(error) });
-          } else if (
-            message === "deliveriesFailed" &&
-            read.kind !== "retry" &&
-            !isRateLimited(error)
-          ) {
-            planPoll();
-          }
+          const busy = isServiceBusy(error) || isRateLimited(error);
+          if (busy) busyUntilRef.current = Date.now() + busyDelayMs(error);
+          fail(read, toMessage(error), busy && read.kind !== "retry");
         },
       );
     }
@@ -165,12 +240,25 @@ export function useSlotDeliveries({
     };
   }, [slotId, request]);
 
+  /** Asked by the user: reads at once, in a new window. */
+  function restart() {
+    busyUntilRef.current = 0;
+    setResult((known) => known && { ...known, error: null });
+    setAttempt((value) => value + 1);
+  }
+
   const loading = result?.request !== request;
+  // A new version waits for as long as the API asked: the reason stays shown.
+  const waiting =
+    loading &&
+    (result?.error === "errorBusy" || result?.error === "errorRateLimited");
+  const shown = loading && !waiting ? null : result;
   return {
     items: result?.items ?? null,
     loading,
-    error: loading ? null : result.error,
-    retrying: !loading && result.retrying,
-    retry: () => setAttempt((value) => value + 1),
+    error: shown?.error ?? null,
+    retrying: waiting || (shown?.retrying ?? false),
+    expired: shown?.expired ?? false,
+    restart,
   };
 }

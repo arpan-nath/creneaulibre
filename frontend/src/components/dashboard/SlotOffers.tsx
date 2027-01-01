@@ -42,6 +42,38 @@ interface Result {
   request: string;
   offers: SlotOfferDto[];
   error: MessageKey | null;
+  /** The offers received last, or null until a read succeeds. */
+  offersKey: string | null;
+  /** How many times the offers received have changed. */
+  changes: number;
+}
+
+/** Changes with the offers and their statuses, whatever their order. */
+function toOffersKey(offers: SlotOfferDto[]): string {
+  return offers
+    .map(({ id, status }) => `${id}-${status}`)
+    .sort()
+    .join();
+}
+
+/**
+ * Result of a successful read. The very first offers are not a change: their
+ * deliveries are read at the same time.
+ */
+function toResult(
+  known: Result | null,
+  request: string,
+  offers: SlotOfferDto[],
+): Result {
+  const offersKey = toOffersKey(offers);
+  const changed = known !== null && known.offersKey !== offersKey;
+  return {
+    request,
+    offers,
+    error: null,
+    offersKey,
+    changes: (known?.changes ?? 0) + (changed ? 1 : 0),
+  };
 }
 
 interface SlotOffersProps extends Pick<PanelProps, "session" | "onError"> {
@@ -100,7 +132,7 @@ export function SlotOffers({
       (next) => {
         if (signal.aborted || order < appliedRef.current) return;
         appliedRef.current = order;
-        setResult({ request, offers: next, error: null });
+        setResult((known) => toResult(known, request, next));
       },
       (error: unknown) => {
         if (signal.aborted || order < appliedRef.current) return;
@@ -114,6 +146,8 @@ export function SlotOffers({
           request,
           offers: current?.offers ?? [],
           error: message,
+          offersKey: current?.offersKey ?? null,
+          changes: current?.changes ?? 0,
         }));
       },
     );
@@ -130,7 +164,7 @@ export function SlotOffers({
         const next = await listSlotOffers(clinicId, slot.id, signal);
         if (signal.aborted || order < appliedRef.current) return;
         appliedRef.current = order;
-        setResult({ request, offers: next, error: null });
+        setResult((known) => toResult(known, request, next));
       } catch (error) {
         // Otherwise silent: the next poll is a new attempt.
         if (signal.aborted) return;
@@ -193,7 +227,8 @@ export function SlotOffers({
       <DeliveryStatus
         key={slot.id}
         slotId={slot.id}
-        version={`${slot.status}-${version}`}
+        // The deliveries of a new wave are tracked from its start.
+        version={`${slot.status}-${version}-${result?.changes ?? 0}`}
         paused={paused}
         onError={onError}
       />

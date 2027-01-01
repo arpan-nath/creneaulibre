@@ -1,15 +1,11 @@
 "use client";
 
-import { useId, useState } from "react";
+import { Component, useId, useState, type ReactNode } from "react";
 import type { Dictionary } from "@/i18n/dictionaries";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { formatTimeAgo } from "@/lib/datetime";
 import { useNow } from "@/lib/useNow";
-import type {
-  DeliveryChannel,
-  DeliveryItem,
-  DeliveryStatus as Status,
-} from "@/types/api";
+import type { DeliveryItem, DeliveryStatus as Status } from "@/types/api";
 import { FormAlert } from "../fields";
 import { infoBox, secondaryButton } from "../styles";
 import {
@@ -65,6 +61,14 @@ const STATUSES: Record<Status, StatusTexts> = {
   },
 };
 
+/** A status that is new to this frontend. */
+const UNKNOWN_STATUS: StatusTexts = {
+  label: "deliveryUnknown",
+  tone: "neutral",
+  one: "countUnknownOne",
+  many: "countUnknownMany",
+};
+
 const SUMMARY_ORDER: readonly Status[] = [
   "DELIVERED",
   "SENT",
@@ -73,28 +77,93 @@ const SUMMARY_ORDER: readonly Status[] = [
   "CANCELLED",
 ];
 
-/** The delivery of an email cannot be confirmed: it stays shown as sent. */
-function shownStatus({ channel, status }: DeliveryItem): Status {
+/**
+ * Null if unknown: the type follows the contract, but the value comes from the
+ * network. The delivery of an email cannot be confirmed: it stays shown as sent.
+ */
+function shownStatus({ channel, status }: DeliveryItem): Status | null {
+  if (!SUMMARY_ORDER.includes(status)) return null;
   return channel === "EMAIL" && status === "DELIVERED" ? "SENT" : status;
 }
 
 /** From the items: the summary of the API counts emails as delivered. */
 function summarize(items: DeliveryItem[], d: Dictionary["dashboard"]): string {
-  return SUMMARY_ORDER.flatMap((status) => {
+  return [...SUMMARY_ORDER, null].flatMap((status) => {
     const count = items.filter((item) => shownStatus(item) === status).length;
-    const { one, many } = STATUSES[status];
+    const { one, many } = status ? STATUSES[status] : UNKNOWN_STATUS;
     return count > 0 ? [fill(d[count === 1 ? one : many], { count })] : [];
   }).join(" · ");
 }
 
-/** Whether the notifications of a slot reached the patients. */
+/**
+ * Whether the notifications of a slot reached the patients. If it crashes, the
+ * rest of the dashboard stays on screen.
+ */
 export function DeliveryStatus(props: SlotDeliveriesOptions) {
+  return (
+    <DeliveryBoundary>
+      <Deliveries {...props} />
+    </DeliveryBoundary>
+  );
+}
+
+/** Trying again mounts the content again, which reads the deliveries again. */
+class DeliveryBoundary extends Component<
+  { children: ReactNode },
+  { crashed: boolean }
+> {
+  state = { crashed: false };
+
+  static getDerivedStateFromError() {
+    return { crashed: true };
+  }
+
+  render() {
+    if (!this.state.crashed) return this.props.children;
+    return <DeliveryCrash onRetry={() => this.setState({ crashed: false })} />;
+  }
+}
+
+function DeliveryCrash({ onRetry }: { onRetry: () => void }) {
+  const d = useLanguage().t.dashboard;
+  return (
+    <DeliverySection>
+      <FormAlert message={d.deliveriesInvalid} />
+      <button
+        type="button"
+        onClick={onRetry}
+        className={`${secondaryButton} w-full`}
+      >
+        {d.retry}
+      </button>
+    </DeliverySection>
+  );
+}
+
+function DeliverySection({ children }: { children: ReactNode }) {
+  const { t } = useLanguage();
+  const titleId = useId();
+  return (
+    <section
+      aria-labelledby={titleId}
+      className={`border-t border-stone-200 pt-4 ${stack}`}
+    >
+      <h3 id={titleId} className="font-semibold">
+        {t.dashboard.deliveriesTitle}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+function Deliveries(props: SlotDeliveriesOptions) {
   const { t } = useLanguage();
   const d = t.dashboard;
-  const titleId = useId();
+  const pausedId = useId();
   const detailsId = useId();
   const [expanded, setExpanded] = useState(false);
-  const { items, loading, error, retrying, retry } = useSlotDeliveries(props);
+  const { items, loading, error, retrying, expired, restart } =
+    useSlotDeliveries(props);
   const unavailable = error === "deliveriesUnavailable";
   const hasItems = items !== null && items.length > 0;
 
@@ -106,13 +175,7 @@ export function DeliveryStatus(props: SlotDeliveriesOptions) {
   }
 
   return (
-    <section
-      aria-labelledby={titleId}
-      className={`border-t border-stone-200 pt-4 ${stack}`}
-    >
-      <h3 id={titleId} className="font-semibold">
-        {d.deliveriesTitle}
-      </h3>
+    <DeliverySection>
       {/* Only announced when the text changes, not at every read. */}
       <p
         role="status"
@@ -125,17 +188,32 @@ export function DeliveryStatus(props: SlotDeliveriesOptions) {
       >
         {statusText()}
       </p>
-      {unavailable && hasItems && (
-        <p className={infoBox}>{d.deliveriesUnavailable}</p>
-      )}
       <FormAlert message={error && !unavailable && d[error]} />
       {error && !unavailable && !retrying && (
         <button
           type="button"
-          onClick={retry}
+          onClick={restart}
           className={`${secondaryButton} w-full`}
         >
           {d.retry}
+        </button>
+      )}
+      <div aria-live="polite">
+        {expired && (
+          <p id={pausedId} className={infoBox}>
+            {d.deliveriesPaused}
+          </p>
+        )}
+      </div>
+      {/* After a failure, the button above already starts the tracking again. */}
+      {expired && !error && (
+        <button
+          type="button"
+          aria-describedby={pausedId}
+          onClick={restart}
+          className={`${secondaryButton} w-full`}
+        >
+          {d.refresh}
         </button>
       )}
       {hasItems && (
@@ -154,7 +232,7 @@ export function DeliveryStatus(props: SlotDeliveriesOptions) {
           </div>
         </>
       )}
-    </section>
+    </DeliverySection>
   );
 }
 
@@ -167,8 +245,9 @@ function DeliveryList({ items }: { items: DeliveryItem[] }) {
         <p className={infoBox}>{t.dashboard.deliveriesEmailNote}</p>
       )}
       <ul className="divide-y divide-stone-200">
-        {items.map((item) => (
-          <DeliveryLine key={item.id} item={item} now={now} />
+        {items.map((item, index) => (
+          // The id is not checked: it could be missing or repeated.
+          <DeliveryLine key={`${item.id}-${index}`} item={item} now={now} />
         ))}
       </ul>
     </>
@@ -180,7 +259,10 @@ function DeliveryLine({ item, now }: { item: DeliveryItem; now: number }) {
   const d = t.dashboard;
   const { channel, recipient, updatedAt } = item;
   const status = shownStatus(item);
-  const { label, tone } = STATUSES[status];
+  const { label, tone } = status ? STATUSES[status] : UNKNOWN_STATUS;
+  const knownChannel = channel === "SMS" || channel === "EMAIL";
+  const dated =
+    typeof updatedAt === "string" && !Number.isNaN(Date.parse(updatedAt));
 
   return (
     <li className="flex items-start gap-3 py-3">
@@ -188,7 +270,9 @@ function DeliveryLine({ item, now }: { item: DeliveryItem; now: number }) {
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-3">
           <p className="min-w-0 font-semibold wrap-anywhere">
-            <span className="sr-only">{d[CHANNEL_BADGES[channel]]} </span>
+            {knownChannel && (
+              <span className="sr-only">{d[CHANNEL_BADGES[channel]]} </span>
+            )}
             <span>{recipient.displayName}</span>
           </p>
           <Badge tone={tone} label={d[label]} />
@@ -197,9 +281,13 @@ function DeliveryLine({ item, now }: { item: DeliveryItem; now: number }) {
           <span className="min-w-0 wrap-anywhere">
             {recipient.maskedContact}
           </span>
-          <time dateTime={updatedAt}>
-            {formatTimeAgo(updatedAt, now, lang) ?? d.deliveryJustNow}
-          </time>
+          {dated ? (
+            <time dateTime={updatedAt}>
+              {formatTimeAgo(updatedAt, now, lang) ?? d.deliveryJustNow}
+            </time>
+          ) : (
+            <span>—</span>
+          )}
         </div>
         {status === "FAILED" && (
           <p className="mt-1.5 text-sm text-stone-700">{d.deliveryFailedHint}</p>
@@ -209,7 +297,8 @@ function DeliveryLine({ item, now }: { item: DeliveryItem; now: number }) {
   );
 }
 
-function ChannelIcon({ channel }: { channel: DeliveryChannel }) {
+/** Empty for an unknown channel, to keep the lines aligned. */
+function ChannelIcon({ channel }: Pick<DeliveryItem, "channel">) {
   return (
     <svg
       aria-hidden="true"
@@ -221,11 +310,8 @@ function ChannelIcon({ channel }: { channel: DeliveryChannel }) {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      {channel === "SMS" ? (
-        <path d="M4 5h16v11H10l-4 4v-4H4zM8 10.5h8" />
-      ) : (
-        <path d="M3 6h18v12H3zM3 7l9 6.5L21 7" />
-      )}
+      {channel === "SMS" && <path d="M4 5h16v11H10l-4 4v-4H4zM8 10.5h8" />}
+      {channel === "EMAIL" && <path d="M3 6h18v12H3zM3 7l9 6.5L21 7" />}
     </svg>
   );
 }

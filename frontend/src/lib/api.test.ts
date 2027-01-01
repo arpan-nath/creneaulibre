@@ -97,6 +97,10 @@ describe("errors", () => {
     expect(await delay({ "Retry-After": "600" })).toBe(30_000);
     expect(await delay({ "Retry-After": "soon" })).toBe(DEFAULT_BUSY_DELAY_MS);
     expect(await delay()).toBe(DEFAULT_BUSY_DELAY_MS);
+    const limited = async (headers?: Record<string, string>) =>
+      busyDelayMs(await failure(429, "", headers));
+    expect(await limited({ "Retry-After": "7" })).toBe(7_000);
+    expect(await limited()).toBe(30_000);
   });
 
   it("has no delay without the header, nor by default", async () => {

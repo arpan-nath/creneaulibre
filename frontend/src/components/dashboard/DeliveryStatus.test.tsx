@@ -8,18 +8,26 @@ import {
   getSlotDeliveries,
   listSlotOffers,
 } from "@/lib/api";
+import { OFFER_POLL_MS } from "@/lib/useOfferPolling";
 import { renderInLanguage } from "@/test/renderInLanguage";
 import { BUSY_TEXTS, SERVICE_BUSY_BODY } from "@/test/serviceBusy";
 import type {
   DeliveryChannel,
   DeliveryItem,
   DeliveryStatus as Status,
+  OfferStatus,
   SlotDeliveriesResponse,
+  SlotOfferDto,
 } from "@/types/api";
 import { DeliveryStatus } from "./DeliveryStatus";
 import type { MessageKey } from "./shared";
 import { SlotOffers } from "./SlotOffers";
-import { DELIVERY_POLL_LIMIT_MS, DELIVERY_POLL_MS } from "./useSlotDeliveries";
+import {
+  DELIVERY_FAST_PHASE_MS,
+  DELIVERY_POLL_LIMIT_MS,
+  DELIVERY_POLL_MS,
+  DELIVERY_SLOW_POLL_MS,
+} from "./useSlotDeliveries";
 
 // The clock is stopped: time only passes with advance().
 vi.mock("next/navigation", () => import("@/test/navigation"));
@@ -29,6 +37,17 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   getSlotDeliveries: vi.fn(),
   listSlotOffers: vi.fn(),
 }));
+// Only read by the details: makes them crash.
+const clock = vi.hoisted(() => ({ broken: false }));
+vi.mock("@/lib/useNow", async (importOriginal) => {
+  const { useNow } = await importOriginal<typeof import("@/lib/useNow")>();
+  return {
+    useNow: () => {
+      if (clock.broken) throw new Error("Broken on purpose");
+      return useNow();
+    },
+  };
+});
 
 const NOW = new Date("2026-12-29T15:15:00Z");
 const CONSOLE = ["log", "info", "warn", "error", "debug"] as const;
@@ -45,7 +64,15 @@ const TEXTS = {
     hide: "Masquer le détail",
     emailNote:
       "La réception des courriels ne peut pas être confirmée : ils restent affichés comme envoyés.",
-    failedHint: "Non livré. Contactez cette personne par un autre moyen.",
+    invalid: "Le suivi des envois a reçu une réponse inattendue. Réessayez.",
+    limited: "Trop de tentatives. Veuillez réessayer dans un instant.",
+    paused: "Suivi mis en pause",
+    refresh: "Actualiser",
+    unknown: "Statut inconnu",
+    oneUnknown: "1 livré · 1 statut inconnu",
+    manyUnknown: "3 statuts inconnus",
+    failedHint:
+      "Envoi non confirmé. Contactez cette personne par un autre moyen.",
     retry: "Réessayer",
     email: "Courriel",
     now: "à l'instant",
@@ -74,7 +101,14 @@ const TEXTS = {
     show: "Show details",
     hide: "Hide details",
     emailNote: "Email delivery cannot be confirmed: emails stay shown as sent.",
-    failedHint: "Not delivered. Contact this person another way.",
+    invalid: "Delivery tracking received an unexpected response. Try again.",
+    limited: "Too many attempts. Please try again in a moment.",
+    paused: "Tracking paused",
+    refresh: "Refresh",
+    unknown: "Unknown status",
+    oneUnknown: "1 delivered · 1 unknown status",
+    manyUnknown: "3 unknown statuses",
+    failedHint: "Delivery not confirmed. Contact this person another way.",
     retry: "Try again",
     email: "Email",
     now: "just now",
@@ -130,7 +164,15 @@ const busy = (retryAfterSeconds: number | null = 2) =>
   new ApiError(503, "SERVICE_BUSY", SERVICE_BUSY_BODY.message, {
     retryAfterSeconds,
   });
+const limited = (retryAfterSeconds: number | null = null) =>
+  new ApiError(429, "RATE_LIMITED", "Slow down", { retryAfterSeconds });
 const down = () => new ApiError(500, null, "Down");
+
+/** What the network may send, whatever the contract says. */
+const raw = (body: unknown) => body as SlotDeliveriesResponse;
+/** The only item of an answer, with other values. */
+const altered = (change: Record<string, unknown>) =>
+  raw({ items: [{ ...answer(["SMS", "DELIVERED"]).items[0], ...change }] });
 
 const read = vi.mocked(getSlotDeliveries);
 const onError = vi.fn(
@@ -146,6 +188,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers({ now: NOW });
   visibility = "visible";
+  clock.broken = false;
   vi.spyOn(document, "visibilityState", "get").mockImplementation(
     () => visibility,
   );
@@ -367,7 +410,7 @@ describe.each(["fr", "en"] as const)("the deliveries of a slot (%s)", (lang) => 
     expect(summary(lang)).toHaveTextContent(text.empty);
   });
 
-  it("keeps the known deliveries when a later read fails", async () => {
+  it("keeps the known deliveries when a later read fails, except for a 404", async () => {
     read.mockResolvedValueOnce(answer(["SMS", "PENDING"]));
     read.mockRejectedValueOnce(down());
     read.mockRejectedValueOnce(new ApiError(404, "NOT_FOUND", "No"));
@@ -381,12 +424,219 @@ describe.each(["fr", "en"] as const)("the deliveries of a slot (%s)", (lang) => 
 
     await advance(DELIVERY_POLL_MS);
     expect(screen.queryByText(text.failed)).toBeNull();
-    expect(screen.getByText(text.unavailable)).toBeVisible();
-    expect(summary(lang).textContent).toBe(text.pending);
-    expect(screen.getByText("Patiente Secrète 1")).toBeVisible();
+    expect(summary(lang).textContent).toBe(text.unavailable);
+    expect(summary(lang)).toHaveAttribute("aria-live", "polite");
+    expect(document.body).not.toHaveTextContent("Patiente Secrète");
+    expect(document.body).not.toHaveTextContent("4821");
+    expect(screen.queryByRole("button", { name: text.hide })).toBeNull();
     await advance(DELIVERY_POLL_LIMIT_MS);
     expectReads(3);
+    expect(screen.queryByText(text.paused)).toBeNull();
   });
+
+  it("has a button after an invalid response", async () => {
+    read.mockResolvedValueOnce(raw({ items: null }));
+    await open(lang);
+    expect(section(lang).getByRole("alert")).toHaveTextContent(text.invalid);
+    await click(text.retry);
+    expectReads(2);
+    expect(screen.queryByText(text.invalid)).toBeNull();
+    expect(summary(lang)).toHaveTextContent(text.empty);
+  });
+
+  it("names a status that it does not know", async () => {
+    read.mockResolvedValueOnce(
+      raw({
+        items: [
+          ...altered({ status: "BOUNCED" }).items,
+          ...answer(["SMS", "DELIVERED"]).items,
+        ],
+      }),
+    );
+    await open(lang);
+    expect(summary(lang).textContent).toBe(text.oneUnknown);
+    await click(text.show);
+    expect(screen.getByText(text.unknown)).toBeVisible();
+    // Not in progress.
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expectReads(1);
+    expect(screen.queryByText(text.paused)).toBeNull();
+  });
+
+  it("counts several unknown statuses, missing or named as a method", async () => {
+    read.mockResolvedValue(
+      raw({
+        items: [undefined, null, "toString"].flatMap(
+          (status) => altered({ status }).items,
+        ),
+      }),
+    );
+    await open(lang);
+    expect(summary(lang).textContent).toBe(text.manyUnknown);
+    await click(text.show);
+    expect(screen.getAllByText(text.unknown)).toHaveLength(3);
+  });
+
+  it("says that it is paused after 30 minutes, and starts again", async () => {
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    await open(lang);
+    await advance(DELIVERY_POLL_LIMIT_MS - 1);
+    expect(screen.queryByText(text.paused)).toBeNull();
+    expect(screen.queryByRole("button", { name: text.refresh })).toBeNull();
+    await advance(1);
+    expect(screen.getByText(text.paused)).toBeVisible();
+    expect(screen.getByText(text.paused).closest("[aria-live=polite]")).not.toBeNull();
+    expect(summary(lang).textContent).toBe(text.pending);
+    read.mockClear();
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expectReads(0);
+
+    await click(text.refresh);
+    expectReads(1);
+    expect(screen.queryByText(text.paused)).toBeNull();
+    expect(screen.queryByRole("button", { name: text.refresh })).toBeNull();
+    await advance(DELIVERY_POLL_MS);
+    expectReads(2);
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expect(screen.getByText(text.paused)).toBeVisible();
+  });
+
+  it("reads again once by itself after a rate limit, and says so", async () => {
+    read.mockRejectedValue(limited());
+    await open(lang);
+    expect(screen.getByText(text.limited)).toBeVisible();
+    expect(screen.queryByText(text.failed)).toBeNull();
+    expect(screen.queryByRole("button", { name: text.retry })).toBeNull();
+    await advance(29_999);
+    expectReads(1);
+    await advance(1);
+    expectReads(2);
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expectReads(2);
+    expect(screen.getByText(text.limited)).toBeVisible();
+    expect(screen.getByRole("button", { name: text.retry })).toBeVisible();
+  });
+
+  it("only loses the deliveries when they crash, and tries again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    read.mockResolvedValue(answer(["SMS", "DELIVERED"]));
+    renderInLanguage(
+      lang,
+      <>
+        <p>Dashboard</p>
+        {view()}
+      </>,
+    );
+    await advance(0);
+    clock.broken = true;
+    await click(text.show);
+    expect(screen.getByText("Dashboard")).toBeVisible();
+    expect(section(lang).getByRole("alert")).toHaveTextContent(text.invalid);
+    expect(screen.queryByText("Patiente Secrète 1")).toBeNull();
+
+    clock.broken = false;
+    await click(text.retry);
+    expectReads(2);
+    expect(summary(lang).textContent).toBe(text.delivered);
+    await click(text.show);
+    expect(screen.getByText("Patiente Secrète 1")).toBeVisible();
+  });
+});
+
+describe("a response that does not follow the contract", () => {
+  it.each([
+    ["null", null],
+    ["a text", "Patiente Secrète"],
+    ["a list", []],
+    ["no items", { summary: {} }],
+    ["items that are not a list", { items: { length: 0 } }],
+    ["an item that is null", { items: [null] }],
+    ["an item without a recipient", altered({ recipient: undefined })],
+    ["a recipient that is null", altered({ recipient: null })],
+    ["a recipient without a name", altered({ recipient: { maskedContact: "•" } })],
+    ["a contact that is no text", altered({ recipient: { displayName: "A", maskedContact: 5 } })],
+  ])("is an error (%s)", async (_, body) => {
+    read.mockResolvedValue(raw(body));
+    await open();
+    expect(screen.getByText(TEXTS.fr.invalid)).toBeVisible();
+    expect(screen.getByRole("button", { name: TEXTS.fr.retry })).toBeVisible();
+    expect(summary()).toBeEmptyDOMElement();
+  });
+
+  it("is an error when it is not JSON", async () => {
+    read.mockRejectedValue(new ApiError(200, null, "Invalid JSON response"));
+    await open();
+    expect(screen.getByText(TEXTS.fr.invalid)).toBeVisible();
+    expect(screen.queryByText(TEXTS.fr.failed)).toBeNull();
+  });
+
+  it("keeps the known deliveries while polling, and goes on", async () => {
+    read.mockResolvedValueOnce(answer(["SMS", "PENDING"]));
+    read.mockResolvedValueOnce(raw({}));
+    read.mockResolvedValue(answer(["SMS", "DELIVERED"]));
+    await open();
+    await click(TEXTS.fr.show);
+    await advance(DELIVERY_POLL_MS);
+    expect(screen.getByText(TEXTS.fr.invalid)).toBeVisible();
+    expect(summary().textContent).toBe("1 en attente");
+    expect(screen.getByText("Patiente Secrète 1")).toBeVisible();
+    await advance(DELIVERY_POLL_MS);
+    expect(screen.queryByText(TEXTS.fr.invalid)).toBeNull();
+    expect(summary().textContent).toBe("1 livré");
+  });
+
+  it("does not need the summary", async () => {
+    read.mockResolvedValue(raw({ items: answer(["SMS", "DELIVERED"]).items }));
+    await open();
+    expect(summary().textContent).toBe("1 livré");
+  });
+
+  it("counts cancelled items itself, and accepts items without errorCode", async () => {
+    // As the API answers: errorCode is left out when there is no error, and
+    // cancelled notifications are in no field of the summary.
+    const items = answer(
+      ["SMS", "DELIVERED"],
+      ["SMS", "CANCELLED"],
+      ["EMAIL", "SENT"],
+    ).items.map(({ errorCode, ...item }) => item);
+    read.mockResolvedValue(
+      raw({
+        summary: { pending: 0, sent: 1, delivered: 1, failed: 0 },
+        items,
+      }),
+    );
+    await open();
+    expect(summary().textContent).toBe("1 livré · 1 envoyé · 1 annulé");
+    await click(TEXTS.fr.show);
+    expect(section().getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getByText(TEXTS.fr.status.CANCELLED)).toBeVisible();
+  });
+
+  it.each(["PIGEON", "BOTH", "toString", undefined])(
+    "shows an unknown channel without naming it (%s)",
+    async (channel) => {
+      read.mockResolvedValue(altered({ channel }));
+      await open();
+      await click(TEXTS.fr.show);
+      const line = section().getByRole("listitem");
+      expect(within(line).getByText("Livré")).toBeVisible();
+      expect(line.querySelector(".sr-only")).toBeNull();
+      // The first image is the icon of the channel, the other one is the badge.
+      expect(line.querySelector("svg")).toBeEmptyDOMElement();
+    },
+  );
+
+  it.each([undefined, null, "", "nonsense", 5])(
+    "shows a dash for an update that has no date (%s)",
+    async (updatedAt) => {
+      read.mockResolvedValue(altered({ updatedAt }));
+      await open();
+      await click(TEXTS.fr.show);
+      const line = section().getByRole("listitem");
+      expect(within(line).getByText("—")).toBeVisible();
+      expect(line.querySelector("time")).toBeNull();
+    },
+  );
 });
 
 describe("polling", () => {
@@ -422,40 +672,107 @@ describe("polling", () => {
     expectReads(polls ? 2 : 1);
   });
 
-  it("stops 2 minutes after the first successful read", async () => {
+  it("reads every 5 seconds for 2 minutes, then every 30 until 10, then every 60 until 30 minutes", async () => {
+    read.mockResolvedValue(answer(["SMS", "SENT"]));
+    await open();
+    const times: number[] = [];
+    read.mockImplementation(async () => {
+      times.push((Date.now() - NOW.getTime()) / 1_000);
+      return answer(["SMS", "SENT"]);
+    });
+    await advance(1_800_000);
+    expect(times).toEqual([
+      ...Array.from({ length: 24 }, (_, index) => 5 * (index + 1)),
+      ...Array.from({ length: 16 }, (_, index) => 120 + 30 * (index + 1)),
+      ...Array.from({ length: 19 }, (_, index) => 600 + 60 * (index + 1)),
+    ]);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+    await advance(1_800_000);
+    await setVisibility("hidden");
+    await setVisibility("visible");
+    expect(times).toHaveLength(59);
+  });
+
+  it("counts the 30 minutes from the first successful read, not from a busy one", async () => {
     read.mockRejectedValueOnce(busy(30));
     read.mockResolvedValue(answer(["SMS", "SENT"]));
     await open();
-    await advance(30_000);
-    expectReads(2);
-    await advance(DELIVERY_POLL_LIMIT_MS - 1);
-    // 23 more, from 5 to 115 seconds.
-    expectReads(25);
-    await advance(DELIVERY_POLL_LIMIT_MS);
-    await setVisibility("hidden");
-    await setVisibility("visible");
-    expectReads(25);
+    // The busy answer waited 30 seconds before the first successful read.
+    await advance(30_000 + DELIVERY_POLL_LIMIT_MS - 1);
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+    await advance(1);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
   });
 
-  it("counts the time spent hidden in the 2 minutes", async () => {
+  it("sees the result of a late retry, then stops without a word", async () => {
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    await open();
+    await advance(450_000);
+    read.mockResolvedValue(answer(["SMS", "DELIVERED"]));
+    await advance(DELIVERY_SLOW_POLL_MS);
+    expect(summary().textContent).toBe("1 livré");
+    read.mockClear();
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expectReads(0);
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+  });
+
+  it("leaves a single button when the last read of the window failed", async () => {
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    await open();
+    read.mockRejectedValue(down());
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+    expect(screen.queryByRole("button", { name: TEXTS.fr.refresh })).toBeNull();
+    read.mockReset().mockResolvedValue(answer(["SMS", "PENDING"]));
+    await click(TEXTS.fr.retry);
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+    await advance(DELIVERY_POLL_MS);
+    expectReads(2);
+  });
+
+  it("counts the time spent hidden in the 30 minutes", async () => {
     read.mockResolvedValue(answer(["SMS", "SENT"]));
     await open();
     await setVisibility("hidden");
     await advance(DELIVERY_POLL_LIMIT_MS);
     await setVisibility("visible");
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
     await advance(DELIVERY_POLL_LIMIT_MS);
     expectReads(1);
   });
 
-  it("does not start the 2 minutes again for a new version", async () => {
+  it("starts a new window for a new version", async () => {
     read.mockResolvedValue(answer(["SMS", "SENT"]));
     const update = await openAlone();
     await advance(DELIVERY_POLL_LIMIT_MS);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
     read.mockClear();
     await update("2");
     expectReads(1);
-    await advance(DELIVERY_POLL_LIMIT_MS);
-    expectReads(1);
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+    await advance(DELIVERY_FAST_PHASE_MS);
+    expectReads(25);
+  });
+
+  it("ignores an older answer that arrives after a newer one", async () => {
+    let answerLate: (response: SlotDeliveriesResponse) => void = () => {};
+    read.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerLate = resolve;
+      }),
+    );
+    read.mockResolvedValue(answer(["SMS", "DELIVERED"]));
+    const update = await openAlone();
+    await update("2");
+    expect(summary().textContent).toBe("1 livré");
+    await act(async () => {
+      answerLate(answer(["SMS", "PENDING"]));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(summary().textContent).toBe("1 livré");
+    await advance(DELIVERY_POLL_MS);
+    expectReads(2);
   });
 
   it("pauses while hidden, and reads at once when visible again", async () => {
@@ -561,6 +878,41 @@ describe("a busy API", () => {
     await advance(1);
     expectReads(2);
   });
+
+  it.each([
+    ["busy", busy(20), BUSY_TEXTS.fr],
+    ["rate limited", limited(20), TEXTS.fr.limited],
+  ])("is left alone for its whole delay despite a new version (%s)", async (_, error, message) => {
+    read.mockRejectedValueOnce(error);
+    read.mockResolvedValue(answer(["SMS", "DELIVERED"]));
+    const update = await openAlone();
+    await advance(10_000);
+    await update("2");
+    expect(screen.getByText(message)).toBeVisible();
+    expect(screen.queryByRole("button", { name: TEXTS.fr.retry })).toBeNull();
+    await advance(9_999);
+    expectReads(1);
+    await advance(1);
+    expectReads(2);
+    expect(screen.queryByText(message)).toBeNull();
+    expect(summary().textContent).toBe("1 livré");
+  });
+
+  it("goes on after a rate limit while polling", async () => {
+    read.mockResolvedValue(answer(["SMS", "SENT"]));
+    await open();
+    read.mockRejectedValueOnce(limited(10));
+    await advance(DELIVERY_POLL_MS);
+    expect(screen.getByText(TEXTS.fr.limited)).toBeVisible();
+    expect(summary().textContent).toBe("1 envoyé");
+    await advance(9_999);
+    expectReads(2);
+    await advance(1);
+    expectReads(3);
+    expect(screen.queryByText(TEXTS.fr.limited)).toBeNull();
+    await advance(DELIVERY_POLL_MS);
+    expectReads(4);
+  });
 });
 
 it("never writes patient data to the console", async () => {
@@ -579,6 +931,12 @@ it("never writes patient data to the console", async () => {
   await advance(DELIVERY_POLL_MS + 1_000);
   await click(TEXTS.fr.retry);
   expectReads(4);
+  cleanup();
+  read.mockResolvedValueOnce(
+    raw({ items: [...answer(["SMS", "SENT"]).items, null] }),
+  );
+  await open();
+  expect(screen.getByText(TEXTS.fr.invalid)).toBeVisible();
   const written = spies
     .flatMap(({ mock }) => mock.calls.flat())
     .map((value) =>
@@ -594,8 +952,21 @@ it("never writes patient data to the console", async () => {
   }
 });
 
-it("is shown with the offers of the slot", async () => {
-  read.mockResolvedValue(answer(["SMS", "DELIVERED"]));
+const offer = (id: number, status: OfferStatus = "PENDING"): SlotOfferDto => ({
+  id,
+  slotId: 7,
+  waitlistEntryId: id,
+  patientName: `Patient ${id}`,
+  notifyChannel: "SMS",
+  token: `token-${id}`,
+  claimUrl: `/claim/token-${id}`,
+  claimedAt: null,
+  status,
+  sentAt: NOW.toISOString(),
+  expiresAt: "2026-12-29T18:00:00Z",
+});
+
+async function openOffers() {
   renderInLanguage(
     "fr",
     <SlotOffers
@@ -627,6 +998,63 @@ it("is shown with the offers of the slot", async () => {
     />,
   );
   await advance(0);
+}
+
+it("is shown with the offers of the slot", async () => {
+  read.mockResolvedValue(answer(["SMS", "DELIVERED"]));
+  await openOffers();
   expect(read).toHaveBeenCalledExactlyOnceWith(7, expect.any(AbortSignal));
   expect(summary().textContent).toBe("1 livré");
+});
+
+describe("the offers of the slot", () => {
+  const offers = vi.mocked(listSlotOffers);
+
+  it.each([
+    ["a new wave", [offer(1, "EXPIRED"), offer(2)]],
+    ["another status", [offer(1, "EXPIRED")]],
+  ])("start the tracking again when they change (%s)", async (_, changed) => {
+    offers.mockResolvedValue([offer(1)]);
+    read.mockResolvedValue(answer(["SMS", "DELIVERED"]));
+    await openOffers();
+    await advance(OFFER_POLL_MS * 3);
+    // Everything was final.
+    expectReads(1);
+
+    offers.mockResolvedValue(changed);
+    read.mockResolvedValue(answer(["SMS", "DELIVERED"], ["SMS", "PENDING"]));
+    await advance(OFFER_POLL_MS);
+    // A timer of 0 ms set while the fake clock moves is due 1 ms later.
+    await advance(1);
+    expectReads(2);
+    expect(summary().textContent).toBe("1 livré · 1 en attente");
+    await advance(DELIVERY_POLL_MS);
+    expectReads(3);
+  });
+
+  it("change nothing when they are the same in another order", async () => {
+    offers.mockResolvedValueOnce([offer(1), offer(2)]);
+    offers.mockResolvedValue([offer(2), offer(1)]);
+    read.mockResolvedValue(answer(["SMS", "DELIVERED"]));
+    await openOffers();
+    await advance(OFFER_POLL_MS * 2);
+    expect(offers).toHaveBeenCalledTimes(3);
+    expectReads(1);
+  });
+
+  it("change nothing when they cannot be read", async () => {
+    offers.mockRejectedValue(down());
+    read.mockResolvedValue(answer(["SMS", "DELIVERED"]));
+    await openOffers();
+    await advance(OFFER_POLL_MS * 2);
+    expectReads(1);
+
+    cleanup();
+    offers.mockReset().mockResolvedValueOnce([offer(1)]);
+    offers.mockRejectedValue(down());
+    await openOffers();
+    await advance(OFFER_POLL_MS * 2);
+    expect(offers).toHaveBeenCalledTimes(3);
+    expectReads(2);
+  });
 });

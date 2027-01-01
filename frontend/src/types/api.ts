@@ -149,11 +149,11 @@ export interface DeliveryItem {
   };
   status: DeliveryStatus;
   updatedAt: IsoDateString;
-  /** Technical code of the provider: never shown. */
+  /** Technical code of the provider: never shown. Left out when there is no error. */
   errorCode?: string | null;
 }
 
-/** Has no count of the cancelled notifications. */
+/** Has no count of the cancelled notifications, which are only listed in items. */
 export interface DeliverySummary {
   pending: number;
   sent: number;
@@ -162,7 +162,7 @@ export interface DeliverySummary {
 }
 
 export interface SlotDeliveriesResponse {
-  summary: DeliverySummary;
+  summary?: DeliverySummary;
   items: DeliveryItem[];
 }
 
