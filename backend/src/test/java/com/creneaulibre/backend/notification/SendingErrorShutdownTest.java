@@ -29,7 +29,8 @@ class SendingErrorShutdownTest {
 
     private static final OfferNotification NOTIFICATION = new OfferNotification(
             Channel.SMS, "+15145550199", "http://localhost:3000/claim/abc", "Marie", "Clinique Rosemont",
-            "Nettoyage dentaire", Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"));
+            "Nettoyage dentaire", Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"),
+            7L, null, null);
 
     private Thread.UncaughtExceptionHandler initialHandler;
 
@@ -84,7 +85,7 @@ class SendingErrorShutdownTest {
     }
 
     private static void send(FatalErrorShutdown fatalErrors, ThreadPoolTaskExecutor executor, NotificationSender sender) {
-        new OfferNotificationListener(sender, executor, fatalErrors)
+        new OfferNotificationListener(OpenConsentGate.to(sender), executor, fatalErrors)
                 .onOffersCreated(new OffersCreatedEvent(List.of(NOTIFICATION)));
     }
 

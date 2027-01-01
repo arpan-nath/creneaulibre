@@ -36,13 +36,13 @@ public record AdminProperties(String emails, String statsToken) {
             return List.of();
         }
         return Arrays.stream(emails.split(","))
-                .map(ContactNormalizer::email)
+                .map(ContactNormalizer::lowerCaseEmail)
                 .filter(Objects::nonNull)
                 .toList();
     }
 
     public boolean isAdminEmail(String email) {
-        String normalized = ContactNormalizer.email(email);
+        String normalized = ContactNormalizer.lowerCaseEmail(email);
         return normalized != null && normalizedEmails().contains(normalized);
     }
 

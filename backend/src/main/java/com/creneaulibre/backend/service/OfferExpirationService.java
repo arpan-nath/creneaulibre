@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.service;
 
+import com.creneaulibre.backend.consent.ContactOptOuts;
 import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotOffer;
 import com.creneaulibre.backend.domain.SlotStatus;
@@ -41,11 +42,12 @@ public class OfferExpirationService {
     private final WaitlistEntryRepository entries;
     private final WaitlistRequeue requeue;
     private final OfferCreator creator;
+    private final ContactOptOuts optOuts;
     private final Clock clock;
     private final int waveSize;
 
     public OfferExpirationService(SlotRepository slots, SlotOfferRepository offers, WaitlistEntryRepository entries,
-            WaitlistRequeue requeue, OfferCreator creator, Clock clock,
+            WaitlistRequeue requeue, OfferCreator creator, ContactOptOuts optOuts, Clock clock,
             @Value("${app.offers.wave-size:" + DEFAULT_WAVE_SIZE + "}") int waveSize) {
         if (waveSize < 1) {
             throw new IllegalArgumentException("app.offers.wave-size must be at least 1: " + waveSize);
@@ -55,6 +57,7 @@ public class OfferExpirationService {
         this.entries = entries;
         this.requeue = requeue;
         this.creator = creator;
+        this.optOuts = optOuts;
         this.clock = clock;
         this.waveSize = waveSize;
     }
@@ -123,8 +126,9 @@ public class OfferExpirationService {
             requeue.requeueWithoutPendingOffer(locked);
             for (NextWave wave : waves) {
                 // The patients of a wave become NOTIFIED, and are therefore left out of the following ones.
-                List<WaitlistEntry> next = locked.stream()
-                        .filter(wave::accepts).sorted(OfferCreator.FIFO).limit(waveSize).toList();
+                List<WaitlistEntry> next = OfferEligibility.notifiable(locked.stream()
+                        .filter(wave::accepts).sorted(OfferCreator.FIFO).toList(), optOuts)
+                        .stream().limit(waveSize).toList();
                 if (!next.isEmpty()) {
                     creator.offer(wave.slot(), next, now);
                     newOffers += next.size();
@@ -145,7 +149,7 @@ public class OfferExpirationService {
      */
     private record NextWave(Slot slot, Set<Long> everOffered) {
 
-        /** Same rules as a cancellation. */
+        /** Same rules as a cancellation, consent included. */
         boolean accepts(WaitlistEntry entry) {
             return OfferEligibility.accepts(slot, everOffered, entry);
         }

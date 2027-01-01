@@ -12,6 +12,6 @@ public record InviteStaffRequest(
         String email) {
 
     public InviteStaffRequest {
-        email = ContactNormalizer.email(email);
+        email = ContactNormalizer.lowerCaseEmail(email);
     }
 }

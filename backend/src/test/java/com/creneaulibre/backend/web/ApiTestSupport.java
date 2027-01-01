@@ -12,11 +12,14 @@ import com.creneaulibre.backend.TestData;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.ResultMatcher;
@@ -134,6 +137,28 @@ abstract class ApiTestSupport {
                 jsonPath("$.message").isNotEmpty());
     }
 
+    /** Exactly one log for each of these entries and nothing else, without any author, in the clinic of the entry. */
+    void assertOptOutAudit(JdbcTemplate jdbc, String action, String source, String channel, List<Long> entryIds)
+            throws Exception {
+        List<Map<String, Object>> logs = jdbc.queryForList("""
+                SELECT l.*, e.clinic_id AS entry_clinic_id FROM audit_logs l
+                LEFT JOIN waitlist_entries e ON e.id = l.entity_id ORDER BY l.entity_id""");
+        assertThat(logs).extracting(log -> ((Number) log.get("entity_id")).longValue())
+                .containsExactlyElementsOf(entryIds.stream().sorted().toList());
+        for (Map<String, Object> log : logs) {
+            assertThat(log).containsEntry("action", action).containsEntry("entity_type", "WAITLIST_ENTRY")
+                    .containsEntry("actor_user_id", null).containsEntry("actor_email", null)
+                    .containsEntry("actor_role", null).containsEntry("clinic_id", log.get("entry_clinic_id"));
+            assertThat(json.readTree(log.get("metadata_json").toString()))
+                    .isEqualTo(json.createObjectNode().put("source", source).put("channel", channel));
+        }
+    }
+
+    /** All the columns of all the logs, to look for personal data. */
+    static String allAuditLogs(JdbcTemplate jdbc) {
+        return jdbc.queryForList("SELECT * FROM audit_logs").toString();
+    }
+
     String slotBody(long serviceId, String startsAt, String endsAt) {
         return """
                 {"serviceId": %d, "practitionerName": "Dr. Tremblay", "startsAt": "%s", "endsAt": "%s"}
@@ -142,7 +167,8 @@ abstract class ApiTestSupport {
 
     String entryBody(long serviceId, String patientName) {
         return """
-                {"serviceId": %d, "patientName": "%s", "patientEmail": "p@example.com", "notifyChannel": "EMAIL"}
+                {"serviceId": %d, "patientName": "%s", "patientEmail": "p@example.com", "notifyChannel": "EMAIL",
+                 "emailConsentAttested": true}
                 """.formatted(serviceId, patientName);
     }
 }

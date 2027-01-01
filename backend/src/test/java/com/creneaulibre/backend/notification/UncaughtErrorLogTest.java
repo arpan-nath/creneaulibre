@@ -36,7 +36,8 @@ class UncaughtErrorLogTest {
 
     private static final OfferNotification NOTIFICATION = new OfferNotification(
             Channel.SMS, "+15145550199", "http://localhost:3000/claim/abc", "Marie", "Clinique Rosemont",
-            "Nettoyage dentaire", Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"));
+            "Nettoyage dentaire", Instant.parse("2027-01-15T14:30:00Z"), Instant.parse("2027-01-15T12:30:00Z"),
+            7L, null, null);
 
     /** The one of the application, with its real threads. */
     @Autowired
@@ -66,13 +67,13 @@ class UncaughtErrorLogTest {
         AtomicInteger calls = new AtomicInteger();
         List<Thread> threads = new CopyOnWriteArrayList<>();
         CountDownLatch sent = new CountDownLatch(1);
-        OfferNotificationListener listener = new OfferNotificationListener(notification -> {
+        OfferNotificationListener listener = new OfferNotificationListener(OpenConsentGate.to(notification -> {
             if (calls.incrementAndGet() == 1) {
                 threads.add(Thread.currentThread());
                 throw patientError();
             }
             sent.countDown();
-        }, notificationExecutor, fatalErrors);
+        }), notificationExecutor, fatalErrors);
 
         listener.onOffersCreated(new OffersCreatedEvent(List.of(NOTIFICATION, NOTIFICATION)));
 

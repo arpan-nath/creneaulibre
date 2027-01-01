@@ -16,11 +16,11 @@ class OfferNotificationListener {
 
     private static final Logger log = LoggerFactory.getLogger(OfferNotificationListener.class);
 
-    private final NotificationSender sender;
+    private final ConsentGatedNotificationSender sender;
     private final TaskExecutor executor;
     private final FatalErrorShutdown fatalErrors;
 
-    OfferNotificationListener(NotificationSender sender,
+    OfferNotificationListener(ConsentGatedNotificationSender sender,
             @Qualifier("notificationExecutor") TaskExecutor executor, FatalErrorShutdown fatalErrors) {
         this.sender = sender;
         this.executor = executor;
@@ -56,6 +56,7 @@ class OfferNotificationListener {
         try {
             sender.send(notification);
         } catch (Exception e) {
+            // The consent is read from the database here: the message of the exception could quote the patient.
             log.error("Échec d'envoi {}{}", notification.channel(), StackTraces.withoutMessages(e));
         }
     }

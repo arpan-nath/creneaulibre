@@ -35,7 +35,7 @@ MySQL 8, required for anything that touches locks, transactions, queries or migr
 
 Without a local MySQL 8, rely on the CI job `backend-mysql` and say so in the PR.
 
-Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports of the **whole suite**. The script fails if they are missing or empty, if a test was skipped, or if there are fewer than 1000 tests:
+Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports of the **whole suite**. The script fails if they are missing or empty, if a test was skipped, or if there are fewer than 1300 tests:
 
 ```bash
 ./scripts/check-no-skipped-tests.sh surefire
@@ -59,8 +59,8 @@ Defined in `.github/workflows/ci.yml`:
 | Job | Name in GitHub | Proves |
 | --- | --- | --- |
 | `guards` | Guards (No Disabled Tests) | no test is disabled, skipped or focused; no build skips them |
-| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 1000 tests |
-| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 1000 tests |
+| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 1300 tests |
+| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 1300 tests |
 | `frontend` | Frontend (Next.js) | tests, 0 skipped or todo, at least 350 tests, lint, types and build |
 
 GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31. Check the four jobs before merging.
@@ -72,7 +72,8 @@ GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31.
 - `NoPatientPiiInLogsGuardTest`: a log contains patient data. Remove it from the log. It also covers the scheduled tasks and real SQL errors: if one of those fails, look at `ScheduledTaskErrorConfig` or `SqlErrorMessageFilter`. A SQL error must stay visible (type, code, SQLState): never fix it by turning the logger off.
 - `SqlErrorLogTest`: `SqlExceptionHelper` logs the message of the database, or no longer logs the error. After an upgrade of Hibernate, check that it still logs a DEBUG event with the exception, which is where `SqlErrorMessageFilter` reads the type.
 - `HikariExceptionLogTest`: `FrameworkExceptionFilter` is not registered in `logback-spring.xml`, or HikariCP logs its exceptions differently. Never fix it by turning the logger off.
-- `NotificationExecutorTest`, `ScheduledTaskErrorTest`: an `Error` is swallowed. Let it through; never catch `Throwable` to make the test pass.
+- `RollbackFailureLogTest`: `FrameworkExceptionFilter` no longer covers the transactions of Spring (`TransactionTemplate`, `TransactionInterceptor`). After an upgrade of Spring, check the names of those loggers.
+- `NotificationExecutorTest`, `ScheduledTaskErrorTest`, `NativeProvidersTest#anErrorOfTheHttpClientIsNotSwallowed`: an `Error` is swallowed. Let it through; never catch `Throwable` to make the test pass.
 - `FatalErrorShutdownTest`, `SendingErrorShutdownTest`, `FatalErrorInRequestTest`: an `Error` no longer shuts the application down, does it several times, or hangs; or an exception shuts it down. Look at `FatalErrorShutdown` and at its callers.
 - `TestJvmExitGuardTest`: a test could end its own JVM, or the real application would not exit. A context that does not start because `ApplicationExit` is missing needs the fake: `@Import(RecordingExit.Config.class)`, already in `@IntegrationTest`. Never use `SystemExit` in a test.
 - `UncaughtErrorLogTest`: the default handler of `UncaughtErrorConfig` is not installed, or an `Error` is logged twice or with its message.
@@ -96,12 +97,14 @@ The message of an exception can quote patient data (`Duplicate entry '...'`). Th
 - **Scheduled tasks**: `ScheduledTaskErrorConfig` replaces the error handler of the scheduler of Spring Boot, for all the `@Scheduled` methods, including new ones. After an exception, the task runs again; an `Error` is logged, then thrown again, and the application shuts down (`ScheduledTaskErrorTest`, `FatalErrorShutdownTest`). A `TaskScheduler` bean declared by hand would bypass it.
 - **SQL errors of Hibernate**: `SqlErrorMessageFilter`, a TurboFilter on `org.hibernate.engine.jdbc.spi.SqlExceptionHelper`, denies the message of the database and logs `SQL Error: 1062, SQLState: 23000, type: java.sql.SQLIntegrityConstraintViolationException` instead, at ERROR. It holds whatever level is set on that logger, and must stay before `FrameworkLogLevelFloorFilter` in `logback-spring.xml`. Only `OFF` silences the errors: do not use it. An exception given as an argument, or without any message, is denied (`SqlErrorLogTest`).
 - **HikariCP**: it logs the full `SQLException` at WARN when a connection breaks during a query. `FrameworkExceptionFilter`, a TurboFilter on `com.zaxxer.hikari`, logs the same event with `StackTraces.withoutMessages` instead (`HikariExceptionLogTest`).
+- **Failed rollbacks**: when the rollback fails as well, Spring logs the exception that caused it. `FrameworkExceptionFilter` also covers `TransactionTemplate`, used by the consent gate and the opt-outs, and the interceptor of `@Transactional` (`RollbackFailureLogTest`).
 - **Slow queries**: `hibernate.log_slow_query` logs the SQL with its values at INFO. `SlowQueryLogConfig` forces it to 0 (disabled), over any property or environment variable (`SlowQueryLogTest`). To look for slow queries, use the tools of the database.
 - **An `Error` is never swallowed**: the JVM may be in an inconsistent state. Catch `Exception`, never `Throwable`, and let an `Error` through. Where it stops, `FatalErrorShutdown` logs it without its message and shuts the application down.
   - **In any thread**, including those of the notification executor: `UncaughtErrorConfig` installs the default handler of the JVM at startup. Without it, the JVM prints the message on the standard error stream, outside Logback (`UncaughtErrorLogTest`, `NotificationExecutorTest`). A thread or an executor with its own handler would bypass it.
   - **When a notification is submitted**, after the commit: Spring stops the `Error` and logs it, in a message that quotes the whole event. `OfferNotificationListener` therefore starts the shutdown, then throws the `Error` again: it is logged twice. `FrameworkExceptionFilter` also covers that logger, `TransactionSynchronizationUtils` (`CancelNotificationTest`).
   - **In a scheduled task**: the `Error` ends in a `Future` that nobody reads, so `ScheduledTaskErrorConfig` handles it (see above).
-  - **In a request**: Spring MVC wraps the `Error` of a controller, and `GlobalExceptionHandler` answers 500, then shuts the application down (`FatalErrorInRequestTest`).
+  - **In a request**: Spring MVC wraps the `Error` of a controller, and `GlobalExceptionHandler` answers 500, then shuts the application down (`FatalErrorInRequestTest`). That includes the Twilio webhook and the unsubscribe link (`NoPatientPiiInLogsGuardTest`).
+  - **In a call to a provider**: the HTTP client of Spring wraps the `Error` in an exception, so `NotificationHttp` takes it out and throws it again (`NativeProvidersTest`).
 
 ## Shutdown after an Error
 
@@ -111,7 +114,8 @@ The tests use `RecordingExit`, which records the calls. Nothing in the suite run
 
 Not covered by the protections against messages, by the shutdown, or by both:
 
-- the other loggers that log an exception themselves, such as Spring when a rollback fails or Tomcat when a filter throws;
+- the other loggers that log an exception themselves, such as Tomcat when a filter throws;
+- an `Error` in a transaction whose rollback fails as well: Spring logs it, without its message, but throws the exception of the rollback instead, so the application does not shut down;
 - the few events where HikariCP quotes `getMessage()` as text, when it opens, validates or configures a connection (`Failed to validate connection`, `Default transaction isolation level detection failed`...): no statement of the application is running then;
 - an `Error` in a task given to `submit()` or to a `CompletableFuture`: it stays in the `Future`, and no handler sees it. Use `execute()`, or read the result;
 - an `Error` before the default handler is installed, while the application starts;

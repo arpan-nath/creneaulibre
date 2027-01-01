@@ -1,6 +1,9 @@
 package com.creneaulibre.backend.service;
 
 import com.creneaulibre.backend.domain.Clinic;
+import com.creneaulibre.backend.domain.ConsentSource;
+import com.creneaulibre.backend.domain.ConsentTexts;
+import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.domain.NotifyChannel;
 import com.creneaulibre.backend.domain.OfferStatus;
 import com.creneaulibre.backend.domain.Service;
@@ -138,8 +141,9 @@ public class DemoClinicSeeder {
     /** Patient waiting since the given date, when they also gave their consent. */
     private WaitlistEntry entry(Service service, String patientName, String patientEmail, Instant createdAt) {
         WaitlistEntry entry = new WaitlistEntry(service.getClinic(), service, patientName, patientEmail, null,
-                NotifyChannel.EMAIL, createdAt);
-        entry.recordConsent(createdAt);
+                NotifyChannel.EMAIL, createdAt, RandomTokens.next());
+        entry.recordConsent(ContactChannel.EMAIL, ConsentSource.PATIENT_FORM, ConsentTexts.CURRENT_VERSION, null,
+                createdAt);
         return entries.save(entry);
     }
 

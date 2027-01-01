@@ -37,7 +37,7 @@ class AdminSettingsCheck {
         }
         // Compared again here, as the database may match more emails, for example if it ignores the accents.
         Set<String> owners = repository.findOwnersByEmails(admin.normalizedEmails()).stream()
-                .map(owner -> ContactNormalizer.email(owner.email()))
+                .map(owner -> ContactNormalizer.lowerCaseEmail(owner.email()))
                 .collect(Collectors.toSet());
         for (int i = 0; i < entries.size(); i++) {
             if (!owners.contains(entries.get(i))) {

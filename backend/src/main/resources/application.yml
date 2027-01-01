@@ -66,7 +66,9 @@ app:
     api-base-url: ${STRIPE_API_BASE_URL:https://api.stripe.com}
   # APP_PUBLIC_BASE_URL : adresse publique du frontend, à la base des liens envoyés aux patients.
   public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:3000}
-  # APP_API_PUBLIC_BASE_URL: public address of this API, used to build the links of the .ics calendar feeds.
+  # APP_API_PUBLIC_BASE_URL: public address of this API, used to build the links of the .ics calendar feeds
+  # and the one-click unsubscribe links of the emails, and to check the signature of the Twilio webhook.
+  # Required as an https:// URL with the prod profile: the application refuses to start otherwise.
   api-public-base-url: ${APP_API_PUBLIC_BASE_URL:http://localhost:8080}
   notifications:
     # NOTIFICATION_WEBHOOK_URL : reçoit un POST JSON par SMS ou courriel à envoyer.
@@ -88,6 +90,9 @@ app:
       # Numéro expéditeur au format E.164, ex. +15145550100.
       from-number: ${TWILIO_FROM_NUMBER:}
       base-url: ${TWILIO_BASE_URL:https://api.twilio.com}
+      # TWILIO_SMS_WEBHOOK_URL: URL of POST /api/webhooks/twilio/sms exactly as configured in Twilio, which signs it.
+      # Optional: by default, deduced from the request and, behind a reverse proxy, from APP_API_PUBLIC_BASE_URL.
+      webhook-url: ${TWILIO_SMS_WEBHOOK_URL:}
     resend:
       api-key: ${RESEND_API_KEY:}
       # Adresse d'un domaine vérifié chez Resend, ex. « CréneauLibre <offres@example.com> ».

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -40,7 +41,7 @@ class SchemaMigrationTest {
         assertThat(flyway.info().applied())
                 .allSatisfy(migration -> assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS))
                 .extracting(migration -> migration.getVersion().getVersion()).containsExactly(
-                        "1", "2", "3", "4", "5", "6", "7");
+                        "1", "2", "3", "4", "5", "6", "7", "8");
     }
 
     @Test
@@ -177,13 +178,73 @@ class SchemaMigrationTest {
         String url = "jdbc:h2:mem:migration-demo-sessions;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
                 + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
         JdbcTemplate fresh = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
-        assertThat(Flyway.configure().dataSource(url, "sa", "").load().migrate().migrationsExecuted).isEqualTo(7);
+        assertThat(Flyway.configure().dataSource(url, "sa", "").load().migrate().migrationsExecuted).isEqualTo(8);
         String insert = "INSERT INTO demo_session_daily (`day`) VALUES ('2026-12-30')";
 
         fresh.update(insert);
 
         assertThat(fresh.queryForObject("SELECT sessions FROM demo_session_daily", Integer.class)).isZero();
         assertThatThrownBy(() -> fresh.update(insert)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void v8AddsTheConsentOfEachChannel() {
+        assertThat(columnsOf("waitlist_entries")).containsAllEntriesOf(Map.of(
+                "consent_given_at", "YES",
+                "sms_consent_at", "YES",
+                "email_consent_at", "YES",
+                "consent_source", "YES",
+                "consent_text_version", "YES",
+                "consent_recorded_by_user_id", "YES",
+                "sms_opted_out_at", "YES",
+                "email_unsubscribed_at", "YES",
+                "unsubscribe_token", "NO"));
+        assertThat(indexColumnsOf("waitlist_entries"))
+                .containsEntry("idx_waitlist_sms_opt_out", List.of("sms_opted_out_at", "patient_phone"))
+                .containsEntry("idx_waitlist_email_opt_out", List.of("email_unsubscribed_at", "patient_email"));
+    }
+
+    /** Only the patients of the public form consented, and only for the channels that they chose. */
+    @Test
+    void v8KeepsTheConsentOfThePublicFormOnly() {
+        String url = "jdbc:h2:mem:migration-consent;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
+                + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
+        JdbcTemplate old = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
+        Flyway.configure().dataSource(url, "sa", "").target("7").load().migrate();
+        old.update("INSERT INTO clinics (name, slug, contact_email) VALUES ('A', 'a', 'a@b.ca')");
+        old.update("INSERT INTO services (clinic_id, name) SELECT id, 'S' FROM clinics");
+        String insert = """
+                INSERT INTO waitlist_entries (clinic_id, service_id, patient_name, patient_email, patient_phone,
+                    notify_channel, consent_given_at) SELECT clinic_id, id, ?, ?, ?, ?, ? FROM services""";
+        String given = "2026-06-01 10:00:00";
+        old.update(insert, "form both", "p@example.com", "+15145550199", "BOTH", given);
+        old.update(insert, "form sms", "p@example.com", "+15145550199", "SMS", given);
+        old.update(insert, "form email", "p@example.com", "+15145550199", "EMAIL", given);
+        old.update(insert, "form blank phone", "p@example.com", " ", "BOTH", given);
+        old.update(insert, "form no email", null, "+15145550199", "BOTH", given);
+        old.update(insert, "clinic", "p@example.com", "+15145550199", "BOTH", null);
+
+        Flyway.configure().dataSource(url, "sa", "").load().migrate();
+
+        assertThat(old.query("SELECT * FROM waitlist_entries ORDER BY id", (rs, row) -> String.join("|",
+                rs.getString("patient_name"), date(rs, "sms_consent_at"), date(rs, "email_consent_at"),
+                date(rs, "consent_given_at"), rs.getString("consent_source"), rs.getString("consent_text_version"))))
+                .containsExactly(
+                        "form both|2026-06-01|2026-06-01|2026-06-01|PATIENT_FORM|v1-legacy",
+                        "form sms|2026-06-01|-|2026-06-01|PATIENT_FORM|v1-legacy",
+                        "form email|-|2026-06-01|2026-06-01|PATIENT_FORM|v1-legacy",
+                        "form blank phone|-|2026-06-01|2026-06-01|PATIENT_FORM|v1-legacy",
+                        "form no email|2026-06-01|-|2026-06-01|PATIENT_FORM|v1-legacy",
+                        "clinic|-|-|-|null|null");
+        assertThat(old.queryForObject("SELECT COUNT(*) FROM waitlist_entries WHERE sms_opted_out_at IS NOT NULL "
+                + "OR email_unsubscribed_at IS NOT NULL", Integer.class)).isZero();
+        assertThat(old.queryForList("SELECT unsubscribe_token FROM waitlist_entries", String.class))
+                .hasSize(6).doesNotHaveDuplicates().allSatisfy(token -> assertThat(token).hasSizeGreaterThan(31));
+    }
+
+    private static String date(ResultSet rs, String column) throws SQLException {
+        String value = rs.getString(column);
+        return value == null ? "-" : value.substring(0, 10);
     }
 
     @ParameterizedTest
