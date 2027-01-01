@@ -11,24 +11,32 @@ public final class StackTraces {
     }
 
     /**
-     * Types and stack frames of the exception and of all its causes, without their messages: the message of a database
-     * driver or of a framework can quote the refused value, such as the phone, the email or the token of a patient.
+     * Types and stack frames of the exception, of all its causes and of all the suppressed exceptions, without their
+     * messages: the message of a database driver or of a framework can quote the refused value, such as the phone, the
+     * email or the token of a patient.
      */
     public static String withoutMessages(Throwable error) {
         StringBuilder text = new StringBuilder();
-        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (Throwable current = error; current != null && seen.add(current); current = current.getCause()) {
-            text.append('\n').append(current == error ? "" : "Caused by: ").append(current.getClass().getName());
+        append(text, error, "", "", Collections.newSetFromMap(new IdentityHashMap<>()));
+        return text.toString();
+    }
+
+    /** Laid out like Throwable#printStackTrace. */
+    private static void append(StringBuilder text, Throwable error, String label, String indent, Set<Throwable> seen) {
+        String prefix = label;
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            text.append('\n').append(indent).append(prefix).append(current.getClass().getName());
+            if (!seen.add(current)) {
+                text.append(" (already logged above)");
+                return;
+            }
             for (StackTraceElement frame : current.getStackTrace()) {
-                text.append("\n\tat ").append(frame);
+                text.append('\n').append(indent).append("\tat ").append(frame);
             }
             for (Throwable suppressed : current.getSuppressed()) {
-                text.append("\n\tSuppressed: ").append(suppressed.getClass().getName());
-                for (StackTraceElement frame : suppressed.getStackTrace()) {
-                    text.append("\n\t\tat ").append(frame);
-                }
+                append(text, suppressed, "Suppressed: ", indent + "\t", seen);
             }
+            prefix = "Caused by: ";
         }
-        return text.toString();
     }
 }

@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.notification;
 
+import com.creneaulibre.backend.config.ShutdownTimeouts;
 import com.creneaulibre.backend.consent.ContactOptOuts;
 import com.creneaulibre.backend.notification.NotificationProperties.Resend;
 import com.creneaulibre.backend.notification.NotificationProperties.Twilio;
@@ -138,7 +139,7 @@ class NotificationConfig {
         executor.setQueueCapacity(QUEUE_CAPACITY);
         executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
         executor.setWaitForTasksToCompleteOnShutdown(true);
-        executor.setAwaitTerminationSeconds(20);
+        executor.setAwaitTerminationMillis(ShutdownTimeouts.NOTIFICATIONS.toMillis());
         return executor;
     }
 }

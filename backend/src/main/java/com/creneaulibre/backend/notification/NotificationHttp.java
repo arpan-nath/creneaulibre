@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.notification;
 
+import com.creneaulibre.backend.config.WrappedErrors;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -55,6 +56,7 @@ final class NotificationHttp {
                 return errorCode(response.getBody());
             });
         } catch (RuntimeException e) {
+            WrappedErrors.throwIfError(e);
             // Ni destinataire, ni lien, ni message d'exception : il contient l'URL, parfois secrète.
             Throwable cause = e.getCause() == null ? e : e.getCause();
             log.warn("Échec d'envoi {} par {} : {}", channel, provider, cause.getClass().getSimpleName());

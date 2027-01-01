@@ -2,6 +2,7 @@ package com.creneaulibre.backend.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -46,6 +47,7 @@ import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.web.client.RestClient;
 
 /** Twilio, Resend et routage entre canaux : appels réels à un serveur HTTP local, jamais au réseau externe. */
 @ExtendWith(OutputCaptureExtension.class)
@@ -237,6 +239,34 @@ class NativeProvidersTest {
                 assertThatCode(() -> sender.send(notification(Channel.SMS))).doesNotThrowAnyException());
 
         assertThat(output).contains("IllegalStateException");
+        assertNothingLeaked(output);
+    }
+
+    /** Only the exceptions are handled there: an Error must reach the handler that shuts the application down. */
+    @Test
+    void anErrorWhileRecordingTheOptOutIsNotSwallowed(CapturedOutput output) {
+        responseStatus = 400;
+        responseBody = "{\"code\": 21610}";
+        Error error = new NoClassDefFoundError("+15145550199");
+        doThrow(error).when(optOuts).optOutSms(any(), any(), any());
+        withProviders(baseUrl, "", sender ->
+                assertThatThrownBy(() -> sender.send(notification(Channel.SMS))).isSameAs(error));
+
+        assertNothingLeaked(output);
+    }
+
+    /** JdkClientHttpRequest wraps an Error of the HTTP client in an IOException, then RestClient in an exception. */
+    @Test
+    void anErrorOfTheHttpClientIsNotSwallowed(CapturedOutput output) {
+        // With a cause of its own.
+        Error error = new ExceptionInInitializerError(new IllegalStateException("+15145550199"));
+        RestClient client = RestClient.builder().requestFactory((url, method) -> {
+            throw new IOException("+15145550199", error);
+        }).build();
+
+        assertThatThrownBy(() -> NotificationHttp.send(client.post().uri(baseUrl), Channel.SMS, "Twilio"))
+                .isSameAs(error);
+
         assertNothingLeaked(output);
     }
 

@@ -17,6 +17,106 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 
 ## Entries
 
+## 2026-12-31 — The halt waits for the graceful shutdown, and for no log
+
+- Question: after an `Error`, when to halt the JVM if the shutdown hangs? The halt came after 30 seconds, which could interrupt a shutdown that was going well. It was also scheduled after the log of the `Error`, so a log that blocked prevented it.
+- Measurement, in the code of Spring 6.2.19 and in the real application: the lifecycle phases stop one after the other, each with its own `spring.lifecycle.timeout-per-shutdown-phase` (30 seconds, the default of Spring Boot, not changed here). Four phases are waited for: the requests in progress, the web server, the executors with the scheduler, the logging system. Only then does the notification executor wait, 20 seconds at most.
+- Options: A / a fixed timeout above the sum. B / computed from the timeouts.
+- Choice: B, in `ShutdownTimeouts`, computed once at startup:
+  - **halt timeout = 4 phases × `spring.lifecycle.timeout-per-shutdown-phase` + 20 s (notification executor) + 10 s (margin) = 150 s today.**
+  - The executor takes its 20 seconds from the same constant. The margin is for the other beans, the database connections and the shutdown hooks.
+- Order: schedule the halt, log the `Error`, then close the context and exit. If the log blocks forever, nothing is closed, and the JVM is halted after the timeout. Closing comes after the log, so that the JVM does not end before the cause is logged.
+- Consequences:
+  - A shutdown that hangs lasts up to 150 seconds instead of 30 before Railway restarts the application. One that goes well is not slower.
+  - If the thread of the halt cannot be created, the JVM is halted at once, and the `Error` is no longer logged: without a timer, that log could block forever.
+- Limits:
+  - `spring.task.scheduling.shutdown.await-termination-period` is not in the formula, since it is not set. In `application.yml`, it makes `HaltTimeoutTest` fail if the margin does not cover it; in an environment variable of Railway, nothing detects it.
+  - With an unreachable database, closing the connections can exceed the margin. The requests and the notifications are over by then.
+- Same day: `StripeClient` turned an `Error` wrapped by the HTTP client into a 502. It now throws it again, as `NotificationHttp` does, with the same `WrappedErrors.throwIfError`.
+- Proof: `HaltTimeoutTest` (reads the timeouts from the beans of the real application), `FatalErrorShutdownTest#aLogThatBlocksForeverIsHalted`, `StripeErrorShutdownTest`.
+
+## 2026-12-31 — An Error shuts the application down
+
+- Question: once an `Error` is logged, should the application go on? A scheduled task that threw one no longer ran, while the rest went on: nothing expired the offers any more, and nobody was told.
+- Options: A / go on without that task. B / shut down, and let Railway restart the application.
+- Choice: B, decided by Arpan: reliability comes first. `FatalErrorShutdown` logs the `Error` without its message, closes the context (`SpringApplication.exit`), then ends the JVM with code 1. It covers a sending thread and any other thread (`UncaughtErrorConfig`), the submission of a notification, a scheduled task, and a request (`GlobalExceptionHandler`, which still answers 500). An exception never shuts anything down.
+- Once only: an `AtomicBoolean`. The other `Error`s are logged, and start nothing.
+- No deadlock:
+  - Closing the context waits for the running requests, tasks and notifications, possibly for the thread that failed. That one only starts a dedicated thread, which closes and exits. It is not a daemon, so that the JVM does not end before it.
+  - A second thread, a daemon, calls `Runtime.halt(1)` after a timeout: `System.exit` can hang too, on a shutdown hook. It was 30 seconds at first; see the entry above for the current one.
+  - If no thread can be created, which is itself an `OutOfMemoryError`, the JVM is halted at once.
+- The tests cannot end their JVM: the exit goes through `ApplicationExit`. Only `BackendApplication.main` registers the real one, and a context without any does not start.
+- Consequences:
+  - Railway restarts the application, and the scheduled tasks with it. The service is unavailable meanwhile.
+  - **Railway only makes 5 restart attempts** (`restartPolicyMaxRetries` in `backend/railway.json`). Beyond that, the service stays stopped until someone restarts it. An alert on the service stopping belongs to Loops 2-3 (no silent failure); it does not exist today.
+  - The notifications still queued when the JVM is halted are lost, although their offers exist.
+  - A request that always causes an `Error` can stop the service by being repeated.
+  - An `Error` at the submission is logged twice: by `FatalErrorShutdown`, then by Spring, since it is thrown again.
+- Measurement, in a separate JVM with the real exit and 5 simultaneous `Error`s (H2): code 1, nothing on the standard error stream, no message in the logs. With a shutdown hook that never ends: code 1 as well, after the 30 seconds of that version.
+- Proof: `FatalErrorShutdownTest`, `SendingErrorShutdownTest`, `FatalErrorInRequestTest`, `NotificationExecutorTest`, `TestJvmExitGuardTest`; whole suite on H2 and on MySQL 8.4.6: 1197 tests, 0 failures, 0 skipped.
+
+## 2026-12-31 — Consent and opt-outs: same rules for the Errors and the logs
+
+- Question: after the merge of #17 with #18, do the Twilio webhook, the email unsubscribe and `ConsentGatedNotificationSender` follow the rules of the entries below?
+- Measurement: an `Error` in each of them already shut the application down, without any patient data in the logs. Two gaps were reproduced by a test that failed:
+  - The HTTP client of Spring wraps an `Error` in an exception, which `NotificationHttp` logged and dropped.
+  - When a rollback fails as well, `TransactionTemplate` and the interceptor of `@Transactional` log the first exception with its message.
+- Choice: `NotificationHttp` throws the `Error` again, and `FrameworkExceptionFilter` covers these two loggers.
+- Limit: when the rollback fails after an `Error`, Spring throws the exception of the rollback instead. The `Error` is logged without its message, but the application does not shut down.
+- Proof: `NoPatientPiiInLogsGuardTest`, `NativeProvidersTest`, `RollbackFailureLogTest`, `CancelNotificationTest#anErrorOfTheSenderGoesThroughTheConsentGate`.
+
+## 2026-12-31 — An Error is never swallowed
+
+- Question: what to do with an `Error` (`OutOfMemoryError`, `StackOverflowError`...) in the notifications and the scheduled tasks? This replaces a first version of the same day, which caught it, logged it and went on.
+- Rule, set by Arpan: never swallow an `Error`. The JVM may be in an inconsistent state, and reliability comes first. An exception is still logged without its message, and the other recipients are still notified.
+- Options, to log it only once:
+  - A / log it in `OfferNotificationListener`, throw it again, and mark it so that the handler skips it.
+  - B / do not catch it: it is logged only where it stops.
+- Measurement: with the `Error` thrown again and nothing else changed, two leaks. The JVM prints its message on the standard error stream. When a notification is submitted, Spring stops the `Error` after the commit and logs the whole event: name, email and claim link of the patient.
+- Choice: B.
+  - In any thread, `UncaughtErrorConfig` logs it: a default handler for the JVM, installed at startup. The notification executor has no thread factory or decorator of its own, so its threads use that handler.
+  - After the commit, Spring logs it, and `FrameworkExceptionFilter` (previously for HikariCP only) removes the messages.
+  - In a scheduled task, `ScheduledTaskErrorConfig` logs it, then throws it again. The executor keeps it in a `Future`, so no other handler sees it.
+- Why B: there is no state to maintain, and the JVM can throw the same `OutOfMemoryError` instance several times, so a mark on it could hide a later one. The channel (SMS, email) is no longer in the log, but the stack trace shows which sender failed.
+- Consequences, accepted with the rule:
+  - The application shuts down after any of these `Error`s: see the entry above.
+  - When the submission fails, the next notifications of the same cancellation are not sent, although their offers exist.
+- Limits:
+  - An `Error` in a request does not go up to the thread: Spring stops it after the commit, and `GlobalExceptionHandler` answers 500 otherwise. Both log it without its message.
+  - The others are listed in `verify-creneaulibre`.
+- Proof: `NotificationExecutorTest`, `UncaughtErrorLogTest`, `ScheduledTaskErrorTest`, `CancelNotificationTest#anErrorOfTheExecutorIsLoggedWithoutAnyPatientData`, on H2 and on MySQL 8.4.6.
+
+## 2026-12-31 — Exceptions logged outside our code: HikariCP, slow queries, Errors
+
+- Question: three other paths can write the message of an exception, or SQL with its values. Neutralize them, or only document them?
+  - `hibernate.log_slow_query` logs the SQL of the slow queries, values included, at INFO. Disabled by default, but one environment variable enables it.
+  - HikariCP logs the full `SQLException` at WARN when a connection breaks during a query.
+  - An `Error` (not a `RuntimeException`) thrown in the notification executor: the JVM printed it with its message on the standard error stream. See the entry above.
+- Options: A / document the limits. B / neutralize them.
+- Measurement: each path was reproduced by a test, which failed before the change: the message, or the query, was logged.
+- Choice: B.
+  - `SlowQueryLogConfig` forces the property to 0, after all the configured ones.
+  - `FrameworkExceptionFilter`, a TurboFilter, logs the same event at the same level, with the types and the frames only.
+- Why: each one is a few lines, and none hides a failure: a broken connection stays visible.
+- Limits:
+  - Hibernate can no longer log the slow queries: use the tools of the database.
+  - HikariCP quotes `getMessage()` as text in a few events, when it opens, validates or configures a connection. They are left as they are: no statement of the application is running then.
+- Also: `SqlErrorMessageFilter` now denies an exception given as an argument or without any message, and no longer reports as errors the warnings that Hibernate could not read or clear. `StackTraces` also gives the types of the causes of the suppressed exceptions.
+- Proof: `HikariExceptionLogTest`, `SlowQueryLogTest`, `SqlErrorLogTest`, `StackTracesTest`, `NoPatientPiiInLogsGuardTest#aSuppressedExceptionLogsNoPatientData`, on H2 and on MySQL 8.4.6. Bugs planted on purpose, one at a time: 13, each caught by one of these tests or by `DemoClinicCleanupServiceTest`.
+
+## 2026-12-31 — SQL errors and scheduled tasks: logged without their message
+
+- Question: how to keep a trace of the SQL errors that Hibernate logs (`SqlExceptionHelper`) and of the failures of the scheduled tasks, without the messages, which quote the refused value?
+- Options for the SQL errors: A / logger set to `OFF`. B / a TurboFilter that only denies the message. C / B, which also logs the type of the exception.
+- Measurement: a real duplicate whose value holds a name, a phone and an email, on H2 and on MySQL 8.4.6. Without protection, the three are logged on both. A logs no patient data but no error either; B was not run: Hibernate logs the code and the SQLState at WARN only, so nothing would be left with the logger set to ERROR; C logs one ERROR event with the code, the SQLState and the type, at every level from TRACE to ERROR.
+- Choice: C (`SqlErrorMessageFilter`). For the tasks, an `ErrorHandler` on the whole scheduler (`ScheduledTaskErrorConfig`) rather than a try in each task.
+- Why:
+  - An error that nobody sees is a silent failure. Some SQL errors are caught by the application (`AuthService`), and this log is then their only trace.
+  - The filter is an allow-list: an unknown message of this logger is denied. It runs before the level checks, so no level bypasses it.
+  - A handler on the scheduler also protects the tasks added later.
+- Limits: the type comes from a DEBUG event of Hibernate 6.6, so the filter must be registered before `FrameworkLogLevelFloorFilter`, and be checked again when Hibernate is upgraded (`SqlErrorLogTest`). The code appears twice, at WARN by Hibernate and at ERROR by the filter. A level set to `OFF` by an operator still hides the errors. The other loggers that log an exception themselves are not covered (`verify-creneaulibre`).
+- Proof: `NoPatientPiiInLogsGuardTest` and `SqlErrorLogTest`, on H2 and on MySQL 8.4.6. Bugs planted on purpose: filter removed, 12 failures; filters in the wrong order, 10; logger set to `OFF` instead, 12; error handler removed, 4; message logged when the demos cannot be listed, 1.
+
 ## 2026-12-31 — Production API URL and rollout of migration `V8`
 - With the `prod` profile, the application refuses to start unless `APP_API_PUBLIC_BASE_URL` is an `https://` URL. Falling back to the frontend would put a wrong one-click unsubscribe URL in the emails, and HTTP would expose the tokens. Outside production, the fallback and HTTP remain allowed.
 - The rollout of `V8` is described below and in `docs/DEPLOYMENT.md`.

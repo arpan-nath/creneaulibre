@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.service;
 
+import com.creneaulibre.backend.config.StackTraces;
 import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.SlotRepository;
 import java.time.Clock;
@@ -56,20 +57,28 @@ public class DemoClinicCleanupService {
 
     /**
      * Each clinic is deleted in its own transaction: if one fails, for example because a visitor is still using it,
-     * the others are deleted anyway, and that one is retried at the next run.
+     * the others are deleted anyway, and that one is retried at the next run. If they cannot be listed, nothing is
+     * deleted until the next run.
      *
      * @return the number of deleted clinics
      */
     public int purgeExpired() {
         Instant limit = clock.instant().minus(RETENTION);
+        List<Long> ids;
+        try {
+            ids = clinics.findDemoIdsCreatedBefore(limit);
+        } catch (RuntimeException e) {
+            log.error("Expired demo clinics could not be listed{}", StackTraces.withoutMessages(e));
+            return 0;
+        }
         int purged = 0;
-        for (Long id : clinics.findDemoIdsCreatedBefore(limit)) {
+        for (Long id : ids) {
             try {
                 if (Boolean.TRUE.equals(newTransaction.execute(status -> purge(id, limit)))) {
                     purged++;
                 }
             } catch (RuntimeException e) {
-                log.error("Demo clinic {} could not be purged", id, e);
+                log.error("Demo clinic {} could not be purged{}", id, StackTraces.withoutMessages(e));
             }
         }
         if (purged > 0) {

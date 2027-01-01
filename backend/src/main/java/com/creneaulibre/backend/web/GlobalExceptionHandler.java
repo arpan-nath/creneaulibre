@@ -1,9 +1,11 @@
 package com.creneaulibre.backend.web;
 
+import com.creneaulibre.backend.config.FatalErrorShutdown;
 import com.creneaulibre.backend.config.StackTraces;
 import com.creneaulibre.backend.dto.ApiError;
 import com.creneaulibre.backend.service.ApiException;
 import com.creneaulibre.backend.service.SlotClaimException;
+import jakarta.servlet.ServletException;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +32,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    private final FatalErrorShutdown fatalErrors;
+
+    GlobalExceptionHandler(FatalErrorShutdown fatalErrors) {
+        this.fatalErrors = fatalErrors;
+    }
+
     @ExceptionHandler
     ResponseEntity<Object> handle(ApiException e) {
         return respond(e.getStatus(), new HttpHeaders(), e.getCode(), e.getMessage());
@@ -53,9 +61,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 "La requête est en conflit avec une autre opération. Veuillez réessayer.");
     }
 
+    /** Spring MVC wraps the Error of a controller in a ServletException: answered too, then the application shuts down. */
     @ExceptionHandler
     ResponseEntity<Object> handleUnexpected(Exception e) {
-        log.error("Erreur inattendue{}", StackTraces.withoutMessages(e));
+        if (e instanceof ServletException && e.getCause() instanceof Error fatal) {
+            fatalErrors.shutDown("Error in a request", fatal);
+        } else {
+            log.error("Erreur inattendue{}", StackTraces.withoutMessages(e));
+        }
         return respond(HttpStatus.INTERNAL_SERVER_ERROR, new HttpHeaders(), "INTERNAL_ERROR", "Erreur interne.");
     }
 

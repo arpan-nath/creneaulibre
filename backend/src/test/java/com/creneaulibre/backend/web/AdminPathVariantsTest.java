@@ -3,6 +3,7 @@ package com.creneaulibre.backend.web;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.creneaulibre.backend.TestData;
+import com.creneaulibre.backend.config.RecordingExit;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -27,7 +28,7 @@ import org.springframework.test.context.ActiveProfiles;
                 "app.admin.stats-token=" + AdminPathVariantsTest.TOKEN,
                 "spring.datasource.hikari.maximum-pool-size=4"})
 @ActiveProfiles("test")
-@Import(TestData.class)
+@Import({RecordingExit.Config.class, TestData.class})
 class AdminPathVariantsTest {
 
     static final String TOKEN = "path-variants-token-0123456789-ab";

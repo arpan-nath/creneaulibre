@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.billing;
 
+import com.creneaulibre.backend.config.WrappedErrors;
 import com.creneaulibre.backend.service.ApiException;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
@@ -67,6 +68,7 @@ class StripeClient {
                         return body == null ? null : body.path("url").textValue();
                     });
         } catch (RuntimeException e) {
+            WrappedErrors.throwIfError(e);
             Throwable cause = e.getCause() == null ? e : e.getCause();
             log.error("Stripe call {} failed: {}", path, cause.getClass().getSimpleName());
             throw unavailable();

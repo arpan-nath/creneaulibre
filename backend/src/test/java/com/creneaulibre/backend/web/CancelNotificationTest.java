@@ -30,6 +30,7 @@ import org.springframework.core.task.TaskRejectedException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.StringUtils;
 
 /** Envois déclenchés par l'annulation d'un créneau, avec un expéditeur espion. */
 @ExtendWith(OutputCaptureExtension.class)
@@ -157,6 +158,49 @@ class CancelNotificationTest extends ApiTestSupport {
         cancelIsOk(1);
 
         assertCommitted(1);
+    }
+
+    /**
+     * Spring stops the Error after the commit, and logs it: with its message, and with the whole event, were it not for
+     * FrameworkExceptionFilter. It also shuts the application down (NotificationExecutorTest). The cancellation is committed, so the response stays a success.
+     */
+    @Test
+    void anErrorOfTheExecutorIsLoggedWithoutAnyPatientData(CapturedOutput output) throws Exception {
+        addPatient("Marie", "\"marie@example.com\"", null, "EMAIL");
+        delegate = task -> {
+            throw new OutOfMemoryError("Refused: Marie, marie@example.com");
+        };
+        String errorStream = output.getErr();
+
+        cancelIsOk(1);
+
+        assertCommitted(1);
+        assertThat(output).contains("TransactionSynchronization.afterCompletion threw exception",
+                        "Caused by: java.lang.OutOfMemoryError", "\tat ", "OfferNotificationListener.onOffersCreated")
+                .doesNotContain("Marie", "marie@example.com", tokenOf("Marie"));
+        // Once by FatalErrorShutdown, then once by Spring.
+        assertThat(StringUtils.countOccurrencesOf(output.getAll(), "java.lang.OutOfMemoryError")).isEqualTo(2);
+        assertThat(output.getErr()).isEqualTo(errorStream);
+    }
+
+    /** Through the real consent gate, which must let the Error through: here, the sender runs in the thread of the request. */
+    @Test
+    void anErrorOfTheSenderGoesThroughTheConsentGate(CapturedOutput output) throws Exception {
+        addPatient("Marie", "\"marie@example.com\"", null, "EMAIL");
+        addPatient("Paul", "\"paul@example.com\"", null, "EMAIL");
+        behaviour = notification -> {
+            SENT.add(notification);
+            throw new NoClassDefFoundError("Refused: Marie, marie@example.com");
+        };
+
+        cancelIsOk(2);
+
+        // The next one is not sent.
+        assertThat(SENT).hasSize(1);
+        assertCommitted(2);
+        assertThat(output).contains("the application shuts down", "java.lang.NoClassDefFoundError",
+                        "ConsentGatedNotificationSender.send")
+                .doesNotContain("Échec d'envoi", "Marie", "marie@example.com", tokenOf("Marie"));
     }
 
     /** L'envoi se fait hors du fil de la requête : un service lent ne retarde pas la réponse. */

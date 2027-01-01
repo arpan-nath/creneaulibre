@@ -1,9 +1,17 @@
 package com.creneaulibre.backend.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -13,13 +21,28 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
+import com.creneaulibre.backend.config.FatalErrorShutdown;
 import com.creneaulibre.backend.consent.ContactOptOuts;
+import com.creneaulibre.backend.domain.Clinic;
+import com.creneaulibre.backend.domain.NotifyChannel;
+import com.creneaulibre.backend.domain.User;
+import com.creneaulibre.backend.domain.UserRole;
+import com.creneaulibre.backend.domain.WaitlistEntry;
 import com.creneaulibre.backend.notification.ConsentGatedNotificationSender;
+import com.creneaulibre.backend.notification.NotificationSender;
 import com.creneaulibre.backend.notification.OfferNotification;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import com.creneaulibre.backend.notification.TwilioSignatures;
+import com.creneaulibre.backend.repository.ClinicRepository;
+import com.creneaulibre.backend.repository.ServiceRepository;
+import com.creneaulibre.backend.repository.SlotRepository;
+import com.creneaulibre.backend.repository.UserRepository;
+import com.creneaulibre.backend.repository.WaitlistEntryRepository;
+import com.creneaulibre.backend.service.DemoClinicCleanupService;
 import com.creneaulibre.backend.service.OfferExpirationService;
 import com.creneaulibre.backend.service.SlotClaimService;
+import java.sql.SQLException;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -32,9 +55,17 @@ import java.util.TreeSet;
 import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.hibernate.engine.jdbc.spi.SqlExceptionHelper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.ApplicationContext;
 import org.springframework.core.task.SyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -45,11 +76,13 @@ import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /**
  * Guard: no name, phone, email, offer token or unsubscribe token of a patient in the technical logs, over the whole life
- * of an offer, the consent and the opt-outs (Twilio webhook, email unsubscribe), including when they fail. The sender is the real one of the test profile; those of Twilio, Resend and the webhook, including their failures, are
- * covered by NativeProvidersTest and NotificationSenderTest.
+ * of an offer, the consent and the opt-outs (Twilio webhook, email unsubscribe), including when they fail. The sender is
+ * the real one of the test profile; those of Twilio, Resend and the webhook, including their failures, are covered by
+ * NativeProvidersTest and NotificationSenderTest.
  */
 @TestPropertySource(properties = "app.notifications.twilio.auth-token=" + NoPatientPiiInLogsGuardTest.TWILIO_TOKEN)
 class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
@@ -109,14 +142,49 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
     @MockitoSpyBean
     private ContactOptOuts optOuts;
 
+    /** Same as in production, except that the JVM does not end (RecordingExit). */
+    @MockitoSpyBean
+    private FatalErrorShutdown fatalErrors;
+
+    /** The provider, behind the consent gate. */
+    @MockitoSpyBean
+    private NotificationSender sender;
+
     @Autowired
     private ConsentGatedNotificationSender gate;
 
-    @Autowired
+    @MockitoSpyBean
+    private JdbcTemplate jdbc;
+
+    @MockitoSpyBean
     private OfferExpirationService expiration;
 
+    @MockitoSpyBean
+    private DemoClinicCleanupService demoCleanup;
+
     @Autowired
-    private JdbcTemplate jdbc;
+    private ApplicationContext context;
+
+    @Autowired
+    private ClinicRepository clinics;
+
+    @Autowired
+    private ServiceRepository services;
+
+    @Autowired
+    private UserRepository users;
+
+    @Autowired
+    private WaitlistEntryRepository entries;
+
+    @Autowired
+    private SlotRepository slots;
+
+    @Autowired
+    private Clock clock;
+
+    @Autowired
+    private PlatformTransactionManager transactions;
 
     @Test
     void theLifeOfAnOfferLogsNoPatientData() throws Exception {
@@ -336,6 +404,72 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
         assertNoneIn(logs, secrets);
     }
 
+    /** The webhook of Twilio (STOP, START) and the unsubscribe link: answered, then the application shuts down. */
+    @Test
+    void anErrorInTheOptOutRequestsShutsDownWithoutPatientData() throws Exception {
+        List<String> secrets = new ArrayList<>(allSecrets());
+        secrets.add(TWILIO_TOKEN);
+        List<Error> errors = new ArrayList<>();
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            add(clinic, SMS_PATIENT);
+            String token = unsubscribeTokenOf(add(clinic, EMAIL_PATIENT));
+            secrets.addAll(unsubscribeTokens());
+            for (Patient patient : List.of(SMS_PATIENT, SMS_PATIENT, EMAIL_PATIENT)) {
+                errors.add(new LinkageError(quoting(patient, token), cause(patient)));
+            }
+
+            doThrow(errors.get(0)).when(optOuts).optOutSms(anyString(), any());
+            receive(SMS_PATIENT.phone(), "STOP").andExpect(error(500, "INTERNAL_ERROR"));
+            doThrow(errors.get(1)).when(optOuts).optInSms(anyString(), any());
+            receive(SMS_PATIENT.phone(), "START").andExpect(error(500, "INTERNAL_ERROR"));
+            doThrow(errors.get(2)).when(optOuts).unsubscribeEmailOf(any(), any(), anyString());
+            postAs(null, "/api/public/unsubscribe/" + token, null).andExpect(error(500, "INTERNAL_ERROR"));
+        });
+
+        assertShutDown(logs, errors, "TwilioWebhookService", "TwilioWebhookService", "PublicUnsubscribeService");
+        assertNoneIn(logs, secrets);
+    }
+
+    /** While the gate reads the consent, then while it records the dispatch of the SMS: nothing is sent. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anErrorInTheConsentGateShutsDownWithoutPatientData(boolean consentRead) throws Exception {
+        List<String> secrets = new ArrayList<>(allSecrets());
+        List<Error> errors = new ArrayList<>();
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            String token = unsubscribeTokenOf(add(clinic, SMS_PATIENT));
+            long slot = bookedSlot(clinic);
+            errors.add(new LinkageError(quoting(SMS_PATIENT, token), cause(SMS_PATIENT)));
+            if (consentRead) {
+                doThrow(errors.get(0)).when(optOuts).recordSmsDispatch(any());
+            } else {
+                doThrow(errors.get(0)).when(optOuts).isOptedOut(any(), any(), anyString());
+            }
+            postAs(clinic.token(), clinic.path("/slots/" + slot + "/cancel"), null).andExpect(status().isOk());
+            secrets.addAll(tokens());
+            secrets.addAll(unsubscribeTokens());
+        });
+
+        verify(sender, never()).send(any());
+        assertThat(logs).noneMatch(log -> log.contains("Échec d'envoi") || log.contains("could not be recorded"));
+        assertShutDown(logs, errors, "ConsentGatedNotificationSender");
+        assertNoneIn(logs, secrets);
+    }
+
+    /** @param origins for each error, in order, the class that let it through */
+    private void assertShutDown(List<String> logs, List<Error> errors, String... origins) {
+        errors.forEach(error -> verify(fatalErrors).shutDown(anyString(), same(error)));
+        List<String> shutdowns = logs.stream().filter(log -> log.contains("the application shuts down")).toList();
+        assertThat(shutdowns).hasSameSizeAs(errors).hasSize(origins.length);
+        for (int i = 0; i < origins.length; i++) {
+            assertThat(shutdowns.get(i)).contains(LinkageError.class.getName(), origins[i], "\tat ", "Caused by: ");
+        }
+    }
+
     @Test
     void anUnexpectedErrorLogsNoPatientData() throws Exception {
         aFailedClaimLogsNoPatientData(500, "INTERNAL_ERROR", "Erreur inattendue", IllegalStateException::new);
@@ -372,6 +506,219 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
         assertThat(logs).anySatisfy(log -> assertThat(log)
                 .contains(GlobalExceptionHandler.class.getName(), logged, "\tat ", "SlotClaimService", "Caused by: "));
         assertNoneIn(logs, secrets);
+    }
+
+    /** The scheduled cleanup, without any request: GlobalExceptionHandler is not involved. */
+    @Test
+    void aFailedDemoCleanupLogsNoPatientData() throws Exception {
+        List<String> logs = capture(() -> {
+            Session demo = demo();
+            createdId(postAs(demo.token(), demo.path("/waitlist"), body(demo, SMS_PATIENT)));
+            jdbc.update("UPDATE clinics SET created_at = '2027-01-14 11:59:59' WHERE id = ?", demo.clinicId());
+            doThrow(quoting(SMS_PATIENT))
+                    .when(jdbc).update(startsWith("DELETE FROM waitlist_entries WHERE clinic_id"), eq(demo.clinicId()));
+
+            assertThat(demoCleanup.purgeExpired()).isZero();
+        });
+
+        assertLoggedWithoutMessages(logs, DemoClinicCleanupService.class.getName(), "could not be purged");
+        assertNoneIn(logs, SMS_PATIENT.secrets());
+    }
+
+    /** The query that lists the demos, before any of them is purged. */
+    @Test
+    void aFailedSearchOfTheDemosToCleanLogsNoPatientData() throws Exception {
+        ClinicRepository failing = mock(ClinicRepository.class);
+        doThrow(quoting(SMS_PATIENT)).when(failing).findDemoIdsCreatedBefore(any(Instant.class));
+        DemoClinicCleanupService cleanup = new DemoClinicCleanupService(failing, slots, jdbc, clock, transactions);
+
+        List<String> logs = capture(() -> assertThat(cleanup.purgeExpired()).isZero());
+
+        assertLoggedWithoutMessages(logs, DemoClinicCleanupService.class.getName(), "could not be listed");
+        assertNoneIn(logs, SMS_PATIENT.secrets());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aFailedExpirationTaskLogsNoPatientData(boolean virtualThreads) throws Exception {
+        aFailedScheduledTaskLogsNoPatientData("app.expiration", virtualThreads, () -> {
+            doThrow(quoting(SMS_PATIENT)).when(expiration).expireDue();
+            return () -> verify(expiration, timeout(10_000).atLeast(2)).expireDue();
+        });
+    }
+
+    /** What the service does not catch itself. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aFailedDemoCleanupTaskLogsNoPatientData(boolean virtualThreads) throws Exception {
+        aFailedScheduledTaskLogsNoPatientData("app.demo-cleanup", virtualThreads, () -> {
+            doThrow(quoting(SMS_PATIENT)).when(demoCleanup).purgeExpired();
+            return () -> verify(demoCleanup, timeout(10_000).atLeast(2)).purgeExpired();
+        });
+    }
+
+    private interface FailingTask {
+        /** @return waits for the second run: the failure of the first one is then logged, and did not stop the task */
+        Runnable prepare();
+    }
+
+    /**
+     * Really scheduled, by the configuration of the application and the scheduler of Spring Boot. Scheduling is disabled
+     * in the context of the tests: it is started in a child of this context, which uses its beans. Spring Boot has
+     * another scheduler for virtual threads.
+     */
+    private void aFailedScheduledTaskLogsNoPatientData(String properties, boolean virtualThreads, FailingTask task)
+            throws Exception {
+        String configs = "com.creneaulibre.backend.config.";
+        ApplicationContextRunner scheduling = new ApplicationContextRunner()
+                .withParent(context)
+                .withConfiguration(AutoConfigurations.of(TaskSchedulingAutoConfiguration.class))
+                // Not visible from here; the one whose property is not enabled is ignored.
+                .withUserConfiguration(Class.forName(configs + "ExpirationSchedulingConfig"),
+                        Class.forName(configs + "DemoCleanupSchedulingConfig"))
+                .withPropertyValues(properties + ".enabled=true", properties + ".interval=20ms",
+                        "spring.threads.virtual.enabled=" + virtualThreads);
+        Runnable secondRun = task.prepare();
+
+        List<String> logs = capture(() -> scheduling.run(started -> {
+            assertThat(started).hasNotFailed();
+            secondRun.run();
+        }));
+
+        assertLoggedWithoutMessages(logs, "ERROR", "scheduled task");
+        assertNoneIn(logs, SMS_PATIENT.secrets());
+    }
+
+    /**
+     * H2 and MySQL both quote the value refused by a unique constraint. Whatever the level of the logger of Hibernate,
+     * since LOGGING_LEVEL_* variables can change it; null: inherited.
+     */
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"TRACE", "DEBUG", "INFO", "WARN", "ERROR"})
+    void aRefusedDuplicateLogsNoPatientData(String level) throws Exception {
+        // The whole identity of the patient in the only column whose value is unique.
+        String value = "%s %s %s".formatted(SMS_PATIENT.name(), SMS_PATIENT.phone(), SMS_PATIENT.email());
+
+        SQLException error = aRefusedValueLogsNoPatientData(level, clinic -> {
+            users.saveAndFlush(new User(clinic, value, "hash", UserRole.STAFF));
+            return () -> users.saveAndFlush(new User(clinic, value, "hash", UserRole.STAFF));
+        });
+
+        // Otherwise there would be nothing to hide.
+        assertThat(leaks(List.of(error.getMessage()), SMS_PATIENT.secrets())).contains(
+                SMS_PATIENT.firstName(), SMS_PATIENT.lastName(), SMS_PATIENT.phone(), SMS_PATIENT.email());
+    }
+
+    /** On the table of the patients. H2 quotes the value, MySQL only names the column. */
+    @Test
+    void aValueTooLongLogsNoPatientData() throws Exception {
+        String phone = SMS_PATIENT.phone() + " " + SMS_PATIENT.name() + " " + SMS_PATIENT.email();
+        assertThat(phone).hasSizeGreaterThan(32);
+
+        aRefusedValueLogsNoPatientData(null, clinic -> {
+            var service = services.save(new com.creneaulibre.backend.domain.Service(clinic, "Nettoyage", 30));
+            return () -> entries.saveAndFlush(new WaitlistEntry(clinic, service, SMS_PATIENT.name(),
+                    SMS_PATIENT.email(), phone, NotifyChannel.SMS, clock.instant(), "guard-unsubscribe-token"));
+        });
+    }
+
+    private interface RefusedInsert {
+        /** @return the insertion that the database refuses */
+        Runnable prepare(Clinic clinic);
+    }
+
+    /** @return the real error of the database */
+    private SQLException aRefusedValueLogsNoPatientData(String level, RefusedInsert insert) throws Exception {
+        Logger hibernate = (Logger) LoggerFactory.getLogger(SqlExceptionHelper.class);
+        Level initialLevel = hibernate.getLevel();
+        Runnable refused = insert.prepare(
+                clinics.save(new Clinic("Clinique Rosemont", "rosemont", "admin@rosemont.ca")));
+        List<SQLException> errors = new ArrayList<>();
+        List<String> logs;
+        try {
+            hibernate.setLevel(level == null ? null : Level.valueOf(level));
+            logs = capture(() -> {
+                Throwable cause = catchThrowableOfType(DataIntegrityViolationException.class, refused::run);
+                while (cause != null && !(cause instanceof SQLException)) {
+                    cause = cause.getCause();
+                }
+                errors.add((SQLException) cause);
+            });
+        } finally {
+            hibernate.setLevel(initialLevel);
+        }
+
+        assertNoneIn(logs, SMS_PATIENT.secrets());
+        // The error is still visible: logger, level, type, code and SQLState, which differ between H2 and MySQL.
+        SQLException error = errors.get(0);
+        assertThat((Throwable) error).isNotNull();
+        assertThat(logs).filteredOn(log -> log.startsWith("ERROR " + SqlExceptionHelper.class.getName() + " "))
+                .singleElement().satisfies(log -> assertThat(log).contains(error.getClass().getName(),
+                        "SQL Error: " + error.getErrorCode(), "SQLState: " + error.getSQLState()));
+        return error;
+    }
+
+    /** The failures of the providers are handled by the senders; this one comes from anything else. */
+    @Test
+    void aFailedNotificationLogsNoPatientData() throws Exception {
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            createdId(postAs(clinic.token(), clinic.path("/waitlist"), body(clinic, SMS_PATIENT)));
+            doThrow(quoting(SMS_PATIENT)).when(sender).send(any());
+            postAs(clinic.token(), clinic.path("/slots/" + bookedSlot(clinic) + "/cancel"), null)
+                    .andExpect(status().isOk());
+        });
+
+        assertLoggedWithoutMessages(logs, "OfferNotificationListener", "Échec d'envoi SMS");
+        assertNoneIn(logs, SMS_PATIENT.secrets());
+    }
+
+    /** Only the suppressed exceptions quote the patient, as when closing a resource fails too. */
+    @Test
+    void aSuppressedExceptionLogsNoPatientData() throws Exception {
+        String values = "%s, %s, %s".formatted(SMS_PATIENT.name(), SMS_PATIENT.phone(), SMS_PATIENT.email());
+        IllegalStateException cause = new IllegalStateException("cause");
+        cause.addSuppressed(new UnsupportedOperationException("Refused value: " + values));
+        IllegalStateException error = new IllegalStateException("outer", cause);
+        error.addSuppressed(new SQLException("Refused row: " + values,
+                new IllegalArgumentException("Duplicate entry: " + values)));
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            createdId(postAs(clinic.token(), clinic.path("/waitlist"), body(clinic, SMS_PATIENT)));
+            doThrow(error).when(sender).send(any());
+            postAs(clinic.token(), clinic.path("/slots/" + bookedSlot(clinic) + "/cancel"), null)
+                    .andExpect(status().isOk());
+        });
+
+        assertNoneIn(logs, SMS_PATIENT.secrets());
+        // Still logged, with their types.
+        assertThat(logs).anySatisfy(log -> assertThat(log).contains("OfferNotificationListener",
+                "Suppressed: " + SQLException.class.getName(),
+                "Suppressed: " + UnsupportedOperationException.class.getName()));
+    }
+
+    /**
+     * As a driver does when it quotes the refused values: the patient is in the message, in those of the causes and in
+     * the one of a suppressed exception.
+     */
+    private static RuntimeException quoting(Patient patient) {
+        String values = "%s, %s, %s".formatted(patient.name(), patient.phone(), patient.email());
+        RuntimeException error = new DataIntegrityViolationException("Refused row: " + values,
+                new IllegalStateException("Duplicate entry: " + values,
+                        new IllegalArgumentException("Refused value: " + values)));
+        error.addSuppressed(new SQLException("Rollback failed: " + values));
+        return error;
+    }
+
+    /** The exception of {@link #quoting} is still logged with its type, its stack trace and the types of its causes. */
+    private static void assertLoggedWithoutMessages(List<String> logs, String logger, String logged) {
+        assertThat(logs).anySatisfy(log -> assertThat(log).contains(logger, logged,
+                DataIntegrityViolationException.class.getName(), "\tat ",
+                "Caused by: " + IllegalStateException.class.getName(),
+                "Caused by: " + IllegalArgumentException.class.getName(),
+                "Suppressed: " + SQLException.class.getName()));
     }
 
     private static List<String> allSecrets() {
