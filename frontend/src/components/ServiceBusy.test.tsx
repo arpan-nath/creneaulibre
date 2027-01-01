@@ -9,6 +9,7 @@ import { visit } from "@/test/navigation";
 import { renderInLanguage } from "@/test/renderInLanguage";
 import {
   BUSY_ACTION_TEXTS,
+  BUSY_PREVIEW_TEXTS,
   BUSY_TEXTS,
   SERVICE_BUSY_BODY,
 } from "@/test/serviceBusy";
@@ -114,6 +115,7 @@ const TEXTS = {
     addService: "Ajouter un service",
     cancelSlot: /^Annuler, /,
     cancelConfirm: "Annuler le rendez-vous",
+    cancelAnyway: "Annuler le rendez-vous quand même",
     remove: "Retirer de la liste, Marie Roy",
     removeConfirm: "Confirmer le retrait",
     attest: "Confirmer le consentement, SMS, Marie Roy",
@@ -149,6 +151,7 @@ const TEXTS = {
     addService: "Add a service",
     cancelSlot: /^Cancel, /,
     cancelConfirm: "Cancel appointment",
+    cancelAnyway: "Cancel slot anyway",
     remove: "Remove from waitlist, Marie Roy",
     removeConfirm: "Confirm removal",
     attest: "Confirm consent, SMS, Marie Roy",
@@ -491,7 +494,7 @@ describe.each(["fr", "en"] as const)("503 SERVICE_BUSY (%s)", (lang) => {
       expect(count("POST /clinics/1/slots")).toBe(1);
     });
 
-    it("when reading the preview of a cancellation, with the plain message", async () => {
+    it("when reading the preview of a cancellation, saying that only it is unavailable", async () => {
       answers["GET /clinics/1/slots"] = [ok([slot("BOOKED")])];
       answers["GET /clinics/1/slots/5/cancel-preview"] = [
         BUSY,
@@ -507,14 +510,33 @@ describe.each(["fr", "en"] as const)("503 SERVICE_BUSY (%s)", (lang) => {
       visit("/dashboard");
       open();
       await click(text.cancelSlot);
-      await expectBusy();
+      expect(
+        await screen.findByText(BUSY_PREVIEW_TEXTS[lang]),
+      ).toBeVisible();
+      expect(screen.queryByText(BUSY_TEXTS[lang])).toBeNull();
       // Nothing was changed: the lists are not read again.
       expect(count("GET /clinics/1/slots")).toBe(1);
       await click(text.retry);
       expect(
         await screen.findByRole("button", { name: text.cancelConfirm }),
       ).toBeVisible();
-      expect(screen.queryByText(BUSY_TEXTS[lang])).toBeNull();
+      expect(screen.queryByText(BUSY_PREVIEW_TEXTS[lang])).toBeNull();
+    });
+
+    it("when reading the preview of a cancellation, which can go on without it", async () => {
+      answers["GET /clinics/1/slots"] = [ok([slot("BOOKED")])];
+      answers["GET /clinics/1/slots/5/cancel-preview"] = [BUSY];
+      answers["POST /clinics/1/slots/5/cancel"] = [
+        ok({ slot: slot("OPEN"), offersSent: 0 }),
+      ];
+      visit("/dashboard");
+      open();
+      await click(text.cancelSlot);
+      await screen.findByText(BUSY_PREVIEW_TEXTS[lang]);
+      await click(text.cancelAnyway);
+      await waitFor(() =>
+        expect(count("POST /clinics/1/slots/5/cancel")).toBe(1),
+      );
     });
 
     it("when reading the offers of a slot, with the plain message", async () => {

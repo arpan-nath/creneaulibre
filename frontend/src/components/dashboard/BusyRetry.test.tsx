@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DashboardLayout from "@/app/(site)/dashboard/layout";
 import DashboardPage from "@/app/(site)/dashboard/page";
@@ -66,6 +66,8 @@ const TEXTS = {
     name: "Nom du service",
     duration: "Durée en minutes",
     add: "Ajouter un service",
+    addSlot: "Ajouter un créneau",
+    refreshingList: "Actualisation de la liste…",
   },
   en: {
     retry: "Try again",
@@ -73,6 +75,8 @@ const TEXTS = {
     name: "Service name",
     duration: "Duration in minutes",
     add: "Add a service",
+    addSlot: "Add slot",
+    refreshingList: "Refreshing the list…",
   },
 } as const;
 
@@ -260,6 +264,71 @@ describe.each(["fr", "en"] as const)("a busy action (%s)", (lang) => {
   });
 });
 
+describe.each(["fr", "en"] as const)("the refresh notice (%s)", (lang) => {
+  const text = TEXTS[lang];
+  const notice = () => screen.queryByText(text.refreshingList);
+
+  it("is shown until the delayed read has answered", async () => {
+    vi.mocked(createService).mockRejectedValue(busy(3));
+    await open(lang);
+    expect(notice()).toBeNull();
+    await addService(lang);
+    expect(notice()).toBeVisible();
+    expect(notice()!.closest("[role=status]")).not.toBeNull();
+    let answer: (slots: SlotDto[]) => void = () => {};
+    vi.mocked(listSlots).mockReturnValueOnce(
+      new Promise((resolve) => (answer = resolve)),
+    );
+    await advance(3_000);
+    expectReads(2);
+    // The lists on screen are still the old ones.
+    expect(notice()).toBeVisible();
+    await act(async () => answer([]));
+    expect(notice()).toBeNull();
+  });
+
+  it("goes away when the delayed read fails", async () => {
+    vi.mocked(createService).mockRejectedValue(busy());
+    await open(lang);
+    await addService(lang);
+    expect(notice()).toBeVisible();
+    vi.mocked(listSlots).mockRejectedValue(busy());
+    await advance(2_000);
+    expect(screen.getByText(BUSY_TEXTS[lang])).toBeVisible();
+    expect(notice()).toBeNull();
+  });
+
+  it("is also shown in an open drawer on a phone", async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    try {
+      vi.mocked(createService).mockRejectedValue(busy());
+      await open(lang);
+      await addService(lang);
+      await act(async () => visit("/dashboard"));
+      await click(text.addSlot);
+      const drawer = within(screen.getByRole("dialog"));
+      const inside = drawer.getByText(text.refreshingList);
+      expect(inside).toBeVisible();
+      expect(inside.closest("[role=status]")).not.toBeNull();
+      await advance(2_000);
+      expectReads(2);
+      expect(drawer.queryByText(text.refreshingList)).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+it("does not show the refresh notice for a plain refresh by hand", async () => {
+  await open();
+  vi.mocked(listSlots).mockReturnValueOnce(new Promise(() => {}));
+  await click("Actualiser");
+  expect(screen.getByRole("button", { name: "Actualisation…" })).toBeVisible();
+  expect(screen.queryByText(TEXTS.fr.refreshingList)).toBeNull();
+});
+
 describe("a busy action", () => {
   beforeEach(() => {
     vi.mocked(createService).mockRejectedValue(busy());
@@ -277,6 +346,41 @@ describe("a busy action", () => {
     expectReads(2);
     await advance(60_000);
     expectReads(2);
+  });
+
+  it("does not wait less when a later failure asks for a shorter delay", async () => {
+    vi.mocked(createService)
+      .mockRejectedValueOnce(busy(10))
+      .mockRejectedValueOnce(busy(2));
+    await open();
+    await addService();
+    await advance(1_000);
+    await addService();
+    expect(createService).toHaveBeenCalledTimes(2);
+    // 9,999 ms after the first failure.
+    await advance(8_999);
+    expectReads(1);
+    await advance(60_000);
+    expectReads(2);
+  });
+
+  it("keeps a subscription alert that arrived during the wait", async () => {
+    const alert = () => screen.queryByText(/^Un abonnement actif est requis/);
+    await open();
+    await addService();
+    vi.mocked(createService).mockRejectedValue(
+      new ApiError(402, "SUBSCRIPTION_REQUIRED", "No"),
+    );
+    await advance(500);
+    await addService();
+    expect(alert()).toBeVisible();
+    await advance(1_500);
+    expectReads(2);
+    expect(alert()).toBeVisible();
+    // Refreshing by hand still clears it.
+    await click("Actualiser");
+    expectReads(3);
+    expect(alert()).toBeNull();
   });
 
   it("is followed by no other read when refreshing by hand", async () => {

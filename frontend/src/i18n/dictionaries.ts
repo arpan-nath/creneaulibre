@@ -339,6 +339,7 @@ const fr = {
     loggingOut: "Déconnexion en cours…",
     refresh: "Actualiser",
     refreshing: "Actualisation…",
+    listRefreshing: "Actualisation de la liste…",
     refreshFailed:
       "L'actualisation a échoué. Les listes affichées ne sont peut-être plus à jour.",
     loadFailed:
@@ -604,6 +605,8 @@ const fr = {
     previewLoading: "Recherche des personnes à prévenir…",
     previewFailed:
       "Impossible de savoir qui sera prévenu. Vous pouvez réessayer, ou annuler le rendez-vous sans cet aperçu.",
+    previewBusy:
+      "Service momentanément occupé. Seul l'aperçu est indisponible : vous pouvez réessayer, ou annuler le rendez-vous sans cet aperçu.",
     previewOne: "1 personne sera prévenue dès l'annulation.",
     previewMany: "{count} personnes seront prévenues dès l'annulation.",
     previewFirst: "La première qui accepte obtient la place.",
@@ -1384,6 +1387,7 @@ const en: Dictionary = {
     loggingOut: "Signing out…",
     refresh: "Refresh",
     refreshing: "Refreshing…",
+    listRefreshing: "Refreshing the list…",
     refreshFailed: "Refresh failed. The lists shown may be out of date.",
     loadFailed:
       "Could not load the dashboard. Check your connection and try again.",
@@ -1643,6 +1647,8 @@ const en: Dictionary = {
     previewLoading: "Looking for people to notify…",
     previewFailed:
       "Could not find out who will be notified. You can try again, or cancel the appointment without this preview.",
+    previewBusy:
+      "The service is busy right now. Only the preview is unavailable: you can try again, or cancel the appointment without this preview.",
     previewOne: "1 person will be notified as soon as you cancel.",
     previewMany: "{count} people will be notified as soon as you cancel.",
     previewFirst: "The first to accept gets the spot.",

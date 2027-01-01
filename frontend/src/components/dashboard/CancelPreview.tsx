@@ -51,8 +51,7 @@ export function CancelPreview({
    */
   const toMessage = useEffectEvent((cause: unknown): MessageKey => {
     if (isAuthError(cause)) return onError(cause);
-    // The plain message: this is a read, so there is nothing to check.
-    if (isServiceBusy(cause)) return "errorBusy";
+    if (isServiceBusy(cause)) return "previewBusy";
     return isRateLimited(cause) ? "errorRateLimited" : "previewFailed";
   });
 

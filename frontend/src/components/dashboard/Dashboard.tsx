@@ -30,6 +30,7 @@ import { PageHeader } from "./DashboardNav";
 import { GettingStarted } from "./GettingStarted";
 import { RoiBanner } from "./KpiCards";
 import { useDashboardView } from "./navigation";
+import { RefreshNotice } from "./RefreshNotice";
 import { CounterPoster, PublicWaitlistLink } from "./PublicWaitlistLink";
 import { ServicesPanel } from "./ServicesPanel";
 import {
@@ -103,6 +104,8 @@ function ClinicDashboard({
   const [status, setStatus] = useState<"loading" | "idle" | "failed">(
     "loading",
   );
+  /** The read under way follows a SERVICE_BUSY: the lists may be outdated. */
+  const [readOutdated, setReadOutdated] = useState(false);
   /** Specific cause of the last read failure, if known. */
   const [loadError, setLoadError] = useState<MessageKey | null>(null);
   /** The last read got a 401 or 403: no polling until one succeeds. */
@@ -163,10 +166,12 @@ function ClinicDashboard({
         if (signal.aborted) return;
         setData(next);
         setAccessDenied(false);
+        setReadOutdated(false);
         setStatus("idle");
       },
       (error: unknown) => {
         if (signal.aborted) return;
+        setReadOutdated(false);
         if (isAccessDenied(error)) setAccessDenied(true);
         if (isAuthError(error)) expireSession(epoch);
         else {
@@ -245,15 +250,19 @@ function ClinicDashboard({
   /** Reads everything now, instead of any delayed read. */
   function startRefresh(retryIfBusy: boolean) {
     cancelRefresh();
+    if (refreshPending) setReadOutdated(true);
     setStatus("loading");
-    setPaymentRequired(false);
     reloadOffers();
     reloadResults();
     load(retryIfBusy);
     void refreshSession();
   }
 
-  const refresh = () => startRefresh(true);
+  function refresh() {
+    // Not in a delayed read: a 402 may have arrived while waiting for it.
+    setPaymentRequired(false);
+    startRefresh(true);
+  }
 
   function handleError(error: unknown): MessageKey {
     if (isAuthError(error)) expireSession(epoch);
@@ -284,6 +293,9 @@ function ClinicDashboard({
   }
 
   const loading = status === "loading";
+  /** Until the delayed read has answered, not only until it starts. */
+  const listRefreshing =
+    data !== null && (refreshPending || (loading && readOutdated));
   const shared = { session, onError: handleError };
 
   return (
@@ -306,6 +318,7 @@ function ClinicDashboard({
         <SubscriptionAlert session={session} paymentRequired={paymentRequired} />
 
         <div hidden={view === "qr"}>
+          <RefreshNotice active={listRefreshing} />
           {!data && loading && view !== "schedule" && (
             <LoadingCard label={d.loading} />
           )}
@@ -351,6 +364,7 @@ function ClinicDashboard({
                 slots={data.slots}
                 offersVersion={offersVersion}
                 pollingPaused={refreshPending}
+                refreshing={listRefreshing}
                 onSaved={(slot) => {
                   save("slots", (items) => upsert(items, slot));
                   // A cancellation went through: the subscription is valid.

@@ -9,6 +9,12 @@ export const BUSY_TEXTS = {
   en: "The service is busy right now. Please try again in a few seconds.",
 } as const;
 
+/** When only the preview of a cancellation could not be read. */
+export const BUSY_PREVIEW_TEXTS = {
+  fr: "Service momentanément occupé. Seul l'aperçu est indisponible : vous pouvez réessayer, ou annuler le rendez-vous sans cet aperçu.",
+  en: "The service is busy right now. Only the preview is unavailable: you can try again, or cancel the appointment without this preview.",
+} as const;
+
 /** After a dashboard action, which may have been processed. */
 export const BUSY_ACTION_TEXTS = {
   fr: {

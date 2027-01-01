@@ -11,6 +11,7 @@ import {
 } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { secondaryButton, sectionTitle } from "../styles";
+import { RefreshNotice } from "./RefreshNotice";
 
 /** The `lg` breakpoint, from which the sidebar replaces the bottom bar. */
 const DESKTOP = "(min-width: 64rem)";
@@ -42,6 +43,8 @@ interface ContextPanelProps {
   focusKey: string | null;
   /** An action is running: its result must be seen before closing. */
   busy?: boolean;
+  /** The lists are about to be replaced. */
+  refreshing: boolean;
   /** Must give the focus back. */
   onClose: () => void;
   children: ReactNode;
@@ -57,6 +60,7 @@ export function ContextPanel({
   shown,
   focusKey,
   busy = false,
+  refreshing,
   onClose,
   children,
 }: ContextPanelProps) {
@@ -197,6 +201,8 @@ export function ContextPanel({
             {t.dashboard.panelClose}
           </button>
         </div>
+        {/* A drawer hides the notice of the page. */}
+        {modal && <RefreshNotice active={refreshing} />}
         {children}
       </div>
     </div>
