@@ -23,7 +23,10 @@ public record InboundOptOut(long id, Type type, String contactKey, Long clinicId
         CARRIER_21610(ContactChannel.SMS, OptOutSource.TWILIO_21610),
         /** Link of an email. */
         UNSUBSCRIBE(ContactChannel.EMAIL, OptOutSource.PUBLIC_UNSUBSCRIBE),
-        /** A type that this version does not know. Only read: the row is kept for inspection and blocks its contact. */
+        /**
+         * A type that this version does not know. Only read: the row is kept for inspection and blocks its contact, in its
+         * clinic for an email, in all of them for a phone or without a clinic.
+         */
         UNKNOWN(ContactChannel.SMS, null);
 
         /** Without the value in an exception: it could be anything, even personal data. */
@@ -51,6 +54,11 @@ public record InboundOptOut(long id, Type type, String contactKey, Long clinicId
         OptOutSource source() {
             return source;
         }
+    }
+
+    /** From the contact, since an unknown type does not tell. Only an email can be missing. */
+    public boolean isAboutEmail() {
+        return contactKey == null || contactKey.contains("@");
     }
 
     /** Without the contact: it could end in a log or in the message of an exception. */

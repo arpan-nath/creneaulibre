@@ -1,17 +1,22 @@
 package com.creneaulibre.backend.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.json.JsonCompareMode;
@@ -115,6 +120,27 @@ class PublicUnsubscribeApiTest extends ApiTestSupport {
                 String.class)).isEqualTo("2027-01-01 00:00:00");
     }
 
+    /**
+     * The mail software calls the one-click link from its servers, without any Origin: it works whatever the allowed
+     * origins. The page of the frontend, from an origin that is not allowed, records nothing. The rollback of V9 closes
+     * them all for a while (docs/DEPLOYMENT.md, section 7).
+     */
+    @Test
+    void theOneClickLinkDoesNotDependOnTheAllowedOriginsButThePageDoes() throws Exception {
+        String path = path(tokenOf("clinique-rosemont"));
+
+        mockMvc.perform(get(path).header(HttpHeaders.ORIGIN, "https://not-allowed.example"))
+                .andExpect(error(403, "CORS_REJECTED"));
+        mockMvc.perform(post(path).header(HttpHeaders.ORIGIN, "https://not-allowed.example"))
+                .andExpect(error(403, "CORS_REJECTED"));
+        assertThat(pendingUnsubscriptions()).isZero();
+
+        assertAnswer(mockMvc.perform(post(path).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .content("List-Unsubscribe=One-Click")), true);
+        applyOptOuts();
+        assertThat(unsubscribed()).containsExactly("Marie");
+    }
+
     @Test
     void anEntryWithoutAnEmailOnlyUnsubscribesItself() throws Exception {
         add(rosemont, "Luc", "null", "SMS");
@@ -175,6 +201,99 @@ class PublicUnsubscribeApiTest extends ApiTestSupport {
                 + "WHERE patient_name = 'Marie' AND clinic_id = ?", String.class, laurier.clinicId())))
                 .andExpect(content().json("{\"clinicName\": \"Clinique Laurier\", \"emailUnsubscribed\": false}",
                         JsonCompareMode.STRICT));
+    }
+
+    /**
+     * The unsubscription waits behind a request that this version does not understand: it is recorded, but the page must
+     * not say that it is done. Before it, the page still offers to unsubscribe.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void anUnsubscriptionBehindAnUnknownRequestIsRecordedButNotShownAsDone(boolean withClinic, CapturedOutput output)
+            throws Exception {
+        String path = path(tokenOfMarie());
+        receiveUnknown("marie@example.com", withClinic ? rosemont.clinicId() : null, null);
+
+        assertAnswer(getAs(null, path), false);
+        assertBusy(postAs(null, path, null));
+        assertThat(pendingUnsubscriptions()).isEqualTo(1);
+        assertBusy(getAs(null, path));
+        applyOptOuts();
+        assertBusy(getAs(null, path));
+
+        assertThat(unsubscribed()).isEmpty();
+        assertThat(pendingUnsubscriptions()).isEqualTo(1);
+        assertThat(output).contains("OPT_OUT_NOT_APPLIED")
+                .doesNotContain("UNSUBSCRIBE_NOT_RECORDED").doesNotContainIgnoringCase("marie@example.com");
+
+        // Once an administrator has corrected it (docs/DEPLOYMENT.md, section 7).
+        jdbc.update("UPDATE inbound_opt_outs SET type = 'UNSUBSCRIBE', clinic_id = ?, claimed_until = NULL "
+                + "WHERE type = 'MYSTERY'", rosemont.clinicId());
+        assertAnswer(getAs(null, path), true);
+        applyOptOuts();
+        assertThat(unsubscribed()).containsExactly("Marie");
+        assertAnswer(getAs(null, path), true);
+    }
+
+    @Test
+    void anUnknownRequestInAnotherClinicChangesNothing() throws Exception {
+        String path = path(tokenOfMarie());
+        receiveUnknown("marie@example.com", laurier.clinicId(), null);
+
+        assertAnswer(getAs(null, path), false);
+        assertAnswer(postAs(null, path, null), true);
+        assertAnswer(getAs(null, path), true);
+        applyOptOuts();
+
+        assertThat(jdbc.queryForList("SELECT clinic_id FROM waitlist_entries WHERE email_unsubscribed_at IS NOT NULL",
+                Long.class)).containsExactly(rosemont.clinicId());
+    }
+
+    /** What came before the unknown request does not wait for it, and what is applied stays so. */
+    @Test
+    void anUnsubscriptionBeforeAnUnknownRequestIsDone() throws Exception {
+        String path = path(tokenOfMarie());
+        postAs(null, path, null).andExpect(status().isOk());
+        receiveUnknown("marie@example.com", rosemont.clinicId(), null);
+
+        assertAnswer(getAs(null, path), true);
+        assertAnswer(postAs(null, path, null), true);
+        applyOptOuts();
+
+        assertThat(unsubscribed()).containsExactly("Marie");
+        assertAnswer(getAs(null, path), true);
+        assertAnswer(postAs(null, path, null), true);
+    }
+
+    /** Without an email, the requests of an entry do not wait for each other. */
+    @Test
+    void anUnknownRequestOfAnEntryWithoutAnEmailIsNotAnUnsubscription() throws Exception {
+        add(rosemont, "Luc", "null", "SMS");
+        var luc = jdbc.queryForMap("SELECT id, unsubscribe_token FROM waitlist_entries WHERE patient_name = 'Luc'");
+        String path = path((String) luc.get("unsubscribe_token"));
+        receiveUnknown(null, rosemont.clinicId(), (Long) luc.get("id"));
+
+        assertAnswer(getAs(null, path), false);
+        assertAnswer(postAs(null, path, null), true);
+        assertAnswer(getAs(null, path), true);
+        applyOptOuts();
+
+        assertThat(unsubscribed()).containsExactly("Luc");
+    }
+
+    private void receiveUnknown(String email, Long clinicId, Long entryId) {
+        jdbc.update("INSERT INTO inbound_opt_outs (type, contact_key, clinic_id, entry_id, received_at) "
+                + "SELECT 'MYSTERY', ?, ?, ?, COALESCE(MAX(received_at), '2026-01-01 00:00:00') FROM inbound_opt_outs",
+                email, clinicId, entryId);
+    }
+
+    private int pendingUnsubscriptions() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM inbound_opt_outs WHERE type = 'UNSUBSCRIBE' "
+                + "AND processed_at IS NULL", Integer.class);
+    }
+
+    private static void assertBusy(ResultActions result) throws Exception {
+        result.andExpect(error(503, "SERVICE_BUSY")).andExpect(header().string("Retry-After", "2"));
     }
 
     private List<String> unsubscribed() {

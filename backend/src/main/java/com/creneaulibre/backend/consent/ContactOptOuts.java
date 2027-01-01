@@ -391,7 +391,10 @@ public class ContactOptOuts {
         }
         // The entry of the link as well, even if its email is not valid.
         Set<Long> ids = idsOfEmail(request.clinicId(), request.contactKey());
-        ids.add(request.entryId());
+        // None if an administrator corrected a row of an unknown type: see docs/DEPLOYMENT.md.
+        if (request.entryId() != null) {
+            ids.add(request.entryId());
+        }
         return ids;
     }
 
