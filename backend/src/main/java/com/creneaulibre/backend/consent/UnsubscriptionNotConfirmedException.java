@@ -1,14 +1,14 @@
 package com.creneaulibre.backend.consent;
 
 /**
- * An unsubscription is recorded, and blocks the emails, but waits behind a request that this version does not understand
- * ({@link InboundOptOuts.PendingUnsubscription#BLOCKED}). Answered as 503 SERVICE_BUSY: the page of the link shows an error
- * for it, whereas it shows any success as done.
+ * An unsubscription is recorded, but waits ({@link InboundOptOuts.PendingUnsubscription#BLOCKED}), and nothing proves that
+ * the emails are refused meanwhile ({@link ContactOptOuts#pendingStatus}). Never expected, unless the row was handled in
+ * between. Answered as 503 SERVICE_BUSY: the patient must not be promised that no email will come.
  */
 public class UnsubscriptionNotConfirmedException extends RuntimeException {
 
     public UnsubscriptionNotConfirmedException() {
         // Nothing about the contact.
-        super("The unsubscription is recorded, but cannot be applied yet");
+        super("The unsubscription waits, but the emails are not refused");
     }
 }

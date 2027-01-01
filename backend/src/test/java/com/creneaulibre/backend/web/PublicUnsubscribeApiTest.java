@@ -215,11 +215,11 @@ class PublicUnsubscribeApiTest extends ApiTestSupport {
         receiveUnknown("marie@example.com", withClinic ? rosemont.clinicId() : null, null);
 
         assertAnswer(getAs(null, path), false);
-        assertBusy(postAs(null, path, null));
+        assertRecorded(postAs(null, path, null));
         assertThat(pendingUnsubscriptions()).isEqualTo(1);
-        assertBusy(getAs(null, path));
+        assertRecorded(getAs(null, path));
         applyOptOuts();
-        assertBusy(getAs(null, path));
+        assertRecorded(getAs(null, path));
 
         assertThat(unsubscribed()).isEmpty();
         assertThat(pendingUnsubscriptions()).isEqualTo(1);
@@ -292,8 +292,9 @@ class PublicUnsubscribeApiTest extends ApiTestSupport {
                 + "AND processed_at IS NULL", Integer.class);
     }
 
-    private static void assertBusy(ResultActions result) throws Exception {
-        result.andExpect(error(503, "SERVICE_BUSY")).andExpect(header().string("Retry-After", "2"));
+    /** Neither done nor busy: see UnsubscribeRecordedApiTest. */
+    private static void assertRecorded(ResultActions result) throws Exception {
+        result.andExpect(error(202, "UNSUBSCRIBE_RECORDED_PENDING")).andExpect(header().doesNotExist("Retry-After"));
     }
 
     private List<String> unsubscribed() {

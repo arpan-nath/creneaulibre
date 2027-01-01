@@ -1,11 +1,16 @@
 package com.creneaulibre.backend.service;
 
+import com.creneaulibre.backend.consent.ContactOptOuts;
 import com.creneaulibre.backend.consent.InboundOptOuts;
 import com.creneaulibre.backend.consent.InboundOptOuts.PendingUnsubscription;
 import com.creneaulibre.backend.consent.OptOutDeadline;
 import com.creneaulibre.backend.consent.OptOutNotRecordedException;
 import com.creneaulibre.backend.consent.UnsubscriptionNotConfirmedException;
+import com.creneaulibre.backend.domain.ChannelConsentStatus;
+import com.creneaulibre.backend.domain.ContactChannel;
 import com.creneaulibre.backend.domain.WaitlistEntry;
+import com.creneaulibre.backend.dto.UnsubscribeAnswer;
+import com.creneaulibre.backend.dto.UnsubscribeRecordedResponse;
 import com.creneaulibre.backend.dto.UnsubscribeResponse;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import com.creneaulibre.backend.notification.OpsAlertService;
@@ -22,26 +27,31 @@ public class PublicUnsubscribeService {
 
     private final WaitlistEntryRepository entries;
     private final InboundOptOuts optOuts;
+    private final ContactOptOuts contactOptOuts;
     private final OpsAlertService alerts;
 
-    public PublicUnsubscribeService(WaitlistEntryRepository entries, InboundOptOuts optOuts, OpsAlertService alerts) {
+    public PublicUnsubscribeService(WaitlistEntryRepository entries, InboundOptOuts optOuts,
+            ContactOptOuts contactOptOuts, OpsAlertService alerts) {
         this.entries = entries;
         this.optOuts = optOuts;
+        this.contactOptOuts = contactOptOuts;
         this.alerts = alerts;
     }
 
     /**
      * Changes nothing: mail software opens the links by itself.
      *
-     * @throws UnsubscriptionNotConfirmedException if the patient unsubscribed, but it cannot be applied yet
+     * @return {@link UnsubscribeRecordedResponse} only if the patient unsubscribed, but it cannot be applied yet. A request
+     *     that is in the way without any unsubscription is not one: false, so that the page offers to unsubscribe
+     * @throws UnsubscriptionNotConfirmedException if the emails are not refused meanwhile
      */
-    public UnsubscribeResponse get(String token) {
+    public UnsubscribeAnswer get(String token) {
         WaitlistEntry entry = find(token);
         // First the inbox, then the entry again: in the other order, an unsubscription applied in between would be missed.
         PendingUnsubscription pending = pendingOf(entry);
         boolean applied = find(token).getEmailUnsubscribedAt() != null;
         if (pending == PendingUnsubscription.BLOCKED && !applied) {
-            throw new UnsubscriptionNotConfirmedException();
+            return recorded(emailsRefused(entry));
         }
         return new UnsubscribeResponse(
                 entry.getClinic().getName(), applied || pending == PendingUnsubscription.RECEIVED);
@@ -54,19 +64,34 @@ public class PublicUnsubscribeService {
      * <p>A failure is reported like the one of a STOP: nothing proves that the mail software that calls the link by itself
      * tries again, and the patient could still receive emails.
      *
-     * @throws UnsubscriptionNotConfirmedException if it is recorded, but cannot be applied yet: the page shows any success
-     *     as done
+     * @return {@link UnsubscribeRecordedResponse} if it is recorded, but cannot be applied yet
+     * @throws UnsubscriptionNotConfirmedException if the emails are not refused meanwhile
      */
-    public UnsubscribeResponse unsubscribe(String token) {
+    public UnsubscribeAnswer unsubscribe(String token) {
         OptOutDeadline deadline = OptOutDeadline.start();
         WaitlistEntry entry = record(token, deadline);
         // Once it is committed, whatever happens here: a failure is not one of the recording, and has no alert of its own.
         // The request that is in the way has one (OPT_OUT_NOT_APPLIED).
         if (entry.getEmailUnsubscribedAt() == null
                 && optOuts.within(deadline, () -> pendingOf(entry)) == PendingUnsubscription.BLOCKED) {
-            throw new UnsubscriptionNotConfirmedException();
+            // A step of its own, rather than a second statement in the previous one: the deadline still holds.
+            return recorded(optOuts.within(deadline, () -> emailsRefused(entry)));
         }
         return new UnsubscribeResponse(entry.getClinic().getName(), true);
+    }
+
+    private static UnsubscribeAnswer recorded(boolean emailsRefused) {
+        if (!emailsRefused) {
+            throw new UnsubscriptionNotConfirmedException();
+        }
+        return UnsubscribeRecordedResponse.PENDING;
+    }
+
+    /** Asked to what the sendings ask, right before each email, rather than deduced from the state of the inbox. */
+    private boolean emailsRefused(WaitlistEntry entry) {
+        ChannelConsentStatus status = contactOptOuts.pendingStatus(
+                ContactChannel.EMAIL, entry.getClinic().getId(), entry.getPatientEmail());
+        return status == ChannelConsentStatus.OPTED_OUT || status == ChannelConsentStatus.UNAVAILABLE;
     }
 
     private PendingUnsubscription pendingOf(WaitlistEntry entry) {
