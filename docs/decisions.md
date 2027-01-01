@@ -32,8 +32,13 @@ Newest first. Each entry says what was decided and why. One entry per choice set
   - Every 5 seconds during the first 2 minutes, every 30 seconds until 10 minutes, then every 60 seconds until 30 minutes.
   - No read while the tab is hidden, nor while a delayed read of the dashboard is coming.
   - If something is still in progress after 30 minutes, the page says that the tracking is paused, with a button to start it again. If everything is final before that, it just stops.
-- **The restart rule**: the start of the window is kept across a new version and across failed reads, so a version change never extends the 30 minutes. A new version still reads at once: when the status of the slot changes, when the whole dashboard is read again, or when the offers received change (ids or statuses), as with a new wave. Offers that could not be read change nothing. Only the user, with « Actualiser » or « Réessayer » after the pause, starts a new window of 30 minutes. Before the pause, « Réessayer » reads at once, even during a `Retry-After` wait, and the window goes on.
-  - Until a read succeeds, the window starts at its first read, so failed reads always have an end.
+- **The restart rule** (product decision after the QA GO at 56806ae):
+  - The start of the window is kept across a new version and across failed reads. A new version still reads the deliveries at once, even while paused: when the status of the slot changes, when the whole dashboard is read again, or when the offers received change. Offers that could not be read change nothing.
+  - A new window of 30 minutes opens only in two cases: a successful read brings at least one notification id not seen before in this open panel (a new wave), or the user clicks « Actualiser » after the pause. The ids seen are kept in a ref. A version change without new ids, a failure, and « Réessayer » never open a new window.
+  - Why: an offer lasts 30 minutes, so the next wave often arrives after the window has closed. Without this, the view stayed on « 1 en attente » and « Suivi mis en pause », and never showed the failure of the first wave nor the new sends.
+  - At most 10 windows per open panel, the first one included. After that, a new wave no longer opens a window: the normal pause, with « Actualiser », stays.
+  - Until a read succeeds, the window starts at its first read, so failed reads always have an end. No automatic read (poll or retry) is scheduled after the end of the window, even during a Retry-After wait: the pause is said on time.
+  - Before the pause, « Réessayer » reads at once, even during a Retry-After wait, and the window goes on.
 - **A busy API** (`503 SERVICE_BUSY` or `429`) is read again once, after its `Retry-After`, or 30 seconds after a `429` without one. The reads of the dashboard and of the offers hold for the same delay after a `429`. An action is never repeated. A restart does not shorten that wait, unless the user asks for it.
 - Proof: `DeliveryStatus.test.tsx`.
 

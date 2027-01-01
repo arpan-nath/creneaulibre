@@ -193,7 +193,7 @@ function Deliveries(props: SlotDeliveriesOptions) {
       {error && !unavailable && !retrying && (
         <button
           type="button"
-          onClick={restart}
+          onClick={() => restart()}
           className={`${secondaryButton} w-full`}
         >
           {d.retry}
@@ -206,12 +206,12 @@ function Deliveries(props: SlotDeliveriesOptions) {
           </p>
         )}
       </div>
-      {/* After a failure, the button above already starts the tracking again. */}
+      {/* After a failure, the button above already reads again, without a new window. */}
       {expired && !error && (
         <button
           type="button"
           aria-describedby={pausedId}
-          onClick={restart}
+          onClick={() => restart(true)}
           className={`${secondaryButton} w-full`}
         >
           {d.refresh}

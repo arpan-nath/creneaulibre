@@ -124,9 +124,15 @@ export function SlotOffers({
       : "offersFailed";
   });
 
+  /** Last attempt, to tell a click on Réessayer from a version change. */
+  const lastAttemptRef = useRef(attempt);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const byUser = lastAttemptRef.current !== attempt;
+    lastAttemptRef.current = attempt;
+    const begin = () => {
     const order = ++startedRef.current;
     listSlotOffers(clinicId, slot.id, signal).then(
       (next) => {
@@ -151,8 +157,16 @@ export function SlotOffers({
         }));
       },
     );
-    return () => controller.abort();
-  }, [clinicId, slot.id, request]);
+    };
+    // A version change waits for a Retry-After still pending; the user does not.
+    const wait = byUser ? 0 : busyUntilRef.current - Date.now();
+    if (wait > 0) timer = setTimeout(begin, wait);
+    else begin();
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [clinicId, slot.id, request, attempt]);
 
   useOfferPolling(
     deniedRequest !== request &&
@@ -227,7 +241,8 @@ export function SlotOffers({
       <DeliveryStatus
         key={slot.id}
         slotId={slot.id}
-        // The deliveries of a new wave are tracked from its start.
+        // A new version reads the deliveries again, even while paused: a new
+        // wave is known by its new ids, and starts a new window.
         version={`${slot.status}-${version}-${result?.changes ?? 0}`}
         paused={paused}
         onError={onError}
