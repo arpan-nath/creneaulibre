@@ -481,6 +481,37 @@ describe("a busy action", () => {
     expect(alert()).toBeVisible();
   });
 
+  it("keeps the subscription alert hidden by a drawer when retrying in it", async () => {
+    const alert = () => screen.queryByText(/^Un abonnement actif est requis/);
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    try {
+      vi.mocked(createService)
+        .mockRejectedValueOnce(new ApiError(402, "SUBSCRIPTION_REQUIRED", "No"))
+        .mockRejectedValueOnce(new ApiError(500, null, "Oops"));
+      await open();
+      await addService();
+      vi.mocked(listSlots).mockRejectedValueOnce(new ApiError(500, null, "Oops"));
+      await addService();
+      expectReads(2);
+      await act(async () => visit("/dashboard"));
+      await click(TEXTS.fr.addSlot);
+      const drawer = within(screen.getByRole("dialog"));
+      expect(drawer.getByText(TEXTS.fr.refreshFailed)).toBeVisible();
+      expect(alert()).toBeVisible();
+
+      await act(async () =>
+        fireEvent.click(drawer.getByRole("button", { name: TEXTS.fr.retry })),
+      );
+      expectReads(3);
+      expect(drawer.queryByText(TEXTS.fr.refreshFailed)).toBeNull();
+      expect(alert()).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps a subscription alert that arrived during the wait", async () => {
     const alert = () => screen.queryByText(/^Un abonnement actif est requis/);
     await open();

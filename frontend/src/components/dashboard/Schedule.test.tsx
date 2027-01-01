@@ -577,9 +577,9 @@ describe("cancellation", () => {
 
   it.each([
     ["fr", 0, "Réessayer", "Annuler le rendez-vous quand même", /annuler le rendez-vous sans cet aperçu/],
-    ["en", 0, "Try again", "Cancel slot anyway", /cancel the appointment without this preview/],
-    ["en", 403, "Try again", "Cancel slot anyway", /cancel the appointment without this preview/],
-    ["en", 404, "Try again", "Cancel slot anyway", /cancel the appointment without this preview/],
+    ["en", 0, "Try again", "Cancel slot anyway", /cancel the slot without this preview/],
+    ["en", 403, "Try again", "Cancel slot anyway", /cancel the slot without this preview/],
+    ["en", 404, "Try again", "Cancel slot anyway", /cancel the slot without this preview/],
   ] as const)("can cancel without the preview (%s, %i)", async (lang, status, retry, anyway, text) => {
     let fail: (error: ApiError) => void = () => {};
     vi.mocked(getCancelPreview).mockReturnValueOnce(

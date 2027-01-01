@@ -267,16 +267,19 @@ function ClinicDashboard({
     startRefresh(true);
   }
 
-  /** Asked by the user: the only refresh that clears the subscription alert. */
+  /** From the page itself: the only refresh that clears the subscription alert. */
   function refresh() {
     setPaymentRequired(false);
     startRefresh(true);
   }
 
-  /** From a drawer, which hides the page's own button and its progress. */
+  /**
+   * From a drawer, which hides the page's own button and its progress. Keeps
+   * the subscription alert, hidden too: the user may not have seen it.
+   */
   function retryInDrawer() {
     setReadOutdated(true);
-    refresh();
+    startRefresh(true);
   }
 
   function handleError(error: unknown): MessageKey {

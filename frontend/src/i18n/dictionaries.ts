@@ -1646,7 +1646,7 @@ const en: Dictionary = {
     previewTitle: "Who will be notified",
     previewLoading: "Looking for people to notify…",
     previewFailed:
-      "Could not find out who will be notified. You can try again, or cancel the appointment without this preview.",
+      "Could not find out who will be notified. You can try again, or cancel the slot without this preview.",
     previewBusy:
       "The service is busy right now. Only the preview is unavailable: you can try again, or cancel the slot without this preview.",
     previewOne: "1 person will be notified as soon as you cancel.",

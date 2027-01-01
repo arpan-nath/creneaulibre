@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import PatientLayout from "@/app/(patient)/layout";
@@ -88,7 +88,8 @@ describe.each(["fr", "en"] as const)("unsubscribe page (%s)", (lang) => {
 
     await click(text.submit);
     expect(screen.getByRole("button", { name: text.submitting })).toBeDisabled();
-    post.resolve(UNSUBSCRIBED);
+    // Also runs the effect that moves the focus, which follows the render.
+    await act(async () => post.resolve(UNSUBSCRIBED));
     expect(await title(text.done)).toHaveFocus();
     expect(unsubscribeEmail).toHaveBeenCalledExactlyOnceWith(TOKEN);
     expect(screen.queryByRole("button", { name: text.submit })).toBeNull();
