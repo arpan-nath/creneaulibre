@@ -35,7 +35,7 @@ Database locks (`SlotRepository#findByIdForUpdate`, `PESSIMISTIC_WRITE`) plus a 
   - the lock that excludes them, and its order with the locks of the claims: `ContactLockTest`, `ContactSendLocksTest`;
   - at each retry: `NotificationRetryTest#nothingIsSentAgainOnceItIsNoLongerWanted`, `#anOptOutOnlyCancelsItsChannel`.
 - **STOP by SMS**, for all the clinics: `TwilioWebhookApiTest#anOptOutKeywordAppliesToTheNumberInAllTheClinics`, `#theOptOutTypeStopOptsOutWhateverTheText`, `#refusesAnUnsignedOrTamperedRequest`. Attributed to the clinic whose SMS the patient received: `ConsentNotificationGuardTest#aStopIsNotAttributedToAClinicWhoseSmsFailed`, `#aStopReceivedDuringTheCallIsAttributedToItsClinic`.
-- **A `STOP` is not lost when the database has no free connection**, or is reported (`STOP_NOT_RECORDED`): `StopUnderSaturationTest`, `OptOutRetryTest`.
+- **A `STOP` or an unsubscription is not lost when the database has no free connection**, or is reported (`STOP_NOT_RECORDED`, `UNSUBSCRIBE_NOT_RECORDED`), within 13 seconds in all: `StopUnderSaturationTest`, `OptOutRetryTest`, `OptOutDeadlineTest`, `OptOutWaitTest`.
 - **Unsubscribe link in emails**, for the clinic of the link: `PublicUnsubscribeApiTest#onlyUnsubscribesTheEmailFromTheClinicOfTheLink`, `#laterEntriesInheritTheUnsubscriptionInTheSameClinicOnly`, `#readingTheLinkChangesNothing`.
 - **Same contact, whatever the spelling**: `ContactNormalizerTest#normalizesPhonesToE164`, `#normalizesEmails`, `#rejectsInvalidEmails`, `#rejectsAnythingElse`.
 - **Consent texts**, identical in the backend and the frontend: `ConsentTextsSyncTest#theFrontendDisplaysTheTextsOfTheBackend`.

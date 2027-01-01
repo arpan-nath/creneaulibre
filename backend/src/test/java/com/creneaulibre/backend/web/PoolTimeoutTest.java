@@ -33,9 +33,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 /**
- * What the clients receive when no connection is free, with the connection-timeout of application.yml: an error after
- * about 3 seconds, before the 15 seconds after which the frontend gives up, and nothing was done. With a real server: the
- * routes that need a session fail in a filter, whose errors end in /error, which MockMvc does not do.
+ * What the clients receive when no connection is free, with the connection-timeout of application.yml: 503 SERVICE_BUSY
+ * after about 3 seconds, before the 15 seconds after which the frontend gives up, and nothing was done. With a real
+ * server: the routes that need a session fail in a filter, whose errors end in /error, which MockMvc does not do.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"spring.datasource.hikari.maximum-pool-size=4", "app.cors.allowed-origins=" + PoolTimeoutTest.ORIGIN})
@@ -104,6 +104,8 @@ class PoolTimeoutTest {
         takeAllTheConnections();
 
         failsFast("GET", slots, token);
+        // Another filter, which reads the account of the session by itself.
+        failsFast("GET", "/api/admin/stats", token);
         // Needs no connection: an overloaded instance is not restarted by its health check.
         assertThat(send("GET", "/api/health", null, "").statusCode()).isEqualTo(200);
     }
@@ -113,9 +115,10 @@ class PoolTimeoutTest {
         HttpResponse<String> response = send(method, path, token, "");
         Duration time = Duration.ofNanos(System.nanoTime() - start);
 
-        assertThat(response.statusCode()).isEqualTo(500);
-        assertThat(response.body()).isEqualTo("{\"code\":\"INTERNAL_ERROR\",\"message\":\"Erreur interne.\"}");
-        assertThat(response.headers().firstValue("Retry-After")).isEmpty();
+        assertThat(response.statusCode()).isEqualTo(503);
+        assertThat(response.body()).isEqualTo("{\"code\":\"SERVICE_BUSY\",\"message\":\"Service momentanément occupé, "
+                + "réessayez dans quelques secondes.\"}");
+        assertThat(response.headers().allValues("Retry-After")).containsExactly("2");
         // Without it, the browser would hide the answer from the frontend.
         assertThat(response.headers().firstValue("Access-Control-Allow-Origin")).contains(ORIGIN);
         assertThat(time).isBetween(Duration.ofMillis(2_900), Duration.ofSeconds(6));

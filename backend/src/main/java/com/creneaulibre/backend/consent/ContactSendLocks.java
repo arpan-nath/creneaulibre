@@ -74,4 +74,24 @@ class ContactSendLocks {
             }
         }
     }
+
+    /**
+     * Same as {@link #acquire}, without waiting: if another transaction has one of them, the caller must end its own and
+     * try again later, rather than keep a connection meanwhile.
+     *
+     * @return false if they are not all held
+     */
+    boolean tryAcquire(Collection<Integer> stripes) {
+        for (Integer stripe : new TreeSet<>(stripes)) {
+            if (jdbc.queryForList("SELECT stripe FROM contact_send_locks WHERE stripe = ? FOR UPDATE SKIP LOCKED",
+                    Integer.class, stripe).isEmpty()) {
+                if (jdbc.queryForList("SELECT stripe FROM contact_send_locks WHERE stripe = ?",
+                        Integer.class, stripe).isEmpty()) {
+                    throw new IllegalStateException("No lock for this contact");
+                }
+                return false;
+            }
+        }
+        return true;
+    }
 }

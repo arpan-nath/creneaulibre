@@ -34,6 +34,9 @@ public class OpsAlertService {
 
     private static final Logger log = LoggerFactory.getLogger(OpsAlertService.class);
 
+    /** In the logs and in the alert: the unsubscribe link of an email was used in vain. */
+    public static final String UNSUBSCRIBE_NOT_RECORDED = "UNSUBSCRIBE_NOT_RECORDED";
+
     private record Email(String from, List<String> to, String subject, String text) {
     }
 
@@ -69,8 +72,8 @@ public class OpsAlertService {
                 builder, notifications.connectTimeout(), notifications.readTimeout()) : null;
     }
 
-    /** Only counts: called by the threads that send the messages. */
-    synchronized void recordFailure(Channel channel, String errorCode) {
+    /** Only counts: called by the threads that send the messages, and by the requests of the patients. */
+    public synchronized void recordFailure(Channel channel, String errorCode) {
         if (active) {
             failures.values().forEach(counts -> counts.merge(channel + " " + errorCode, 1, Integer::sum));
         }
@@ -131,6 +134,11 @@ public class OpsAlertService {
             text.append("\nSTOP_NOT_RECORDED is not a message, but a STOP reply that could not be recorded: this patient "
                     + "can still receive SMS messages. Search the logs for STOP_NOT_RECORDED, then the messages received "
                     + "at that time in the Twilio console.\n");
+        }
+        if (reported.keySet().stream().anyMatch(error -> error.endsWith(" " + UNSUBSCRIBE_NOT_RECORDED))) {
+            text.append("\nUNSUBSCRIBE_NOT_RECORDED is not a message, but an unsubscription that could not be recorded: "
+                    + "this patient can still receive emails, unless they tried again. Search the logs for "
+                    + "UNSUBSCRIBE_NOT_RECORDED to know when.\n");
         }
         return text.append("\nDetails: search the logs of the backend for NOTIFICATION_DELIVERY_FAILED.\n"
                         + "The codes that end in AMBIGUOUS are messages that may have been delivered.\n"

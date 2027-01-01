@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.consent;
 
+import com.creneaulibre.backend.config.ConnectionFailures;
 import com.creneaulibre.backend.config.WrappedErrors;
 import com.creneaulibre.backend.domain.AuditAction;
 import com.creneaulibre.backend.domain.AuditEntityType;
@@ -13,9 +14,6 @@ import com.creneaulibre.backend.repository.WaitlistEntryRepository.IdentifiedCon
 import com.creneaulibre.backend.repository.WaitlistEntryRepository.SmsOptOut;
 import com.creneaulibre.backend.service.AuditService;
 import java.sql.PreparedStatement;
-import java.sql.SQLNonTransientConnectionException;
-import java.sql.SQLRecoverableException;
-import java.sql.SQLTransientConnectionException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -27,6 +25,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Supplier;
@@ -35,15 +34,15 @@ import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.ConcurrencyFailureException;
-import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.TransactionTimedOutException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -65,15 +64,11 @@ public class ContactOptOuts {
 
     private static final int MAX_ATTEMPTS = 5;
 
-    /**
-     * How long an opt-out that gets no connection may be tried again. The last attempt starts before the end of it, and
-     * waits for a connection once (spring.datasource.hikari.connection-timeout), and again if it has to start over after a
-     * conflict: 8 + 3 seconds, or 8 + 2 x 3, below the 15 seconds of Twilio and of the frontend. ApplicationSettingsTest
-     * checks the latter.
-     */
-    public static final Duration CONNECTION_RETRY_WINDOW = Duration.ofSeconds(8);
-
     private static final Duration CONNECTION_RETRY_PAUSE = Duration.ofMillis(250);
+
+    /** Between two looks at the lock of the contact, without any connection, then at an entry. */
+    private static final Duration CONTACT_LOCK_PAUSE = Duration.ofMillis(100);
+    private static final Duration ENTRY_LOCK_PAUSE = Duration.ofMillis(25);
 
     /** sent_at of an SMS that was not handed to the provider yet: after any STOP, which therefore cannot answer it. */
     private static final LocalDateTime NOT_SENT = LocalDateTime.of(9999, 1, 1, 0, 0);
@@ -317,10 +312,14 @@ public class ContactOptOuts {
      * @param senderEntryId the entry whose SMS received the error 21610; null for a reply of the patient
      */
     public int optOutSms(String phone, OptOutSource source, Long senderEntryId) {
+        return optOutSms(phone, source, senderEntryId, OptOutDeadline.start());
+    }
+
+    int optOutSms(String phone, OptOutSource source, Long senderEntryId, OptOutDeadline deadline) {
         Instant now = clock.instant();
         AuditAction action = source == OptOutSource.TWILIO_21610
                 ? AuditAction.WAITLIST_SMS_CARRIER_OPT_OUT_21610 : AuditAction.WAITLIST_SMS_OPTED_OUT;
-        return changeEntries(ContactChannel.SMS, () -> idsOfPhone(phone), null, phone, locked -> {
+        return changeEntries(ContactChannel.SMS, () -> idsOfPhone(phone), null, phone, deadline, locked -> {
             List<WaitlistEntry> known = locked.stream().filter(e -> e.getSmsOptedOutAt() != null).toList();
             Set<Long> attributed = new HashSet<>();
             if (!known.isEmpty()) {
@@ -366,7 +365,7 @@ public class ContactOptOuts {
      * @return the number of entries that were opted out
      */
     public int optInSms(String phone, OptOutSource source) {
-        return changeEntries(ContactChannel.SMS, () -> idsOfPhone(phone), null, phone, locked -> {
+        return changeEntries(ContactChannel.SMS, () -> idsOfPhone(phone), null, phone, OptOutDeadline.start(), locked -> {
             int changed = 0;
             for (WaitlistEntry entry : locked) {
                 boolean hidden = entry.isSmsOptOutHidden();
@@ -392,27 +391,57 @@ public class ContactOptOuts {
      * Changes the entries of a contact, once the message being sent to it is over, in a transaction committed on return.
      * The entries are locked like the claims and the cancellations do, so that none of them is overwritten.
      *
-     * <p>Tried again if the database gives up, or has no connection to give: Twilio does not repeat its requests, and the
-     * opt-out would be lost.
+     * <p>Tried again until the deadline if the database gives up, or has no connection to give: Twilio does not repeat its
+     * requests, and the opt-out would be lost. While a message to the contact is being sent, each attempt ends at once: the
+     * opt-outs that wait for a slow provider hold no connection, and leave the pool to the rest of the application.
      *
      * @param ids of the entries; read again under the lock, which may have been long to get
      * @param contact may be invalid: no message can then be sent to it, and there is nothing to wait for
      */
     private int changeEntries(ContactChannel channel, Supplier<Set<Long>> ids, Long clinicId, String contact,
-            ToIntFunction<List<WaitlistEntry>> change) {
+            OptOutDeadline deadline, ToIntFunction<List<WaitlistEntry>> change) {
         String normalized = ContactNormalizer.normalize(channel, contact);
         List<Integer> stripes = normalized == null
                 ? List.of() : List.of(ContactSendLocks.stripeOf(channel, clinicId, normalized));
-        return retriedWithoutConnection(() -> retriedOnConflict(() -> newTransaction.execute(status -> {
+        return retried(deadline, () -> transactionUntil(deadline).execute(status -> {
             if (ids.get().isEmpty()) {
                 // A stranger waits for nobody, and makes nobody wait.
-                return 0;
+                return Optional.of(0);
             }
             // Always before the entries: see ContactSendLocks.
-            locks.acquire(stripes);
+            if (!locks.tryAcquire(stripes)) {
+                return Optional.empty();
+            }
             Set<Long> current = ids.get();
-            return current.isEmpty() ? 0 : change.applyAsInt(entries.findAllByIdForUpdate(current));
-        })));
+            lockEntries(current, deadline);
+            return Optional.of(current.isEmpty() ? 0 : change.applyAsInt(entries.findAllByIdForUpdate(current)));
+        }));
+    }
+
+    /** The database cancels the statements that are still running at the deadline. */
+    private TransactionTemplate transactionUntil(OptOutDeadline deadline) {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager, newTransaction);
+        transaction.setTimeout(deadline.statementSeconds());
+        return transaction;
+    }
+
+    /**
+     * By increasing id, like everybody, and until the end of the transaction. Each one is asked for again rather than waited
+     * for: a session would wait as long as innodb_lock_wait_timeout allows. The claims only hold them for a moment.
+     */
+    private void lockEntries(Set<Long> ids, OptOutDeadline deadline) {
+        for (Long id : new TreeSet<>(ids)) {
+            while (jdbc.queryForList("SELECT id FROM waitlist_entries WHERE id = ? FOR UPDATE SKIP LOCKED", Long.class, id)
+                    .isEmpty()) {
+                if (jdbc.queryForList("SELECT id FROM waitlist_entries WHERE id = ?", Long.class, id).isEmpty()) {
+                    // Deleted meanwhile.
+                    break;
+                }
+                if (deadline.isOver() || !paused(ENTRY_LOCK_PAUSE)) {
+                    throw new OptOutTimeoutException();
+                }
+            }
+        }
     }
 
     private static <T> T retriedOnConflict(Supplier<T> work) {
@@ -427,53 +456,77 @@ public class ContactOptOuts {
         }
     }
 
-    /** All the opt-outs can be repeated without changing anything more: the connection may have been lost at the commit. */
-    private static <T> T retriedWithoutConnection(Supplier<T> work) {
-        long start = System.nanoTime();
+    /**
+     * For what an opt-out reads before it starts, such as the entry of an unsubscribe link: tried again under the same
+     * conditions, and the same deadline.
+     */
+    public <T> T retriedWithoutConnection(OptOutDeadline deadline, Supplier<T> read) {
+        return retried(deadline, () -> Optional.of(read.get()));
+    }
+
+    /**
+     * All the opt-outs can be repeated without changing anything more: the connection may have been lost at the commit.
+     *
+     * @param work empty if the contact is busy: to be tried again later
+     */
+    private static <T> T retried(OptOutDeadline deadline, Supplier<Optional<T>> work) {
+        int conflicts = 0;
         while (true) {
+            RuntimeException failure;
+            Duration pause;
             try {
-                return work.get();
+                Optional<T> result = work.get();
+                if (result.isPresent()) {
+                    return result.get();
+                }
+                failure = new OptOutTimeoutException();
+                pause = CONTACT_LOCK_PAUSE;
+            } catch (TransactionTimedOutException | QueryTimeoutException e) {
+                WrappedErrors.throwIfError(e);
+                // See transactionUntil. Rolled back: the locks of somebody else were too long to come.
+                failure = new OptOutTimeoutException();
+                pause = CONTACT_LOCK_PAUSE;
             } catch (RuntimeException e) {
                 WrappedErrors.throwIfError(e);
-                long nextAttempt = System.nanoTime() - start + CONNECTION_RETRY_PAUSE.toNanos();
-                if (!isConnectionFailure(e) || nextAttempt > CONNECTION_RETRY_WINDOW.toNanos()) {
+                if (e instanceof ConcurrencyFailureException && ++conflicts < MAX_ATTEMPTS) {
+                    pause = Duration.ZERO;
+                } else if (ConnectionFailures.isConnectionFailure(e)) {
+                    pause = CONNECTION_RETRY_PAUSE;
+                } else {
                     throw e;
                 }
-                try {
-                    Thread.sleep(CONNECTION_RETRY_PAUSE);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    throw e;
-                }
+                failure = e;
+            }
+            if (!deadline.allowsAnAttemptAfter(pause) || !paused(pause)) {
+                throw failure;
             }
         }
     }
 
-    /**
-     * No connection was free in time, or it was lost. Spring has several exceptions for it, depending on who asked for the
-     * connection; the one of the driver or of the pool is among their causes.
-     */
-    private static boolean isConnectionFailure(Throwable error) {
-        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof CannotCreateTransactionException || cause instanceof DataAccessResourceFailureException
-                    || cause instanceof SQLTransientConnectionException
-                    || cause instanceof SQLNonTransientConnectionException
-                    || cause instanceof SQLRecoverableException) {
-                return true;
-            }
+    /** @return false if the thread was interrupted: the application is stopping */
+    private static boolean paused(Duration pause) {
+        try {
+            Thread.sleep(pause);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
-        return false;
     }
 
     /** Unsubscribes the email of an entry from its clinic only; just this entry if it has no valid email. */
     public void unsubscribeEmailOf(Long entryId, Long clinicId, String email) {
+        unsubscribeEmailOf(entryId, clinicId, email, OptOutDeadline.start());
+    }
+
+    public void unsubscribeEmailOf(Long entryId, Long clinicId, String email, OptOutDeadline deadline) {
         Instant now = clock.instant();
         Supplier<Set<Long>> ids = () -> {
             Set<Long> all = idsOfEmail(clinicId, email);
             all.add(entryId);
             return all;
         };
-        changeEntries(ContactChannel.EMAIL, ids, clinicId, email, locked -> {
+        changeEntries(ContactChannel.EMAIL, ids, clinicId, email, deadline, locked -> {
             List<WaitlistEntry> changed =
                     locked.stream().filter(entry -> entry.optOut(ContactChannel.EMAIL, now)).toList();
             changed.forEach(entry -> recordAudit(entry, AuditAction.WAITLIST_EMAIL_UNSUBSCRIBED, ContactChannel.EMAIL,

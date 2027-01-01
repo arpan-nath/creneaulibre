@@ -16,6 +16,11 @@ public class ApiErrorController implements ErrorController {
 
     @RequestMapping("/error")
     public ResponseEntity<ApiError> error(HttpServletRequest request) {
+        // For example in the filter that reads the role of the signed-in user. Tomcat has logged the exception.
+        if (request.getAttribute(RequestDispatcher.ERROR_EXCEPTION) instanceof Throwable error
+                && StatusErrors.isBusy(error)) {
+            return StatusErrors.busy();
+        }
         HttpStatus status = request.getAttribute(RequestDispatcher.ERROR_STATUS_CODE) instanceof Integer code
                 ? HttpStatus.valueOf(code)
                 : HttpStatus.NOT_FOUND;

@@ -13,8 +13,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Connections of its own for what must be committed while the lock of a contact is held, during a sending. With the
- * ones of the application, a sending could wait for a connection while opt-outs of this contact hold all of them, waiting
- * for its lock. The claims no longer wait for it, but enough STOP replies, or unsubscriptions, still could.
+ * ones of the application, a peak of requests that takes them all would make the sending wait, and the opt-outs of this
+ * contact with it. Those opt-outs hold no connection while they wait, but the other messages to the same contact do.
  *
  * <p>Only for statements on sms_dispatches that need no lock on waitlist_entries: an UPDATE of another column than the
  * foreign key, or a DELETE, but no INSERT. They take a few milliseconds and wait for nobody, so two connections are

@@ -2,9 +2,14 @@ package com.creneaulibre.backend.notification;
 
 import static com.creneaulibre.backend.FixedClockConfig.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
@@ -29,6 +34,10 @@ import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import com.creneaulibre.backend.service.PublicLinks;
 import com.creneaulibre.backend.service.SlotClaimService;
+import com.zaxxer.hikari.HikariDataSource;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.SQLTransientConnectionException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -40,6 +49,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,9 +60,12 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -146,6 +159,9 @@ class NotificationDispatchTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private DataSource dataSource;
 
     @Autowired
     private ContactOptOuts optOuts;
@@ -268,6 +284,121 @@ class NotificationDispatchTest {
 
         assertThat(RECEIVED).isEmpty();
         assertRow(id, "FAILED", 0, "OFFER_EXPIRED");
+    }
+
+    // The result cannot be written at once
+
+    /**
+     * The pool is exhausted during the call, and for longer than one wait for a connection. What became of the message is
+     * known: it must not end as SEND_INTERRUPTED_AMBIGUOUS.
+     */
+    @ParameterizedTest
+    @CsvSource({"RETRYABLE, PENDING, TWILIO_CONNECT_FAILED", "SENT, SENT,", "PERMANENT, FAILED, TWILIO_21211"})
+    void theResultIsWrittenOnceAConnectionIsFree(Outcome outcome, String status, String code) throws Exception {
+        long id = message(Channel.SMS);
+        HikariDataSource pool = dataSource.unwrap(HikariDataSource.class);
+        List<Connection> taken = new CopyOnWriteArrayList<>();
+        AtomicReference<CompletableFuture<Void>> last = new AtomicReference<>();
+        provider = notification -> {
+            take(taken, pool.getMaximumPoolSize() - 1);
+            // The connection of this call, as soon as it is given back.
+            last.set(CompletableFuture.runAsync(() -> take(taken, 1)));
+            await().until(() -> pool.getHikariPoolMXBean().getThreadsAwaitingConnection() == 1);
+            return new DeliveryResult(outcome, code, null);
+        };
+        CompletableFuture<Void> sending = CompletableFuture.runAsync(() -> dispatcher.dispatch(id));
+        try {
+            await().atMost(Duration.ofSeconds(10)).until(() -> taken.size() == pool.getMaximumPoolSize());
+            Thread.sleep(pool.getConnectionTimeout() + 1_000);
+            assertThat(sending).isNotDone();
+        } finally {
+            for (Connection connection : taken) {
+                connection.close();
+            }
+        }
+        sending.get(20, TimeUnit.SECONDS);
+        last.get().get(1, TimeUnit.SECONDS);
+
+        assertRow(id, status, 1, code);
+        // Not taken over at the end of the lease: sent again only if it did not leave.
+        provider = notification -> DeliveryResult.sent();
+        CLOCK.advance(LEASE.plusSeconds(1));
+        outbox.findDue(CLOCK.instant(), 10).forEach(due -> dispatcher.dispatch(due.outboxId()));
+        assertThat(RECEIVED).hasSize(outcome == Outcome.RETRYABLE ? 2 : 1);
+        assertThat(row(id)).containsEntry("status", outcome == Outcome.PERMANENT ? "FAILED" : "SENT");
+    }
+
+    /** Another worker could have taken the row over: the result is no longer the business of this one. */
+    @Test
+    void theResultIsNotWrittenAgainAfterTheLease(CapturedOutput output) {
+        long id = message(Channel.SMS);
+        NotificationOutbox failing = spy(AopTestUtils.<NotificationOutbox>getTargetObject(outbox));
+        List<Instant> writes = new CopyOnWriteArrayList<>();
+        doAnswer(call -> {
+            writes.add(CLOCK.instant());
+            // Each wait for a connection takes a part of the lease.
+            CLOCK.advance(Duration.ofSeconds(20));
+            throw new CannotCreateTransactionException("x", new SQLTransientConnectionException("x"));
+        }).when(failing).sent(any(), anyInt(), any());
+
+        assertThatThrownBy(() -> dispatcher(failing).dispatch(id)).isInstanceOf(CannotCreateTransactionException.class);
+
+        assertThat(writes).containsExactly(NOW, NOW.plusSeconds(20), NOW.plusSeconds(40));
+        assertRow(id, "PENDING", 1, "SEND_STARTED");
+        assertThat(output).contains("NOTIFICATION_RESULT_NOT_RECORDED outboxId=" + id + " ");
+    }
+
+    /** The thread is needed for the other messages. */
+    @Test
+    void theResultIsOnlyWrittenAgainForAFewSeconds() {
+        long id = message(Channel.SMS);
+        NotificationOutbox failing = spy(AopTestUtils.<NotificationOutbox>getTargetObject(outbox));
+        doThrow(new CannotCreateTransactionException("x")).when(failing).sent(any(), anyInt(), any());
+        long start = System.nanoTime();
+
+        assertThatThrownBy(() -> dispatcher(failing).dispatch(id)).isInstanceOf(CannotCreateTransactionException.class);
+
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isBetween(Duration.ofSeconds(8), Duration.ofSeconds(12));
+    }
+
+    /** Written or not, nobody knows: a second write would look like a lost claim, and hide the alert. */
+    @Test
+    void aWriteThatMayHaveSucceededIsNotRepeated() {
+        long id = message(Channel.SMS);
+        NotificationOutbox failing = spy(AopTestUtils.<NotificationOutbox>getTargetObject(outbox));
+        doThrow(new DataAccessResourceFailureException("x")).when(failing).sent(any(), anyInt(), any());
+
+        assertThatThrownBy(() -> dispatcher(failing).dispatch(id)).isInstanceOf(DataAccessResourceFailureException.class);
+
+        verify(failing).sent(any(), anyInt(), any());
+    }
+
+    /** Spring wraps it when a transaction begins: it must still shut the application down. */
+    @Test
+    void anErrorWhileWritingTheResultIsNotSwallowed() {
+        long id = message(Channel.SMS);
+        Error error = new LinkageError("planted");
+        NotificationOutbox failing = spy(AopTestUtils.<NotificationOutbox>getTargetObject(outbox));
+        doThrow(new CannotCreateTransactionException("x", error)).when(failing).sent(any(), anyInt(), any());
+
+        assertThatThrownBy(() -> dispatcher(failing).dispatch(id)).isSameAs(error);
+
+        verify(failing).sent(any(), anyInt(), any());
+    }
+
+    private NotificationDispatcher dispatcher(NotificationOutbox outbox) {
+        return new NotificationDispatcher(outbox, offers, links, gate, retry, notifications, backoff, alerts, CLOCK,
+                transactions);
+    }
+
+    private void take(List<Connection> taken, int count) {
+        try {
+            for (int i = 0; i < count; i++) {
+                taken.add(dataSource.getConnection());
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     // Sent again or not: the provider decides, not the channel

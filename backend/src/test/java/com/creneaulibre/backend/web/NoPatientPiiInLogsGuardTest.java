@@ -390,7 +390,7 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
                     .when(optOuts).optInSms(anyString(), any());
             receive(SMS_PATIENT.phone(), "START").andExpect(error(409, "CONFLICT"));
             doThrow(new IllegalStateException(quoting(EMAIL_PATIENT, token), cause(EMAIL_PATIENT)))
-                    .when(optOuts).unsubscribeEmailOf(any(), any(), anyString());
+                    .when(optOuts).unsubscribeEmailOf(any(), any(), anyString(), any());
             postAs(null, "/api/public/unsubscribe/" + token, null).andExpect(error(500, "INTERNAL_ERROR"));
 
             // The SMS fails after the check of the consent, then both channels fail during it.
@@ -415,6 +415,7 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
         assertThat(logs).anyMatch(log -> log.contains("dispatch could not be recorded"));
         // And alerted: StopUnderSaturationTest.
         assertThat(logs).anyMatch(log -> log.contains("STOP_NOT_RECORDED IllegalStateException"));
+        assertThat(logs).anyMatch(log -> log.contains("UNSUBSCRIBE_NOT_RECORDED IllegalStateException"));
         for (String channel : List.of("SMS", "EMAIL")) {
             assertThat(logs).anySatisfy(log -> assertThat(log)
                     .contains("Échec d'envoi " + channel, "ConsentGatedNotificationSender", "\tat ", "Caused by: "));
@@ -465,7 +466,7 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
             receive(SMS_PATIENT.phone(), "STOP").andExpect(error(500, "INTERNAL_ERROR"));
             doThrow(errors.get(1)).when(optOuts).optInSms(anyString(), any());
             receive(SMS_PATIENT.phone(), "START").andExpect(error(500, "INTERNAL_ERROR"));
-            doThrow(errors.get(2)).when(optOuts).unsubscribeEmailOf(any(), any(), anyString());
+            doThrow(errors.get(2)).when(optOuts).unsubscribeEmailOf(any(), any(), anyString(), any());
             postAs(null, "/api/public/unsubscribe/" + token, null).andExpect(error(500, "INTERNAL_ERROR"));
         });
 

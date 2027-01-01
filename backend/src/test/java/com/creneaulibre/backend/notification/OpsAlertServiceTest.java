@@ -99,6 +99,18 @@ class OpsAlertServiceTest {
                 .contains("SMS STOP_NOT_RECORDED: 1", "can still receive SMS", "Twilio console");
     }
 
+    /** Same for the unsubscribe link, whose patient can still receive emails. */
+    @Test
+    void explainsAnUnsubscriptionThatWasNotRecorded() {
+        OpsAlertService alerts = alerts(true, ADMIN, "re_secret");
+        alerts.recordFailure(Channel.EMAIL, "UNSUBSCRIBE_NOT_RECORDED");
+
+        alerts.sendIfDue();
+
+        assertThat(received.getFirst().get("text").asText())
+                .contains("EMAIL UNSUBSCRIBE_NOT_RECORDED: 1", "can still receive emails").doesNotContain("Twilio");
+    }
+
     /** One email each: nobody sees the addresses of the others. */
     @Test
     void neverShowsAnAdministratorToAnother() {

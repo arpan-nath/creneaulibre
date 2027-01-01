@@ -30,6 +30,7 @@ import com.creneaulibre.backend.service.AuditService;
 import com.creneaulibre.backend.service.SlotClaimService;
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.HikariPoolMXBean;
+import java.sql.Connection;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -329,8 +330,9 @@ class OptOutRaceTest {
     }
 
     /**
-     * The opt-outs that wait for a message take all the connections of the pool, and more threads wait for one. The
-     * message must still leave at once: otherwise, each would wait for the other until a timeout.
+     * All the connections of the pool are taken while opt-outs wait for a message, and more threads wait for one. The
+     * message must still leave at once. The opt-outs no longer take these connections themselves (OptOutWaitTest), so the
+     * test does.
      */
     @Test
     void optOutsThatTakeAllTheConnectionsDoNotBlockTheMessageTheyWaitFor() throws Exception {
@@ -338,12 +340,16 @@ class OptOutRaceTest {
         HikariPoolMXBean pool = dataSource.unwrap(HikariDataSource.class).getHikariPoolMXBean();
         int size = dataSource.unwrap(HikariDataSource.class).getMaximumPoolSize();
         List<Future<?>> stops = new ArrayList<>();
+        List<Connection> taken = new ArrayList<>();
         AtomicLong exhausted = new AtomicLong();
         AtomicLong called = new AtomicLong();
         AtomicLong settled = new AtomicLong();
         doAnswer(call -> {
             if (stops.isEmpty()) {
-                // The locks are held, and nothing was read yet.
+                // The locks are held, and nothing was read yet. All but the connection of this sending.
+                for (int i = 1; i < size; i++) {
+                    taken.add(dataSource.getConnection());
+                }
                 for (int i = 0; i < size + 5; i++) {
                     stops.add(threads.submit(() -> optOut(Channel.SMS, entry)));
                 }
@@ -365,6 +371,9 @@ class OptOutRaceTest {
 
         DeliveryResult result = gate.send(notification(Channel.SMS, entry), Optional::empty);
         settled.set(System.nanoTime());
+        for (Connection connection : taken) {
+            connection.close();
+        }
 
         assertThat(result).isEqualTo(DeliveryResult.retryable("TWILIO_HTTP_429"));
         assertThat(Duration.ofNanos(settled.get() - exhausted.get())).isLessThan(Duration.ofSeconds(3));

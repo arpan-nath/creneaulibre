@@ -1,6 +1,7 @@
 package com.creneaulibre.backend.notification;
 
 import com.creneaulibre.backend.config.StackTraces;
+import com.creneaulibre.backend.config.WrappedErrors;
 import com.creneaulibre.backend.domain.OfferStatus;
 import com.creneaulibre.backend.domain.Slot;
 import com.creneaulibre.backend.domain.SlotOffer;
@@ -12,9 +13,11 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -39,8 +42,22 @@ public class NotificationDispatcher {
      */
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
 
-    /** innodb_lock_wait_timeout, by default: MySQL then refuses the opt-out, which has to be tried again. */
+    /** innodb_lock_wait_timeout, by default: MySQL then refuses another message that waits for the same contact. */
     private static final Duration LOCK_WAIT_TIMEOUT = Duration.ofSeconds(50);
+
+    /**
+     * How long what became of a message may be written again, when there is no connection to do it. Longer than one wait
+     * for a connection, and short enough not to keep the thread from the other messages.
+     */
+    static final Duration WRITE_RETRY_WINDOW = Duration.ofSeconds(10);
+
+    private static final Duration WRITE_RETRY_PAUSE = Duration.ofMillis(250);
+
+    /**
+     * No write is tried again this long before the end of the lease. Longer than a wait for a connection
+     * (spring.datasource.hikari.connection-timeout), so that the write itself comes before the end.
+     */
+    static final Duration LEASE_MARGIN = Duration.ofSeconds(5);
 
     /** The patient had replied STOP: recorded as an opt-out, and nothing for the administrators to fix. */
     private static final String TWILIO_OPTED_OUT = "TWILIO_21610";
@@ -72,8 +89,8 @@ public class NotificationDispatcher {
             ConsentGatedNotificationSender gate, RetryProperties retry, NotificationProperties notifications,
             RetryBackoff backoff, OpsAlertService alerts, Clock clock, PlatformTransactionManager transactionManager) {
         Duration call = notifications.connectTimeout().plus(notifications.readTimeout());
-        requireShorter(call, LOCK_WAIT_TIMEOUT, "50 seconds, the innodb_lock_wait_timeout of MySQL: an opt-out that "
-                + "waits for a message being sent would fail");
+        requireShorter(call, LOCK_WAIT_TIMEOUT, "50 seconds, the innodb_lock_wait_timeout of MySQL: another message "
+                + "to the same contact would fail");
         requireShorter(call, REQUEST_TIMEOUT, "15 seconds, after which Twilio gives up on its webhook: a STOP waits for "
                 + "the message being sent to the same phone");
         // Nothing else is covered: waiting for a database connection or for another message to the same patient, reading
@@ -139,7 +156,15 @@ public class NotificationDispatcher {
             logLostClaim(claim);
             return;
         }
-        finish(claim, send(claim, plan.notification()), plan.deadline());
+        DeliveryResult result = send(claim, plan.notification());
+        try {
+            finish(claim, result, plan.deadline());
+        } catch (CannotCreateTransactionException e) {
+            // The row still says SEND_STARTED: it is taken over at the end of the lease, as after a restart.
+            log.error("NOTIFICATION_RESULT_NOT_RECORDED {} outcome={}",
+                    describe(claim, claim.attempts() + 1, result.errorCode()), result.outcome());
+            throw e;
+        }
     }
 
     /**
@@ -200,7 +225,7 @@ public class NotificationDispatcher {
         int attempts = claim.attempts() + 1;
         switch (result.outcome()) {
             case SENT -> {
-                if (!outbox.sent(claim, attempts, now)) {
+                if (!written(claim, () -> outbox.sent(claim, attempts, clock.instant()))) {
                     logLostClaim(claim);
                 }
             }
@@ -208,7 +233,8 @@ public class NotificationDispatcher {
             case PERMANENT, AMBIGUOUS -> fail(claim, attempts, result);
             case RETRYABLE -> backoff.nextAttempt(attempts, result.retryAfter(), now, deadline).ifPresentOrElse(
                     next -> {
-                        if (outbox.retryAt(claim, attempts, next, result.errorCode(), now)) {
+                        if (written(claim,
+                                () -> outbox.retryAt(claim, attempts, next, result.errorCode(), clock.instant()))) {
                             log.warn("NOTIFICATION_RETRY_SCHEDULED {} nextAttemptAt={}",
                                     describe(claim, attempts, result.errorCode()), next);
                         } else {
@@ -219,8 +245,39 @@ public class NotificationDispatcher {
         }
     }
 
+    /**
+     * Writes again for a while if no connection is free. Otherwise the row would stay SEND_STARTED, and end as
+     * SEND_INTERRUPTED_AMBIGUOUS although the result is known: an SMS that certainly did not leave would never be sent.
+     *
+     * <p>Only if the transaction could not begin: after any other failure, the row may have been written, and a second
+     * write would look like a lost claim. Never near the end of the lease, after which the row may belong to another
+     * worker; the update checks it as well (claimed_until).
+     *
+     * @return false if the claim was lost
+     */
+    private boolean written(Claim claim, BooleanSupplier update) {
+        long start = System.nanoTime();
+        while (true) {
+            try {
+                return update.getAsBoolean();
+            } catch (CannotCreateTransactionException e) {
+                WrappedErrors.throwIfError(e);
+                boolean late = System.nanoTime() - start + WRITE_RETRY_PAUSE.toNanos() > WRITE_RETRY_WINDOW.toNanos();
+                if (late || !clock.instant().plus(WRITE_RETRY_PAUSE).plus(LEASE_MARGIN).isBefore(claim.until())) {
+                    throw e;
+                }
+                try {
+                    Thread.sleep(WRITE_RETRY_PAUSE);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
+        }
+    }
+
     private void cancel(Claim claim, String reason) {
-        if (!outbox.cancelled(claim, reason, clock.instant())) {
+        if (!written(claim, () -> outbox.cancelled(claim, reason, clock.instant()))) {
             logLostClaim(claim);
         } else if (reason.equals(CLINIC_MISMATCH)) {
             // Never expected, unlike the others.
@@ -236,7 +293,7 @@ public class NotificationDispatcher {
     }
 
     private void fail(Claim claim, int attempts, DeliveryResult result) {
-        if (!outbox.failed(claim, attempts, result.errorCode(), clock.instant())) {
+        if (!written(claim, () -> outbox.failed(claim, attempts, result.errorCode(), clock.instant()))) {
             logLostClaim(claim);
             return;
         }

@@ -63,7 +63,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     /** Spring MVC wraps the Error of a controller in a ServletException: answered too, then the application shuts down. */
     @ExceptionHandler
-    ResponseEntity<Object> handleUnexpected(Exception e) {
+    ResponseEntity<?> handleUnexpected(Exception e) {
+        if (StatusErrors.isBusy(e)) {
+            log.error("Service occupé{}", StackTraces.withoutMessages(e));
+            return StatusErrors.busy();
+        }
         if (e instanceof ServletException && e.getCause() instanceof Error fatal) {
             fatalErrors.shutDown("Error in a request", fatal);
         } else {

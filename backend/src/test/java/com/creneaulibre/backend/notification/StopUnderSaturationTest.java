@@ -16,11 +16,15 @@ import com.creneaulibre.backend.domain.SlotStatus;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
 import com.zaxxer.hikari.HikariDataSource;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
@@ -34,13 +38,15 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /**
- * A STOP that arrives while all the connections of the real pool are taken, with the timeouts of application.yml. Twilio
- * does not repeat its request, and stops waiting after 15 seconds.
+ * A STOP, or the unsubscribe link, while all the connections of the real pool are taken, with the timeouts of
+ * application.yml. Twilio does not repeat its request, and stops waiting after 15 seconds, as the frontend does.
  */
 @IntegrationTest
 @TestPropertySource(properties = "app.notifications.twilio.auth-token=" + StopUnderSaturationTest.TOKEN)
@@ -73,7 +79,11 @@ class StopUnderSaturationTest {
 
     private final List<Connection> taken = new ArrayList<>();
 
-    private record Answer(int status, Duration time) {
+    private record Answer(MockHttpServletResponse response, Duration time) {
+
+        int status() {
+            return response.getStatus();
+        }
     }
 
     @BeforeEach
@@ -115,7 +125,7 @@ class StopUnderSaturationTest {
 
         Answer answer = CompletableFuture.supplyAsync(this::stop).get(40, TimeUnit.SECONDS);
 
-        assertThat(answer.status()).isEqualTo(500);
+        assertBusy(answer);
         assertThat(answer.time()).isLessThan(Duration.ofSeconds(12));
         releaseConnections();
         assertThat(optedOut()).isZero();
@@ -127,14 +137,109 @@ class StopUnderSaturationTest {
         verifyNoMoreInteractions(alerts);
     }
 
+    /**
+     * The worst case, each step after the other: no connection, then the lock of the contact is taken, then no connection
+     * again, for ever. Each wait alone would be acceptable: together, they must still end before Twilio gives up.
+     */
+    @Test
+    void theStepsOfAStopShareASingleDeadline(CapturedOutput output) throws Exception {
+        takeAllTheConnections();
+        // As a sending to this contact that never ends, whose connection is never given back.
+        Connection sending = taken.removeFirst();
+        sending.setAutoCommit(false);
+        try (Statement lock = sending.createStatement()) {
+            lock.executeQuery("SELECT stripe FROM contact_send_locks FOR UPDATE").close();
+        }
+        try {
+            CompletableFuture<Answer> stop = CompletableFuture.supplyAsync(this::stop);
+            Thread.sleep(hikari().getConnectionTimeout() + 1_000);
+            releaseConnections();
+            Thread.sleep(3_500);
+            assertThat(stop).isNotDone();
+            // The last one apart: the STOP may be using it.
+            for (int i = 2; i < hikari().getMaximumPoolSize(); i++) {
+                taken.add(dataSource.getConnection());
+            }
+            CompletableFuture<Connection> last = CompletableFuture.supplyAsync(this::connection);
+
+            Answer answer = stop.get(70, TimeUnit.SECONDS);
+
+            taken.add(last.get(5, TimeUnit.SECONDS));
+            assertBusy(answer);
+            // 12 seconds, and 1 for the statements of the last attempt: see OptOutDeadline.
+            assertThat(answer.time()).isBetween(Duration.ofSeconds(8), Duration.ofSeconds(14));
+        } finally {
+            sending.rollback();
+            sending.setAutoCommit(true);
+            sending.close();
+        }
+        releaseConnections();
+        assertThat(optedOut()).isZero();
+        assertThat(output.getOut().lines().filter(line -> line.contains("STOP_NOT_RECORDED"))).hasSize(1);
+        verify(alerts).recordFailure(Channel.SMS, "STOP_NOT_RECORDED");
+    }
+
+    /** The search of the entry from the token comes first, and needs a connection as well. */
+    @Test
+    void anUnsubscriptionIsRecordedOnceAConnectionIsFree(CapturedOutput output) throws Exception {
+        String token = unsubscribeToken();
+        takeAllTheConnections();
+        CompletableFuture<Answer> unsubscription = CompletableFuture.supplyAsync(() -> unsubscribe(token));
+        Thread.sleep(hikari().getConnectionTimeout() + 1_000);
+        assertThat(unsubscription).isNotDone();
+
+        releaseConnections();
+
+        Answer answer = unsubscription.get(20, TimeUnit.SECONDS);
+        assertThat(answer.status()).isEqualTo(200);
+        assertThat(answer.time()).isLessThan(TWILIO_TIMEOUT);
+        assertThat(unsubscribed()).isEqualTo(1);
+        assertThat(output).doesNotContain("UNSUBSCRIBE_NOT_RECORDED");
+        verify(alerts, never()).recordFailure(any(), any());
+    }
+
+    @Test
+    void anUnsubscriptionThatCannotBeRecordedIsReportedWithoutPatientData(CapturedOutput output) throws Exception {
+        String token = unsubscribeToken();
+        takeAllTheConnections();
+
+        Answer answer = CompletableFuture.supplyAsync(() -> unsubscribe(token)).get(40, TimeUnit.SECONDS);
+
+        assertBusy(answer);
+        // Several attempts, before the frontend gives up.
+        assertThat(answer.time()).isBetween(Duration.ofMillis(2 * hikari().getConnectionTimeout()),
+                Duration.ofSeconds(14));
+        releaseConnections();
+        assertThat(unsubscribed()).isZero();
+        assertThat(output.getOut().lines().filter(line -> line.contains("UNSUBSCRIBE_NOT_RECORDED")))
+                .singleElement().asString().contains("ERROR");
+        assertThat(output).doesNotContain(token, PHONE, "Zephira", "Quintelon", "zephira@example.test");
+        verify(alerts).recordFailure(Channel.EMAIL, "UNSUBSCRIBE_NOT_RECORDED");
+        verifyNoMoreInteractions(alerts);
+    }
+
+    private static void assertBusy(Answer answer) throws Exception {
+        assertThat(answer.status()).isEqualTo(503);
+        assertThat(answer.response().getHeaders("Retry-After")).containsExactly("2");
+        assertThat(answer.response().getContentAsString(StandardCharsets.UTF_8)).isEqualTo("{\"code\":\"SERVICE_BUSY\","
+                + "\"message\":\"Service momentanément occupé, réessayez dans quelques secondes.\"}");
+    }
+
     private Answer stop() {
+        return perform(() -> post(PATH).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("From", PHONE).param("Body", "STOP").header("X-Twilio-Signature", TwilioSignatures.sign(
+                        TOKEN, "http://localhost" + PATH, Map.of("From", PHONE, "Body", "STOP"))));
+    }
+
+    private Answer unsubscribe(String token) {
+        return perform(() -> post("/api/public/unsubscribe/" + token));
+    }
+
+    private Answer perform(Callable<MockHttpServletRequestBuilder> request) {
         long start = System.nanoTime();
         try {
-            int status = mockMvc.perform(post(PATH).contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                    .param("From", PHONE).param("Body", "STOP").header("X-Twilio-Signature", TwilioSignatures.sign(
-                            TOKEN, "http://localhost" + PATH, Map.of("From", PHONE, "Body", "STOP"))))
-                    .andReturn().getResponse().getStatus();
-            return new Answer(status, Duration.ofNanos(System.nanoTime() - start));
+            MockHttpServletResponse response = mockMvc.perform(request.call()).andReturn().getResponse();
+            return new Answer(response, Duration.ofNanos(System.nanoTime() - start));
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
@@ -145,8 +250,25 @@ class StopUnderSaturationTest {
                 "SELECT COUNT(*) FROM waitlist_entries WHERE sms_opted_out_at IS NOT NULL", Integer.class);
     }
 
+    private int unsubscribed() {
+        return jdbc.queryForObject(
+                "SELECT COUNT(*) FROM waitlist_entries WHERE email_unsubscribed_at IS NOT NULL", Integer.class);
+    }
+
+    private String unsubscribeToken() {
+        return jdbc.queryForObject("SELECT unsubscribe_token FROM waitlist_entries", String.class);
+    }
+
     private HikariDataSource hikari() throws Exception {
         return dataSource.unwrap(HikariDataSource.class);
+    }
+
+    private Connection connection() {
+        try {
+            return dataSource.getConnection();
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private void takeAllTheConnections() throws Exception {

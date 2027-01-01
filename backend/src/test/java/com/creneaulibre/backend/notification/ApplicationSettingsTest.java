@@ -2,7 +2,7 @@ package com.creneaulibre.backend.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.creneaulibre.backend.consent.ContactOptOuts;
+import com.creneaulibre.backend.consent.OptOutDeadline;
 import com.zaxxer.hikari.HikariConfig;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
@@ -59,13 +59,33 @@ class ApplicationSettingsTest {
         assertThat(pool.getMaximumPoolSize()).isEqualTo(10 + NotificationConfig.MAX_POOL_SIZE);
     }
 
-    /** The last attempt of a STOP starts at the end of the window, then waits for a connection, twice after a conflict. */
+    /**
+     * The last attempt of a STOP starts early enough to wait for a connection as long as the pool lets it, then its
+     * statements have one more second (OptOutDeadlineTest, StopUnderSaturationTest).
+     */
     @Test
     void aStopWithoutAConnectionGivesUpBeforeTwilioDoes() {
         HikariConfig pool = settings.bind("spring.datasource.hikari", HikariConfig.class).get();
         Duration connection = Duration.ofMillis(pool.getConnectionTimeout());
 
-        assertThat(ContactOptOuts.CONNECTION_RETRY_WINDOW).as("leaves time for another attempt").isGreaterThan(connection);
-        assertThat(ContactOptOuts.CONNECTION_RETRY_WINDOW.plus(connection.multipliedBy(2))).isLessThan(REQUEST_TIMEOUT);
+        assertThat(connection).isLessThanOrEqualTo(OptOutDeadline.CONNECTION_WAIT);
+        assertThat(OptOutDeadline.TOTAL.minus(OptOutDeadline.CONNECTION_WAIT)).as("leaves time for other attempts")
+                .isGreaterThan(connection.multipliedBy(2));
+        assertThat(OptOutDeadline.TOTAL.plusSeconds(1)).isLessThan(REQUEST_TIMEOUT);
+    }
+
+    /** What became of a message is written again once at least, and never at the end of its lease. */
+    @Test
+    void aResultIsWrittenAgainWithinTheLease() {
+        Duration connection = Duration.ofMillis(
+                settings.bind("spring.datasource.hikari", HikariConfig.class).get().getConnectionTimeout());
+        NotificationProperties notifications =
+                settings.bind("app.notifications", NotificationProperties.class).get();
+
+        assertThat(NotificationDispatcher.WRITE_RETRY_WINDOW).isGreaterThan(connection.multipliedBy(2));
+        assertThat(NotificationDispatcher.LEASE_MARGIN).isGreaterThan(connection);
+        assertThat(notifications.connectTimeout().plus(notifications.readTimeout())
+                .plus(NotificationDispatcher.WRITE_RETRY_WINDOW).plus(NotificationDispatcher.LEASE_MARGIN))
+                .isLessThan(settings.bind("app.notification.retry", RetryProperties.class).get().claimLease());
     }
 }

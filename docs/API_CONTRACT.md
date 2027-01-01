@@ -21,7 +21,11 @@ Standard codes:
 - `410`: `OFFER_EXPIRED`, `INVITATION_EXPIRED`
 - `429`: `TOO_MANY_REQUESTS` (with `Retry-After` header in seconds)
 - `502`: `BILLING_PROVIDER_ERROR`
-- `503`: `BILLING_NOT_CONFIGURED`
+- `503`: `BILLING_NOT_CONFIGURED`, `SERVICE_BUSY` (with `Retry-After` header in seconds)
+
+`SERVICE_BUSY` can be answered by any route that uses the database, `GET /api/health` excepted, when the service is overloaded, after about 3 seconds:
+- `503`, `Retry-After: 2`, `{ "code": "SERVICE_BUSY", "message": "Service momentanément occupé, réessayez dans quelques secondes." }`
+- The request was usually not processed at all, but this is not guaranteed, as for any `5xx`: before repeating a request that creates or claims something, read its current state.
 
 ## 1. Health
 - `GET /api/health`
@@ -161,8 +165,9 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
   - Records the consent (`PATIENT_FORM`) for the channels of `notifyChannel` only. An earlier opt-out still applies (SMS: from any clinic; email: from this clinic), since anyone can type the contact of somebody else. The response does not mention it.
 - `GET /api/public/unsubscribe/{token}` -> `200 OK` `{ "clinicName": "Clinique Rosemont", "emailUnsubscribed": false }` or `404 NOT_FOUND`
   - Read-only: opening the link never unsubscribes. `{token}` comes from the link of an email (`{APP_PUBLIC_BASE_URL}/unsubscribe/{token}`).
-- `POST /api/public/unsubscribe/{token}` (rate-limited: 20 req/min **per token**) -> `200 OK` `{ "clinicName": "Clinique Rosemont", "emailUnsubscribed": true }` or `404 NOT_FOUND`
+- `POST /api/public/unsubscribe/{token}` (rate-limited: 20 req/min **per token**) -> `200 OK` `{ "clinicName": "Clinique Rosemont", "emailUnsubscribed": true }`, `404 NOT_FOUND` or `503 SERVICE_BUSY`
   - Unsubscribes the email of the entry from **the clinic that sent the email only**, `clinicName`: all its entries with this email, including future ones. The other clinics can still write to the patient. Idempotent. SMS are not affected; unlike this link, an SMS `STOP` applies to all the clinics (section 15).
+  - `503 SERVICE_BUSY`, after 13 seconds at most, if it could not be recorded: no free database connection, or a message to this address still being sent. Safe to repeat.
   - The limit is counted by token, not by IP address, because mail providers send the one-click requests of many patients from a few shared addresses. `429 TOO_MANY_REQUESTS` beyond it.
   - The body is ignored: none, JSON, or the `List-Unsubscribe=One-Click` form of RFC 8058. The emails carry the headers `List-Unsubscribe: <{APP_API_PUBLIC_BASE_URL}/api/public/unsubscribe/{token}>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
 
@@ -326,4 +331,5 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
     - `START`, `UNSTOP`, `YES`: cancels that SMS opt-out, in all the clinics. It neither creates a consent nor affects emails.
     - Anything else is ignored.
   - `200 OK`, `Content-Type: text/xml;charset=UTF-8`, `<Response></Response>`: Twilio itself replies to the keywords that it knows. `ARRET` must be added to its Advanced Opt-Out for the patient to get a confirmation; the opt-out is recorded anyway.
+  - `503 SERVICE_BUSY`, after 13 seconds at most (Twilio waits for 15), if the opt-out could not be recorded. Twilio does not repeat the request by default: the backend logs `STOP_NOT_RECORDED` and alerts the administrators.
 - When the Twilio API directly refuses a message with the error `21610` (the recipient opted out), the opt-out is recorded in the same way, with the audit action `WAITLIST_SMS_CARRIER_OPT_OUT_21610`.

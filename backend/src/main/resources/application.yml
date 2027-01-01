@@ -17,7 +17,7 @@ spring:
       # DispatchConnections adds 2 more: 20 at most for each instance.
       maximum-pool-size: 18
       # In milliseconds, instead of 30 seconds: Twilio and the frontend give up after 15. Shorter than that, a STOP can ask
-      # for a connection several times (ContactOptOuts).
+      # for a connection several times. Never above OptOutDeadline.CONNECTION_WAIT.
       connection-timeout: 3000
   jpa:
     open-in-view: false
@@ -90,6 +90,7 @@ app:
     allow-log-fallback: ${NOTIFICATION_ALLOW_LOG_FALLBACK:false}
     # Together, they must be shorter than 15 seconds (a STOP waits for the call, and Twilio for the STOP), than 50 seconds
     # (innodb_lock_wait_timeout) and than claim-lease below: the application refuses to start otherwise.
+    # Beyond 9 seconds, a STOP that arrives during the slowest call is reported instead of recorded (OptOutDeadline).
     connect-timeout: ${NOTIFICATION_CONNECT_TIMEOUT:2s}
     read-timeout: ${NOTIFICATION_READ_TIMEOUT:5s}
     # Un fournisseur est actif quand toutes ses variables sont définies. Configuration partielle : démarrage
