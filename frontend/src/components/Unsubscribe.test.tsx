@@ -120,10 +120,15 @@ describe.each(["fr", "en"] as const)("unsubscribe page (%s)", (lang) => {
   });
 
   it("can load again after a network error", async () => {
-    vi.mocked(getUnsubscribe).mockRejectedValueOnce(OFFLINE);
+    const retry = Promise.withResolvers<typeof SUBSCRIBED>();
+    vi.mocked(getUnsubscribe)
+      .mockRejectedValueOnce(OFFLINE)
+      .mockReturnValueOnce(retry.promise);
     open();
     expect(await screen.findByText(text.loadError)).toBeVisible();
     await click(text.retry);
+    // Also runs the effect that moves the focus, which follows the render.
+    await act(async () => retry.resolve(SUBSCRIBED));
     expect(await title(text.title)).toHaveFocus();
     expect(unsubscribeEmail).not.toHaveBeenCalled();
   });
