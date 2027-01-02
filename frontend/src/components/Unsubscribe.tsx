@@ -10,7 +10,7 @@ import {
   isServiceBusy,
   unsubscribeEmail,
 } from "@/lib/api";
-import { fill, useAction } from "./dashboard/shared";
+import { fill, useAction, withClinicName } from "./dashboard/shared";
 import { FormAlert } from "./fields";
 import { usePublishClinicName } from "./PatientClinicProvider";
 import { StatusPanel } from "./StatusPanel";
@@ -179,7 +179,7 @@ export function Unsubscribe({ token }: { token: string }) {
               tabIndex={-1}
               className="text-2xl font-bold tracking-tight text-balance break-words outline-none"
             >
-              {u.recorded}
+              {withClinicName(u.recordedNamed, u.recorded, state.clinicName)}
             </h1>
           </div>
         </UnsubscribeCard>
