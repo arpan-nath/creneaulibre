@@ -967,6 +967,53 @@ describe("polling", () => {
     ).toBeNull();
   });
 
+  it("counts a new wave found when the tab becomes visible after a hidden manual window ended", async () => {
+    read.mockResolvedValue(answer(["SMS", "PENDING"]));
+    const update = await openAlone();
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+
+    // Window 2, opened by Actualiser: all its reads fail.
+    read.mockRejectedValue(down());
+    await click(TEXTS.fr.refresh);
+    await setVisibility("hidden");
+    read.mockClear();
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expectReads(0);
+
+    // The offers change while the tab is still hidden: the read waits.
+    read.mockResolvedValue(withIds(answer(["SMS", "PENDING"]), 3));
+    await update("3");
+    expectReads(0);
+    await setVisibility("visible");
+    // One read reveals the new wave, which opens window 3.
+    expectReads(1);
+    expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+    await advance(DELIVERY_POLL_MS);
+    expectReads(2);
+
+    // Windows 4 to 10.
+    for (let wave = 4; wave <= DELIVERY_MAX_WINDOWS; wave++) {
+      await advance(DELIVERY_POLL_LIMIT_MS);
+      expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+      read.mockResolvedValue(withIds(answer(["SMS", "PENDING"]), wave));
+      await update(String(wave));
+      expect(screen.queryByText(TEXTS.fr.paused)).toBeNull();
+    }
+
+    // The cap is reached: a further wave keeps the pause, with no polling.
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+    read.mockResolvedValue(
+      withIds(answer(["SMS", "PENDING"]), DELIVERY_MAX_WINDOWS + 1),
+    );
+    await update("last");
+    expect(screen.getByText(TEXTS.fr.paused)).toBeVisible();
+    read.mockClear();
+    await advance(DELIVERY_POLL_LIMIT_MS);
+    expectReads(0);
+  });
+
   it("opens a new window for a new wave after Actualiser was followed only by failures", async () => {
     read.mockResolvedValue(answer(["SMS", "PENDING"]));
     const update = await openAlone();
