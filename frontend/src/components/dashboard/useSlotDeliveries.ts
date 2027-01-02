@@ -44,7 +44,10 @@ function isDeliveryItem(value: unknown): value is DeliveryItem {
     isObject(value) &&
     isObject(value.recipient) &&
     typeof value.recipient.displayName === "string" &&
-    typeof value.recipient.maskedContact === "string"
+    typeof value.recipient.maskedContact === "string" &&
+    (value.errorCode === undefined ||
+      (typeof value.errorCode === "string" &&
+        /^[0-9]{1,8}$/.test(value.errorCode)))
   );
 }
 

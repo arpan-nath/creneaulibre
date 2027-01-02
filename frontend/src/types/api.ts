@@ -149,8 +149,11 @@ export interface DeliveryItem {
   };
   status: DeliveryStatus;
   updatedAt: IsoDateString;
-  /** Technical code of the provider: never shown. Left out when there is no error. */
-  errorCode?: string | null;
+  /**
+   * Numeric code of the carrier, sent as a string of 1 to 8 digits (e.g. "30003"):
+   * never shown. Only present for a FAILED SMS when the carrier gave a code.
+   */
+  errorCode?: string;
 }
 
 /** Has no count of the cancelled notifications, which are only listed in items. */

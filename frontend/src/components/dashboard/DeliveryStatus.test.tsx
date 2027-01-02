@@ -156,7 +156,7 @@ function answer(
         },
         status,
         updatedAt: NOW.toISOString(),
-        errorCode: status === "FAILED" ? "PROVIDER_30006" : null,
+        ...(status === "FAILED" ? { errorCode: "30003" } : {}),
       }),
     ),
   };
@@ -355,7 +355,7 @@ describe.each(["fr", "en"] as const)("the deliveries of a slot (%s)", (lang) => 
     expect(screen.queryAllByText(text.failedHint)).toHaveLength(
       status === "FAILED" ? 1 : 0,
     );
-    expect(document.documentElement.outerHTML).not.toContain("PROVIDER_30006");
+    expect(document.documentElement.outerHTML).not.toContain("30003");
   });
 
   it("tells how long ago, and keeps it up to date", async () => {
@@ -569,6 +569,10 @@ describe("a response that does not follow the contract", () => {
     ["a recipient that is null", altered({ recipient: null })],
     ["a recipient without a name", altered({ recipient: { maskedContact: "•" } })],
     ["a contact that is no text", altered({ recipient: { displayName: "A", maskedContact: 5 } })],
+    ["an error code that is null", altered({ status: "FAILED", errorCode: null })],
+    ["an error code that is a number", altered({ status: "FAILED", errorCode: 30003 })],
+    ["an error code of the application", altered({ status: "FAILED", errorCode: "PROVIDER_30006" })],
+    ["an error code that is too long", altered({ status: "FAILED", errorCode: "123456789" })],
   ])("is an error (%s)", async (_, body) => {
     read.mockResolvedValue(raw(body));
     await open();
@@ -597,6 +601,59 @@ describe("a response that does not follow the contract", () => {
     await advance(DELIVERY_POLL_MS);
     expect(screen.queryByText(TEXTS.fr.invalid)).toBeNull();
     expect(summary().textContent).toBe("1 livré");
+  });
+
+  it("shows the response of the backend contract", async () => {
+    read.mockResolvedValue({
+      summary: { pending: 0, sent: 1, delivered: 1, failed: 2 },
+      items: [
+        {
+          id: 42,
+          channel: "SMS",
+          recipient: { displayName: "Alice Martin", maskedContact: "•••-•••-1234" },
+          status: "DELIVERED",
+          updatedAt: "2026-12-29T15:13:05Z",
+        },
+        {
+          id: 43,
+          channel: "SMS",
+          recipient: { displayName: "Bruno Gagnon", maskedContact: "•••-•••-2345" },
+          status: "FAILED",
+          updatedAt: "2026-12-29T15:13:06.123456Z",
+          errorCode: "30003",
+        },
+        {
+          id: 44,
+          channel: "EMAIL",
+          recipient: { displayName: "Chloe Roy", maskedContact: "c•••@example.test" },
+          status: "SENT",
+          updatedAt: "2026-12-29T15:13:07Z",
+        },
+        {
+          id: 45,
+          channel: "SMS",
+          recipient: { displayName: "David Tremblay", maskedContact: "•••-•••-4567" },
+          status: "FAILED",
+          updatedAt: "2026-12-29T15:13:08Z",
+        },
+        {
+          id: 46,
+          channel: "EMAIL",
+          recipient: { displayName: "Eve Roy", maskedContact: "e•••@example.test" },
+          status: "CANCELLED",
+          updatedAt: "2026-12-29T15:13:09Z",
+        },
+      ],
+    });
+    await open();
+    expect(screen.queryByText(TEXTS.fr.invalid)).toBeNull();
+    expect(summary().textContent).toBe(
+      "1 livré · 1 envoyé · 2 échecs · 1 annulé",
+    );
+    await click(TEXTS.fr.show);
+    expect(section().getAllByRole("listitem")).toHaveLength(5);
+    expect(screen.getByText("•••-•••-2345")).toBeVisible();
+    expect(document.documentElement.outerHTML).not.toContain("30003");
   });
 
   it("does not need the summary", async () => {
