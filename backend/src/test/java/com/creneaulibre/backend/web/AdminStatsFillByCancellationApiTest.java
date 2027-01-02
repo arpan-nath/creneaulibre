@@ -271,6 +271,27 @@ class AdminStatsFillByCancellationApiTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.fillByCancellation.byLeadTime[3].eligibleCancelled").value(1));
     }
 
+    @Test
+    void aFutureAuditOfTheSameSlotDoesNotHideItsAuditInTheWindow() throws Exception {
+        Session clinic = register("Clinique Rosemont", "owner@rosemont.example");
+        // 2027-01-14 10:00 in Toronto, 8 h before the appointment.
+        long slot = cancelled(clinic, "2027-01-14T15:00:00Z", Duration.ofHours(30), "CLAIMED");
+        offer(clinic, slot, "CLAIMED");
+        audit(clinic, slot, "SLOT_CANCELLED", NOW.toString());
+        audit(clinic, slot, "SLOT_CANCELLED", NOW.plus(Duration.ofHours(2)).toString());
+
+        for (String window : java.util.List.of("7d", "30d")) {
+            mockMvc.perform(get("/api/admin/stats").param("window", window).header("X-Admin-Token", ADMIN_TOKEN))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.fillByCancellation.totalCancelled").value(1))
+                    .andExpect(jsonPath("$.fillByCancellation.filled").value(1))
+                    .andExpect(jsonPath("$.fillByCancellation.eligibleCancelled").value(1))
+                    .andExpect(jsonPath("$.fillByCancellation.byHour[10].cancelled").value(1))
+                    .andExpect(jsonPath("$.fillByCancellation.byLeadTime[3].cancelled").value(1))
+                    .andExpect(jsonPath("$.fillByCancellation.byLeadTime[3].eligibleCancelled").value(1));
+        }
+    }
+
     private org.springframework.test.web.servlet.ResultActions stats() throws Exception {
         return mockMvc.perform(get("/api/admin/stats").header("X-Admin-Token", ADMIN_TOKEN))
                 .andExpect(status().isOk());

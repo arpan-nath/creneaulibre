@@ -42,6 +42,7 @@ public class FillByCancellationRepository {
                       SELECT 1 FROM audit_logs newer
                       WHERE newer.clinic_id = a.clinic_id AND newer.entity_type = 'SLOT'
                         AND newer.entity_id = a.entity_id AND newer.action = 'SLOT_CANCELLED'
+                        AND newer.created_at < ?
                         AND (newer.created_at > a.created_at
                              OR (newer.created_at = a.created_at AND newer.id > a.id)))""",
                 (rs, row) -> new Cancellation(
@@ -50,7 +51,7 @@ public class FillByCancellationRepository {
                         rs.getInt("filled") == 1,
                         rs.getString("timezone"),
                         rs.getInt("has_offer") == 1),
-                Timestamp.from(since), Timestamp.from(now));
+                Timestamp.from(since), Timestamp.from(now), Timestamp.from(now));
     }
 
     private static Calendar utc() {
