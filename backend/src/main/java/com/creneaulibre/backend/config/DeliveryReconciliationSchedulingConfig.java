@@ -23,6 +23,18 @@ class DeliveryReconciliationSchedulingConfig {
         this.reconciliation = reconciliation;
     }
 
+    /**
+     * The default scheduler of the other tasks. Declared here because a single TaskScheduler bean would otherwise
+     * become the default, and the reconciliation would share its thread with the opt-outs and the retries.
+     */
+    @Bean(destroyMethod = "shutdown")
+    ThreadPoolTaskScheduler taskScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(1);
+        scheduler.setThreadNamePrefix("scheduling-");
+        return scheduler;
+    }
+
     @Bean(destroyMethod = "shutdown")
     ThreadPoolTaskScheduler deliveryReconciliationScheduler() {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();

@@ -552,3 +552,15 @@ the percentiles remain those of the delivered SMS. The window is on `created_at`
 leaves the previous statements applied. V10 is a Java migration (`db/migration/V10__delivery_status.java`) whose steps
 check `information_schema` (or the JDBC metadata for indexes) and skip what is already done: after a failure,
 `flyway repair` followed by a new start finishes it.
+
+## Delivery status: second QA review of PR #23
+
+- **21610 before the terminal status.** A delivery status with error 21610 records the carrier opt-out (`CARRIER_21610` in `inbound_opt_outs`) before the terminal status is written, on the webhook and on the reconciliation. If the opt-out cannot be recorded, the terminal status is not written, `CARRIER_OPT_OUT_NOT_RECORDED` is logged and alerted, and the webhook answers 503 so that Twilio retries it. The opt-out of a status has a budget of 6 seconds, so that the whole callback stays under 10 seconds.
+- **21610 is an opt-out, not a delivery failure.** It is recorded without the `NOTIFICATION_DELIVERY_FAILED` alert. The clinic still sees `FAILED`.
+- **Own scheduler.** The reconciliation runs on its own scheduler of one thread. The default scheduler is declared explicitly, because a single `TaskScheduler` bean would otherwise become the default. A pass stops after 20 seconds, or at the first timeout or 429.
+- **Lease.** Each row is claimed with `delivery_claimed_until` (30 seconds), so that two instances do not ask Twilio about the same SID.
+- **Twilio answers.** 401 and 403 raise `TWILIO_401` and stop the pass. 404, 5xx and other answers are logged by outcome, without the SID or a phone number, and tried later. 429 stops the pass.
+- **Last GET.** After the end of the offer plus 15 minutes, or 45 minutes after the acceptance when the offer has no end, the reconciliation asks Twilio one last time. If there is still no final status, the row gets `delivery_unresolved_at` and the grouped alert `DELIVERY_STATUS_UNRESOLVED` is raised. `smsLatency.unresolvedCount` counts those rows from the database, over all windows.
+- **delivered_at.** When the reconciliation reads `DELIVERED`, `delivered_at` is the `date_updated` of Twilio.
+- **StatusCallback address.** Private and literal local addresses, and `localhost.`, get no StatusCallback.
+- **Index.** `idx_outbox_sms_created (channel, created_at)` covers the window of the latency stats.

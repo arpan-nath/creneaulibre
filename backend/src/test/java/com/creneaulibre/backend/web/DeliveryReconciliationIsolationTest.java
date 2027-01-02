@@ -43,7 +43,7 @@ class DeliveryReconciliationIsolationTest extends ApiTestSupport {
         twilio.createContext("/", exchange -> {
             entered.countDown();
             try {
-                release.await(20, TimeUnit.SECONDS);
+                Thread.sleep(15_000);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -61,6 +61,7 @@ class DeliveryReconciliationIsolationTest extends ApiTestSupport {
         registry.add("app.notification.delivery-reconciliation.interval", () -> "1s");
         registry.add("app.opt-out-inbox.enabled", () -> "true");
         registry.add("app.notification.retry.enabled", () -> "true");
+        registry.add("app.notification.retry.poll-interval", () -> "1s");
     }
 
     @AfterAll
@@ -107,8 +108,9 @@ class DeliveryReconciliationIsolationTest extends ApiTestSupport {
                 WHERE provider_message_id = ?""", SID);
 
         assertThat(entered.await(8, TimeUnit.SECONDS)).isTrue();
-        verify(inbox, timeout(4_000).atLeastOnce()).applyDue();
-        verify(retries, timeout(4_000).atLeastOnce()).dispatchDue();
+        org.mockito.Mockito.clearInvocations(inbox, retries);
+        verify(inbox, timeout(3_500).atLeastOnce()).applyDue();
+        verify(retries, timeout(3_500).atLeastOnce()).dispatchDue();
         release.countDown();
     }
 }
