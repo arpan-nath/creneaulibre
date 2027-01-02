@@ -3,22 +3,27 @@
 import { notFound } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useLanguage } from "@/i18n/LanguageProvider";
+import { adminDeliveryTexts } from "@/i18n/adminDeliveryStats";
+import {
+  isAdminStatsResponse,
+} from "@/lib/adminDeliveryStats";
 import { ApiError, getAdminStats, isRateLimited } from "@/lib/api";
 import { showAdminStatsTitle } from "@/lib/adminStatsTitle";
 import { formatDateTime } from "@/lib/datetime";
 import { expireSession } from "@/lib/session";
-import type { AdminStatsResponse } from "@/types/api";
+import type { AdminStatsResponse, AdminStatsWindow } from "@/types/api";
 import { emptyList, fill, isAuthError, isForbidden } from "../dashboard/shared";
 import { FormAlert } from "../fields";
 import { LoadingCard } from "../RequireSession";
 import { card, primaryButton, secondaryButton, sectionTitle, surface } from "../styles";
+import { AdminDeliveryStats, AdminWindowSelector } from "./AdminDeliveryStats";
 import { ClinicTable } from "./ClinicTable";
 import { DemoSessions } from "./DemoSessions";
 
 /** Outcome of the last read that ended. */
 interface Outcome {
   version: number;
-  error: "notFound" | "rateLimited" | "unknown" | null;
+  error: "notFound" | "rateLimited" | "invalid" | "unknown" | null;
 }
 
 /**
@@ -30,6 +35,7 @@ export function AdminStatsPanel({ epoch }: { epoch: number }) {
   const m = t.adminStats;
   /** Changes to read the figures again. */
   const [version, setVersion] = useState(0);
+  const [period, setPeriod] = useState<AdminStatsWindow>("7d");
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   /** Kept when a later read fails. */
   const [data, setData] = useState<AdminStatsResponse | null>(null);
@@ -43,9 +49,13 @@ export function AdminStatsPanel({ epoch }: { epoch: number }) {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    getAdminStats(signal).then(
-      (stats) => {
+    getAdminStats(signal, period).then(
+      (stats: unknown) => {
         if (signal.aborted) return;
+        if (!isAdminStatsResponse(stats, period)) {
+          setOutcome({ version, error: "invalid" });
+          return;
+        }
         setData(stats);
         setOutcome({ version, error: null });
       },
@@ -63,7 +73,7 @@ export function AdminStatsPanel({ epoch }: { epoch: number }) {
       },
     );
     return () => controller.abort();
-  }, [version, epoch]);
+  }, [version, epoch, period]);
 
   // It only works while rendering, not in the promise above.
   if (outcome?.error === "notFound") notFound();
@@ -74,13 +84,23 @@ export function AdminStatsPanel({ epoch }: { epoch: number }) {
     setVersion((current) => current + 1);
   }
 
+  function changePeriod(next: AdminStatsWindow) {
+    if (next === period) return;
+    setPeriod(next);
+    setVersion((current) => current + 1);
+  }
+
   if (!data) {
     if (!error) return <LoadingCard label={m.loading} />;
     return (
       <div className={card}>
         <FormAlert
           message={
-            error === "rateLimited" ? t.dashboard.errorRateLimited : m.loadFailed
+            error === "rateLimited"
+              ? t.dashboard.errorRateLimited
+              : error === "invalid"
+                ? adminDeliveryTexts[lang].invalid
+                : m.loadFailed
           }
         />
         <button
@@ -121,9 +141,20 @@ export function AdminStatsPanel({ epoch }: { epoch: number }) {
             message={
               error === "rateLimited"
                 ? t.dashboard.errorRateLimited
-                : m.refreshFailed
+                : error === "invalid"
+                  ? adminDeliveryTexts[lang].invalid
+                  : m.refreshFailed
             }
           />
+          {(error === "invalid" || data.smsLatency.window !== period) && (
+            <button
+              type="button"
+              onClick={refresh}
+              className={secondaryButton + " mt-3 w-full sm:w-auto"}
+            >
+              {m.retry}
+            </button>
+          )}
         </div>
       )}
 
@@ -132,6 +163,20 @@ export function AdminStatsPanel({ epoch }: { epoch: number }) {
         className={`space-y-8 transition-opacity ${loading ? "opacity-60" : ""}`}
       >
         <Totals totals={data.totals} />
+        <div className="min-w-0 space-y-6">
+          <AdminWindowSelector value={period} onChange={changePeriod} />
+          {outcome?.error !== "invalid" &&
+          data.smsLatency.window === period ? (
+            <AdminDeliveryStats
+              smsLatency={data.smsLatency}
+              fillByCancellation={data.fillByCancellation}
+            />
+          ) : loading ? (
+            <p role="status" className="text-stone-700">
+              {adminDeliveryTexts[lang].loading}
+            </p>
+          ) : null}
+        </div>
         <DemoSessions
           demoSessions={data.demoSessions}
           generatedAt={data.generatedAt}

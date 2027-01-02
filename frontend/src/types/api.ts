@@ -479,6 +479,52 @@ export interface AdminDailySessions {
   sessions: number;
 }
 
+export type AdminStatsWindow = "7d" | "30d";
+export type AdminLeadTimeBucket = "LT_2H" | "H2_6" | "H6_24" | "GE_24H";
+
+export interface AdminSmsLatency {
+  window: AdminStatsWindow;
+  count: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  /** 0 to 100, like every percentage of the admin statistics. */
+  under30sPct: number | null;
+  failedPct: number | null;
+  queueP50Ms: number | null;
+  queueP95Ms: number | null;
+  carrierP50Ms: number | null;
+  carrierP95Ms: number | null;
+  unresolvedCount: number;
+}
+
+export interface AdminFillByHour {
+  hour: number;
+  cancelled: number;
+  filled: number;
+  fillRatePct: number | null;
+}
+
+export interface AdminFillByLeadTime {
+  bucket: AdminLeadTimeBucket;
+  cancelled: number;
+  filled: number;
+  fillRatePct: number | null;
+  eligibleCancelled: number;
+}
+
+export interface AdminFillByCancellation {
+  window: AdminStatsWindow;
+  totalCancelled: number;
+  filled: number;
+  unfilled: number;
+  fillRatePct: number | null;
+  byHour: AdminFillByHour[];
+  byLeadTime: AdminFillByLeadTime[];
+  fillRateGe2hPct: number | null;
+  eligibleCancelled: number;
+  fillRateGe2hEligiblePct: number | null;
+}
+
 export interface AdminStatsResponse {
   generatedAt: IsoDateString;
   totals: {
@@ -498,6 +544,8 @@ export interface AdminStatsResponse {
   /** Both lists: latest activity first, then highest id. */
   realClinics: AdminClinicStats[];
   internalClinics: AdminClinicStats[];
+  smsLatency: AdminSmsLatency;
+  fillByCancellation: AdminFillByCancellation;
 }
 
 // Erreurs

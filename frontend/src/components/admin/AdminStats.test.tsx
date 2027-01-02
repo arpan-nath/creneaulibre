@@ -9,6 +9,7 @@ import { Footer } from "@/components/Footer";
 import { RouteEffects } from "@/components/RouteEffects";
 import { ApiError, getAdminStats, getMe, listWaitlist } from "@/lib/api";
 import { refreshSession, signIn } from "@/lib/session";
+import { deliveryStats } from "@/test/adminDeliveryStats";
 import { currentUrl, visit } from "@/test/navigation";
 import { renderInLanguage } from "@/test/renderInLanguage";
 import type {
@@ -135,6 +136,7 @@ const STATS: AdminStatsResponse = {
   },
   realClinics: REAL_CLINICS,
   internalClinics: INTERNAL_CLINICS,
+  ...deliveryStats("7d", true),
 };
 
 /** Stands in for the not-found boundary of Next. */
@@ -292,7 +294,7 @@ it("never sends the X-Admin-Token header, reserved for servers", async () => {
   vi.mocked(getMe).mockImplementation(actual.getMe);
   const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
     void init;
-    return Response.json(url.endsWith("/admin/stats") ? STATS : ME);
+    return Response.json(url.endsWith("/admin/stats?window=7d") ? STATS : ME);
   });
   vi.stubGlobal("fetch", fetchMock);
   try {
