@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { Lang } from "@/i18n/dictionaries";
 import * as legal from "@/i18n/legal";
-import { privacy, PRIVACY_BACKUP_RETENTION, PRIVACY_HOSTING_REGION } from "@/i18n/legal";
+import { privacy, PRIVACY_LATEST_BACKUP_RETENTION } from "@/i18n/legal";
 import { renderInLanguage } from "@/test/renderInLanguage";
 import { PrivacyContent } from "./PrivacyContent";
 import { TermsContent } from "./TermsContent";
@@ -89,12 +89,12 @@ const PRIVACY: ExpectedPolicy[] = [
         "Fournisseurs de services",
         [
           "Pour faire fonctionner le service, nous faisons appel aux fournisseurs suivants, chacun pour un rôle précis :",
-          "Railway : hébergement de l'application et de la base de données MySQL, à Amsterdam (Pays-Bas).",
+          "Railway : hébergement de l'application et de la base de données MySQL.",
           "Cloudflare : DNS et acheminement des courriels.",
           "Twilio : envoi des SMS, suivi de leur livraison et réception des réponses de désinscription et de réactivation.",
           "Resend : envoi des courriels transactionnels.",
           "Stripe : facturation des cliniques. Notre base de données conserve les identifiants du client et de l'abonnement chez Stripe, et non les numéros de carte de crédit.",
-          "Les données sont hébergées par Railway à Amsterdam (Pays-Bas), à l'extérieur du Québec. Railway, Cloudflare, Twilio, Resend et Stripe peuvent aussi traiter ou conserver des renseignements dans d'autres pays, selon leurs propres pratiques.",
+          "Les données sont hébergées chez nos fournisseurs. Railway, Cloudflare, Twilio, Resend et Stripe peuvent traiter ou conserver des renseignements dans différents pays, selon leurs propres pratiques.",
           "Une clinique peut s'abonner à son calendrier CréneauLibre depuis une application de calendrier, au moyen d'une adresse secrète. Toute personne ou application qui possède cette adresse peut consulter le nom de la clinique, son fuseau horaire et, pour chaque créneau réservé, offert ou obtenu, le service, les heures de début et de fin, le statut et le nom du praticien. Ce calendrier ne reprend pas les coordonnées enregistrées dans la liste d'attente. Toutefois, si la clinique a importé un calendrier et que le titre d'un événement contenait le nom ou le numéro de téléphone d'un patient, ce titre peut apparaître comme nom du praticien."
         ]
       ],
@@ -105,7 +105,7 @@ const PRIVACY: ExpectedPolicy[] = [
           "Cliniques : les renseignements personnels sont conservés tant que le compte de la clinique est actif ou jusqu'à ce qu'une demande de suppression soit présentée.",
           "Cliniques de démonstration : une tâche automatique supprime de la base de données les cliniques de démonstration créées depuis plus de 24 heures, ainsi que les renseignements qui leur sont liés (comptes, listes d'attente, créneaux, offres, messages et journal d'audit). La suppression n'a pas lieu exactement après 24 heures : elle se fait lors du passage de cette tâche et, si elle échoue, elle est reprise plus tard. Les demandes de désinscription ou de réactivation encore en attente restent enregistrées jusqu'à leur traitement. Le nombre quotidien de démonstrations ouvertes, qui ne contient aucun renseignement personnel, est conservé. Des copies antérieures peuvent subsister dans les sauvegardes et chez les fournisseurs.",
           "Journaux techniques : les journaux techniques de l'application hébergés par Railway sont conservés par Railway pendant une durée qui dépend du forfait utilisé, actuellement 7 jours.",
-          "Sauvegardes : nous faisons manuellement des sauvegardes chiffrées de la base de données. Elles sont conservées pour une durée limitée puis supprimées. Des renseignements supprimés de la base de données peuvent donc subsister dans une sauvegarde antérieure.",
+          "Sauvegardes : Nos sauvegardes chiffrées de la base de données sont conservées 30 jours, puis supprimées automatiquement ; la plus récente est conservée jusqu'à ce qu'une nouvelle la remplace.",
           "Fournisseurs : Twilio conserve par défaut les SMS et leurs enregistrements jusqu'à ce que leur suppression soit demandée ; ils sont accessibles dans ses journaux de messages pendant 13 mois par défaut, puis dans ses archives. Resend conserve, sur ses forfaits Free, Pro et Scale, les courriels et les journaux d'envoi pendant 30 jours. Cloudflare et nos autres fournisseurs conservent certaines données techniques, qui peuvent comprendre des adresses IP, selon leurs propres politiques de conservation.",
           "Lorsqu'une clinique retire une personne de sa liste d'attente, l'inscription est marquée comme annulée, mais ses renseignements restent enregistrés. Les désinscriptions sont enregistrées avec les inscriptions à une liste d'attente : la suppression complète de toutes les inscriptions d'une personne, par exemple avec la suppression d'une clinique, peut aussi supprimer l'enregistrement de sa désinscription. Twilio conserve sa propre liste pour les SMS.",
           "Les demandes de désinscription et de réactivation en attente de traitement sont supprimées de la file d'attente après leur traitement. Une demande que le service ne reconnaît pas y reste jusqu'à son examen par un administrateur."
@@ -193,12 +193,12 @@ const PRIVACY: ExpectedPolicy[] = [
         "Service providers",
         [
           "To run the service, we rely on the following providers, each for a specific role:",
-          "Railway: hosting of the application and the MySQL database, in Amsterdam (Netherlands).",
+          "Railway: hosting of the application and the MySQL database.",
           "Cloudflare: DNS and email routing.",
           "Twilio: SMS delivery, delivery tracking and receipt of unsubscribe and reactivation replies.",
           "Resend: transactional emails.",
           "Stripe: clinic billing. Our database stores the Stripe customer and subscription identifiers, not credit card numbers.",
-          "Data is hosted by Railway in Amsterdam (Netherlands), outside Québec. Railway, Cloudflare, Twilio, Resend and Stripe may also process or store information in other countries, in accordance with their own practices.",
+          "Data is hosted by our service providers. Railway, Cloudflare, Twilio, Resend and Stripe may process or store information in different countries, in accordance with their own practices.",
           "A clinic can subscribe to its CréneauLibre calendar from a calendar application, using a secret address. Anyone or any application with this address can view the clinic name, its time zone and, for each booked, open or claimed slot, the service, start and end times, status and practitioner name. This calendar does not include the contact details stored in the waitlist. However, if the clinic imported a calendar and an event title contained a patient's name or phone number, that title may appear as the practitioner name."
         ]
       ],
@@ -209,7 +209,7 @@ const PRIVACY: ExpectedPolicy[] = [
           "Clinics: personal information is kept for as long as the clinic's account is active or until a deletion request is submitted.",
           "Demo clinics: an automatic task deletes from the database demo clinics created more than 24 hours ago, along with the information linked to them (accounts, waitlists, slots, offers, messages and audit log). Deletion does not happen exactly after 24 hours: it takes place when this task runs and, if it fails, it is tried again later. Unsubscribe or reactivation requests that are still pending remain stored until they are processed. The daily count of demos opened, which contains no personal information, is kept. Earlier copies may remain in backups and with service providers.",
           "Technical logs: Railway keeps the application's technical logs for a period that depends on the plan used, currently 7 days.",
-          "Backups: we manually make encrypted backups of the database. They are kept for a limited time and then deleted. Information deleted from the database may therefore remain in an earlier backup.",
+          "Backups: Our encrypted database backups are kept for 30 days and then deleted automatically; the most recent one is kept until a newer one replaces it.",
           "Service providers: by default, Twilio keeps text messages and their records until deletion is requested; they are available in its message logs for 13 months by default, and then in its archives. On its Free, Pro and Scale plans, Resend keeps emails and sending logs for 30 days. Cloudflare and our other providers keep certain technical data, which may include IP addresses, in accordance with their own retention policies.",
           "When a clinic removes someone from its waitlist, the registration is marked as cancelled, but the person's information remains stored. Opt-outs are recorded with waitlist registrations: completely deleting all of a person's registrations, for example when a clinic is deleted, may also delete the record of their opt-out. Twilio keeps its own list for text messages.",
           "Unsubscribe and reactivation requests waiting to be processed are deleted from the queue after they are processed. A request that the service does not recognize remains there until an administrator reviews it."
@@ -535,24 +535,46 @@ it.each([
     lang: "fr" as const,
     providers: "Fournisseurs de services",
     retention: "Conservation des renseignements",
-    hosting:
-      "Les données sont hébergées par Railway à Amsterdam (Pays-Bas), à l'extérieur du Québec.",
-    backup: "Elles sont conservées pour une durée limitée puis supprimées.",
+    hosting: "Les données sont hébergées chez nos fournisseurs.",
+    rendered:
+      "Sauvegardes : Nos sauvegardes chiffrées de la base de données sont conservées 30 jours, puis supprimées automatiquement ; la plus récente est conservée jusqu'à ce qu'une nouvelle la remplace.",
+    backup:
+      "Nos sauvegardes chiffrées de la base de données sont conservées 30 jours, puis supprimées automatiquement ; la plus récente est conservée jusqu'à ce qu'une nouvelle la remplace.",
+    prefix:
+      "Nos sauvegardes chiffrées de la base de données sont conservées 30 jours, puis supprimées automatiquement ; ",
   },
   {
     lang: "en" as const,
     providers: "Service providers",
     retention: "Data retention",
-    hosting:
-      "Data is hosted by Railway in Amsterdam (Netherlands), outside Québec.",
-    backup: "They are kept for a limited time and then deleted.",
+    hosting: "Data is hosted by our service providers.",
+    rendered:
+      "Backups: Our encrypted database backups are kept for 30 days and then deleted automatically; the most recent one is kept until a newer one replaces it.",
+    backup:
+      "Our encrypted database backups are kept for 30 days and then deleted automatically; the most recent one is kept until a newer one replaces it.",
+    prefix:
+      "Our encrypted database backups are kept for 30 days and then deleted automatically; ",
   },
-])("shows the hosting and backup retention sentences ($lang)", (c) => {
-  expect(PRIVACY_HOSTING_REGION[c.lang]).toBe(c.hosting);
-  expect(PRIVACY_BACKUP_RETENTION[c.lang]).toBe(c.backup);
+])("shows general hosting and the exact backup retention sentence ($lang)", (c) => {
+  expect(c.prefix + PRIVACY_LATEST_BACKUP_RETENTION[c.lang] + ".").toBe(c.backup);
   renderInLanguage(c.lang, <PrivacyContent />);
-  expect(section(c.providers)).toHaveTextContent(PRIVACY_HOSTING_REGION[c.lang]);
-  expect(section(c.retention)).toHaveTextContent(
-    PRIVACY_BACKUP_RETENTION[c.lang],
+  const paragraphs = Array.from(
+    section(c.providers).querySelectorAll("p"),
+    (p) => p.textContent ?? "",
   );
+  expect(paragraphs.some((p) => p.startsWith(c.hosting + " "))).toBe(true);
+  const item = within(section(c.retention))
+    .getAllByRole("listitem")
+    .find((li) => li.textContent === c.rendered);
+  expect(item).toBeDefined();
+  expect(item!.textContent).toBe(c.rendered);
+});
+
+it("does not mention a hosting region in any French or English legal text", () => {
+  const strings = allStrings(legal);
+  expect(strings).toContain(privacy.fr.title);
+  expect(strings).toContain(privacy.en.title);
+  expect(
+    strings.filter((text) => /amsterdam|pays[-‐‑–\s]*bas|netherlands/i.test(text)),
+  ).toEqual([]);
 });

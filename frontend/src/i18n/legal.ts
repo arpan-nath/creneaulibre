@@ -15,18 +15,10 @@ export interface LegalContent {
 
 // Kept out of the dictionaries: only the legal pages need to load these texts.
 
-// PENDING ARPAN DECISION: hosting region. VERIFIED: the application and database data
-// is hosted by Railway in Amsterdam, Netherlands. Confirm the final wording before publishing.
-export const PRIVACY_HOSTING_REGION: Record<Lang, string> = {
-  fr: "Les données sont hébergées par Railway à Amsterdam (Pays-Bas), à l'extérieur du Québec.",
-  en: "Data is hosted by Railway in Amsterdam (Netherlands), outside Québec.",
-};
-
-// PENDING ARPAN DECISION: retention of encrypted backups. Temporary wording; the final
-// retention period will be decided before publishing.
-export const PRIVACY_BACKUP_RETENTION: Record<Lang, string> = {
-  fr: "Elles sont conservées pour une durée limitée puis supprimées.",
-  en: "They are kept for a limited time and then deleted.",
+// PENDING ARPAN CONFIRMATION: keeping the most recent backup until a newer one replaces it.
+export const PRIVACY_LATEST_BACKUP_RETENTION: Record<Lang, string> = {
+  fr: "la plus récente est conservée jusqu'à ce qu'une nouvelle la remplace",
+  en: "the most recent one is kept until a newer one replaces it",
 };
 
 export const privacy: Record<Lang, LegalContent> = {
@@ -151,7 +143,7 @@ export const privacy: Record<Lang, LegalContent> = {
           [
             {
               term: "Railway",
-              text: "hébergement de l'application et de la base de données MySQL, à Amsterdam (Pays-Bas).",
+              text: "hébergement de l'application et de la base de données MySQL.",
             },
             {
               term: "Cloudflare",
@@ -170,7 +162,7 @@ export const privacy: Record<Lang, LegalContent> = {
               text: "facturation des cliniques. Notre base de données conserve les identifiants du client et de l'abonnement chez Stripe, et non les numéros de carte de crédit.",
             },
           ],
-          (PRIVACY_HOSTING_REGION.fr + " Railway, Cloudflare, Twilio, Resend et Stripe peuvent aussi traiter ou conserver des renseignements dans d'autres pays, selon leurs propres pratiques."),
+          "Les données sont hébergées chez nos fournisseurs. Railway, Cloudflare, Twilio, Resend et Stripe peuvent traiter ou conserver des renseignements dans différents pays, selon leurs propres pratiques.",
           "Une clinique peut s'abonner à son calendrier CréneauLibre depuis une application de calendrier, au moyen d'une adresse secrète. Toute personne ou application qui possède cette adresse peut consulter le nom de la clinique, son fuseau horaire et, pour chaque créneau réservé, offert ou obtenu, le service, les heures de début et de fin, le statut et le nom du praticien. Ce calendrier ne reprend pas les coordonnées enregistrées dans la liste d'attente. Toutefois, si la clinique a importé un calendrier et que le titre d'un événement contenait le nom ou le numéro de téléphone d'un patient, ce titre peut apparaître comme nom du praticien.",
         ],
       },
@@ -193,7 +185,7 @@ export const privacy: Record<Lang, LegalContent> = {
             },
             {
               term: "Sauvegardes",
-              text: ("nous faisons manuellement des sauvegardes chiffrées de la base de données. " + PRIVACY_BACKUP_RETENTION.fr + " Des renseignements supprimés de la base de données peuvent donc subsister dans une sauvegarde antérieure."),
+              text: ("Nos sauvegardes chiffrées de la base de données sont conservées 30 jours, puis supprimées automatiquement ; " + PRIVACY_LATEST_BACKUP_RETENTION.fr + "."),
             },
             {
               term: "Fournisseurs",
@@ -371,7 +363,7 @@ export const privacy: Record<Lang, LegalContent> = {
           [
             {
               term: "Railway",
-              text: "hosting of the application and the MySQL database, in Amsterdam (Netherlands).",
+              text: "hosting of the application and the MySQL database.",
             },
             {
               term: "Cloudflare",
@@ -390,7 +382,7 @@ export const privacy: Record<Lang, LegalContent> = {
               text: "clinic billing. Our database stores the Stripe customer and subscription identifiers, not credit card numbers.",
             },
           ],
-          (PRIVACY_HOSTING_REGION.en + " Railway, Cloudflare, Twilio, Resend and Stripe may also process or store information in other countries, in accordance with their own practices."),
+          "Data is hosted by our service providers. Railway, Cloudflare, Twilio, Resend and Stripe may process or store information in different countries, in accordance with their own practices.",
           "A clinic can subscribe to its CréneauLibre calendar from a calendar application, using a secret address. Anyone or any application with this address can view the clinic name, its time zone and, for each booked, open or claimed slot, the service, start and end times, status and practitioner name. This calendar does not include the contact details stored in the waitlist. However, if the clinic imported a calendar and an event title contained a patient's name or phone number, that title may appear as the practitioner name.",
         ],
       },
@@ -413,7 +405,7 @@ export const privacy: Record<Lang, LegalContent> = {
             },
             {
               term: "Backups",
-              text: ("we manually make encrypted backups of the database. " + PRIVACY_BACKUP_RETENTION.en + " Information deleted from the database may therefore remain in an earlier backup."),
+              text: ("Our encrypted database backups are kept for 30 days and then deleted automatically; " + PRIVACY_LATEST_BACKUP_RETENTION.en + "."),
             },
             {
               term: "Service providers",
