@@ -162,8 +162,6 @@ export function ClaimOffer({ token }: { token: string }) {
     return () => controller.abort();
   }, [token, attempt]);
 
-  usePublishClinicName(clinicName);
-
   function retryLoad() {
     setState({ kind: "loading" });
     setAttempt((current) => current + 1);
@@ -238,6 +236,15 @@ export function ClaimOffer({ token }: { token: string }) {
   // and if it leads back to "ready" too late, the offer shows as expired.
   const view: ClaimState =
     state.kind === "ready" && remaining === 0 ? { kind: "expired" } : state;
+
+  // A missing or unreadable offer must not keep showing a name from an earlier read.
+  usePublishClinicName(
+    view.kind === "loading" ||
+      view.kind === "notFound" ||
+      view.kind === "loadError"
+      ? null
+      : clinicName,
+  );
 
   switch (view.kind) {
     case "loading":
