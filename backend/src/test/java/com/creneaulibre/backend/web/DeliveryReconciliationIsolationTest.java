@@ -28,8 +28,13 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
-/** MAJ-2: a slow Twilio answer on the reconciliation does not hold the shared scheduler. */
+/**
+ * MAJ-2: a slow Twilio answer on the reconciliation does not hold the shared scheduler. The context is closed after
+ * this class: its schedulers deliver pending messages and apply opt-outs, which would change the data of later tests.
+ */
 @IntegrationTest
+@org.springframework.test.annotation.DirtiesContext(
+        classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 class DeliveryReconciliationIsolationTest extends ApiTestSupport {
 
     private static final String SID = "SM4444444444444444444444444444abcd";
@@ -43,7 +48,7 @@ class DeliveryReconciliationIsolationTest extends ApiTestSupport {
         twilio.createContext("/", exchange -> {
             entered.countDown();
             try {
-                Thread.sleep(15_000);
+                release.await(20, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -107,10 +112,13 @@ class DeliveryReconciliationIsolationTest extends ApiTestSupport {
                 UPDATE notification_outbox SET provider_accepted_at = '2027-01-15 11:57:00.000000'
                 WHERE provider_message_id = ?""", SID);
 
-        assertThat(entered.await(8, TimeUnit.SECONDS)).isTrue();
-        org.mockito.Mockito.clearInvocations(inbox, retries);
-        verify(inbox, timeout(3_500).atLeastOnce()).applyDue();
-        verify(retries, timeout(3_500).atLeastOnce()).dispatchDue();
-        release.countDown();
+        try {
+            assertThat(entered.await(8, TimeUnit.SECONDS)).isTrue();
+            org.mockito.Mockito.clearInvocations(inbox, retries);
+            verify(inbox, timeout(3_500).atLeastOnce()).applyDue();
+            verify(retries, timeout(3_500).atLeastOnce()).dispatchDue();
+        } finally {
+            release.countDown();
+        }
     }
 }

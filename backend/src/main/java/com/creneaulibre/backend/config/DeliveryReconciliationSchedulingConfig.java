@@ -18,30 +18,35 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 class DeliveryReconciliationSchedulingConfig {
 
     private final DeliveryReconciliationJob reconciliation;
+    private final java.util.List<org.springframework.boot.task.ThreadPoolTaskSchedulerCustomizer> customizers;
 
-    DeliveryReconciliationSchedulingConfig(DeliveryReconciliationJob reconciliation) {
+    DeliveryReconciliationSchedulingConfig(DeliveryReconciliationJob reconciliation,
+            org.springframework.beans.factory.ObjectProvider<org.springframework.boot.task.ThreadPoolTaskSchedulerCustomizer> customizers) {
         this.reconciliation = reconciliation;
+        this.customizers = customizers.orderedStream().toList();
     }
 
     /**
      * The default scheduler of the other tasks. Declared here because a single TaskScheduler bean would otherwise
-     * become the default, and the reconciliation would share its thread with the opt-outs and the retries.
+     * become the default, and the reconciliation would share its thread with the opt-outs and the retries. Built by
+     * Spring Boot, as without this configuration, so that its error handler still logs no personal data.
      */
-    @Bean(destroyMethod = "shutdown")
-    ThreadPoolTaskScheduler taskScheduler() {
-        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(1);
-        scheduler.setThreadNamePrefix("scheduling-");
-        return scheduler;
+    @Bean
+    org.springframework.scheduling.TaskScheduler taskScheduler(
+            org.springframework.beans.factory.ObjectProvider<org.springframework.boot.task.ThreadPoolTaskSchedulerBuilder> threads,
+            org.springframework.beans.factory.ObjectProvider<org.springframework.boot.task.SimpleAsyncTaskSchedulerBuilder> virtual) {
+        var virtualBuilder = virtual.getIfAvailable();
+        return virtualBuilder != null ? virtualBuilder.build() : threads.getObject().build();
     }
 
     @Bean(destroyMethod = "shutdown")
     ThreadPoolTaskScheduler deliveryReconciliationScheduler() {
-        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(1);
-        scheduler.setThreadNamePrefix("delivery-reconciliation-");
-        scheduler.setWaitForTasksToCompleteOnShutdown(false);
-        return scheduler;
+        return new org.springframework.boot.task.ThreadPoolTaskSchedulerBuilder()
+                .poolSize(1)
+                .threadNamePrefix("delivery-reconciliation-")
+                .awaitTermination(false)
+                .customizers(customizers)
+                .build();
     }
 
     @Scheduled(scheduler = "deliveryReconciliationScheduler",

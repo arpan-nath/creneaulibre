@@ -139,24 +139,55 @@ public class InboundOptOuts {
         return Optional.ofNullable(blocking);
     }
 
-    /** Whether the unsubscription of this entry, or of its email in the same clinic, was received and not applied yet. */
-    public boolean isUnsubscriptionPending(Long entryId, Long clinicId, String email) {
+    /** What became of an unsubscription that is not applied to the entry. */
+    public enum PendingUnsubscription {
+        /** Not received. */
+        NONE,
+        /** Received, and about to be applied. */
+        RECEIVED,
+        /** Received, but it waits behind a request of an unknown type, which an administrator has to look at. */
+        BLOCKED
+    }
+
+    /**
+     * About this entry, or its email in the same clinic. An unknown request is not an unsubscription: it blocks the emails,
+     * but the patient must not be told that they are unsubscribed.
+     */
+    public PendingUnsubscription pendingUnsubscription(Long entryId, Long clinicId, String email) {
         String key = ContactNormalizer.email(email);
-        if (key != null) {
-            return pendingOptOut(ContactChannel.EMAIL, clinicId, key).isPresent();
+        if (key == null) {
+            // Without a contact, the requests do not wait for each other (see isNext).
+            return jdbc.queryForList("SELECT id FROM inbound_opt_outs WHERE contact_key IS NULL AND entry_id = ? "
+                    + "AND type = ? AND processed_at IS NULL", Long.class, entryId, Type.UNSUBSCRIBE.name()).isEmpty()
+                    ? PendingUnsubscription.NONE : PendingUnsubscription.RECEIVED;
         }
-        return !jdbc.queryForList("SELECT id FROM inbound_opt_outs WHERE contact_key IS NULL AND entry_id = ? "
-                + "AND processed_at IS NULL", Long.class, entryId).isEmpty();
+        boolean blocked = false;
+        for (InboundOptOut request : pending(ContactChannel.EMAIL, clinicId, key)) {
+            if (request.type() == Type.UNSUBSCRIBE) {
+                return blocked ? PendingUnsubscription.BLOCKED : PendingUnsubscription.RECEIVED;
+            }
+            blocked |= request.type() == Type.UNKNOWN;
+        }
+        return PendingUnsubscription.NONE;
     }
 
     /** In the order in which they must be applied. Compared in Java as well: the collation of MySQL ignores accents. */
     private List<InboundOptOut> pending(ContactChannel channel, Long clinicId, String normalized) {
         return jdbc.query("SELECT " + COLUMNS + " FROM inbound_opt_outs WHERE contact_key = ? AND processed_at IS NULL "
                         + "ORDER BY received_at, id", (rs, row) -> read(rs), normalized).stream()
-                .filter(request -> normalized.equals(request.contactKey()) && (request.type() == Type.UNKNOWN
-                        || request.type().channel() == channel
-                        && (channel == ContactChannel.SMS || Objects.equals(clinicId, request.clinicId()))))
+                .filter(request -> normalized.equals(request.contactKey())
+                        && (request.type() == Type.UNKNOWN || request.type().channel() == channel)
+                        && (channel == ContactChannel.SMS || isAboutClinic(request, clinicId)))
                 .toList();
+    }
+
+    /**
+     * For an email. An unknown request without a clinic could be about any of them: when in doubt, it blocks them all. An
+     * SMS opt-out, known or not, is always about all the clinics.
+     */
+    private static boolean isAboutClinic(InboundOptOut request, Long clinicId) {
+        return Objects.equals(clinicId, request.clinicId())
+                || request.type() == Type.UNKNOWN && request.clinicId() == null;
     }
 
     /**
@@ -164,7 +195,8 @@ public class InboundOptOuts {
      * before it, and would only hide the other contacts.
      *
      * <p>Same contact as in {@link #pending}: the same email in another clinic is not, nor one that the collation of MySQL
-     * finds equal, hence the binary comparison. The other one, useless by itself, uses the index.
+     * finds equal, hence the binary comparison. The other one, useless by itself, uses the index. A request without a
+     * clinic is about all of them: an SMS, or an unknown type.
      *
      * @param afterId only the requests with a higher id, in the order of the ids: so that the caller can go round
      */
@@ -176,7 +208,7 @@ public class InboundOptOuts {
                         SELECT 1 FROM inbound_opt_outs e
                         WHERE e.contact_key = r.contact_key
                             AND CAST(e.contact_key AS BINARY(1020)) = CAST(r.contact_key AS BINARY(1020))
-                            AND COALESCE(e.clinic_id, 0) = COALESCE(r.clinic_id, 0)
+                            AND (e.clinic_id = r.clinic_id OR e.clinic_id IS NULL OR r.clinic_id IS NULL)
                             AND e.processed_at IS NULL
                             AND (e.received_at < r.received_at OR (e.received_at = r.received_at AND e.id < r.id)))
                 ORDER BY r.id LIMIT ?""", Long.class, afterId, column(now), limit));
@@ -189,16 +221,22 @@ public class InboundOptOuts {
                 .map(InboundOptOut::id).findFirst());
     }
 
-    /** @param oldestId of the requests of this type */
-    public record Overdue(Type type, int count, long oldestId) {
+    /** @param oldestId of the requests of this channel */
+    public record Overdue(ContactChannel channel, int count, long oldestId) {
     }
 
-    /** Claimed or not, by type, and never with their contacts. */
+    /**
+     * Claimed or not, by channel, and never with their contacts. The channel is that of the contact, as in
+     * {@link InboundOptOut#isAboutEmail}: an unknown type does not tell it.
+     */
     public List<Overdue> findReceivedBefore(Instant limit) {
         return newTransaction.execute(status -> jdbc.query("""
-                SELECT type, COUNT(*) AS requests, MIN(id) AS oldest FROM inbound_opt_outs
-                WHERE processed_at IS NULL AND received_at < ? GROUP BY type ORDER BY type""",
-                (rs, row) -> new Overdue(Type.of(rs.getString("type")), rs.getInt("requests"), rs.getLong("oldest")),
+                SELECT about_email, COUNT(*) AS requests, MIN(id) AS oldest
+                FROM (SELECT id, CASE WHEN contact_key IS NULL OR contact_key LIKE '%@%' THEN 1 ELSE 0 END AS about_email
+                    FROM inbound_opt_outs WHERE processed_at IS NULL AND received_at < ?) late
+                GROUP BY about_email ORDER BY about_email""",
+                (rs, row) -> new Overdue(rs.getInt("about_email") == 1 ? ContactChannel.EMAIL : ContactChannel.SMS,
+                        rs.getInt("requests"), rs.getLong("oldest")),
                 column(limit)));
     }
 
