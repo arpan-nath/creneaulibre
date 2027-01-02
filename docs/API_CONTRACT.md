@@ -216,8 +216,8 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
 - `POST /api/clinics/{clinicId}/billing/portal` (protected, **`OWNER` only** — `403 FORBIDDEN` for `STAFF`) -> `200 OK` `{ "portalUrl" }`, `400 BAD_REQUEST`, `502 BILLING_PROVIDER_ERROR`, `503 BILLING_NOT_CONFIGURED`.
 - **Admin accounts**: a non-demo clinic with an `OWNER` whose current email is listed in `ADMIN_EMAILS` (case-insensitive), the same rule as for the admin routes. A listed `STAFF` member, the contact email of the clinic and a demo clinic never make an admin account. `adminAccount` describes the clinic: it is the same for its `OWNER` and its `STAFF`. An admin account is exempt from the subscription check, whatever its subscription status; its stored plan, status and trial dates do not change. Removing the owner's email from `ADMIN_EMAILS` ends the exemption.
   - Checkout by an admin account returns `409 ADMIN_ACCOUNT` without any call to Stripe, after the checks for an invalid plan (`400`) and a demo clinic (`403`), and whether or not Stripe is configured.
-    - FR: `Ce compte administrateur est exempté d'abonnement : aucun abonnement n'est nécessaire.`
-    - EN: `This administrator account is exempt from subscription: no subscription is needed.`
+    - FR: `Ce compte administrateur n'a pas besoin d'abonnement.`
+    - EN: `This administrator account doesn't need a subscription.`
   - The billing portal is unchanged, so an admin account that already has a Stripe customer can still manage it.
 - `POST /api/webhooks/stripe` (unauthenticated, raw body HMAC-SHA256 verification).
 
