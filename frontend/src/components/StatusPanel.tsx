@@ -65,7 +65,7 @@ export function StatusPanel({ tone, title, text, children }: StatusPanelProps) {
       >
         {title}
       </h1>
-      <p className="mt-2.5 text-stone-700">{text}</p>
+      <p className="mt-2.5 break-words text-stone-700">{text}</p>
       {children}
     </div>
   );
