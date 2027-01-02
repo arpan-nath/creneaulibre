@@ -63,24 +63,20 @@ class ContactHashConfigTest {
                 .withUserConfiguration(ContactHashConfig.class, ContactHasher.class);
     }
 
-    /** Deletes CONTACT_HASH_KEY and any alternate property for the same setting from every property source. */
+    /** Deletes CONTACT_HASH_KEY from every property source, leaving the configuration of application.yml untouched. */
     private static void removeContactHashKey(org.springframework.core.env.ConfigurableEnvironment environment) {
         var sources = environment.getPropertySources();
         java.util.List<org.springframework.core.env.PropertySource<?>> snapshot = new java.util.ArrayList<>();
         sources.forEach(snapshot::add);
         for (var source : snapshot) {
-            if (source instanceof org.springframework.core.env.CompositePropertySource) {
-                continue; // application.yml and other configuration files: their own key is under app.contact-hash.
-            }
-            if (source.getProperty("CONTACT_HASH_KEY") != null
-                    || source.getProperty("app.contact-hash.key") != null) {
+            if (source.getProperty("CONTACT_HASH_KEY") != null) {
                 if (!(source instanceof org.springframework.core.env.EnumerablePropertySource<?> enumerable)) {
                     sources.remove(source.getName());
                     continue;
                 }
                 java.util.Map<String, Object> remaining = new java.util.LinkedHashMap<>();
                 for (String name : enumerable.getPropertyNames()) {
-                    if (!name.equals("CONTACT_HASH_KEY") && !name.equals("app.contact-hash.key")) {
+                    if (!name.equals("CONTACT_HASH_KEY")) {
                         remaining.put(name, enumerable.getProperty(name));
                     }
                 }
