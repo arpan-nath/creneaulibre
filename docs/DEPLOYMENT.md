@@ -312,7 +312,7 @@ A row whose `type` is unknown (log: `OPT_OUT_NOT_APPLIED id=... unknown type`) s
 - an email with a `clinic_id`: its emails from that clinic only;
 - an email without a `clinic_id`: its emails from **all** the clinics, since nobody knows which one it is about.
 
-Meanwhile, a patient of this email who uses the unsubscribe link gets "service busy" (`503 SERVICE_BUSY`) rather than a confirmation. Their unsubscription is recorded behind the row, and is applied once the row is.
+Meanwhile, a patient of this email who uses the unsubscribe link is told that their request is recorded and that they will no longer receive emails from this clinic (`202 UNSUBSCRIBE_RECORDED_PENDING`), not that it is done. Their unsubscription is recorded behind the row, and is applied once the row is. **This is a promise made to the patient: never delete a pending `UNSUBSCRIBE` row that is not applied.** A patient who has not used the link yet still sees the form.
 
 Inspect it first: find out which version wrote it, and what it means. Then choose, **only with Arpan's approval** for any write in production:
 

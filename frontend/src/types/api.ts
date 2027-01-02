@@ -242,6 +242,14 @@ export interface PublicUnsubscribeDto {
   emailUnsubscribed: boolean;
 }
 
+/** 202: recorded and already refuses emails, but not applied yet. */
+export interface PublicUnsubscribeRecordedDto {
+  code: "UNSUBSCRIBE_RECORDED_PENDING";
+  message: string;
+}
+
+export type PublicUnsubscribeAnswer = PublicUnsubscribeDto | PublicUnsubscribeRecordedDto;
+
 // 9. Billing and Stripe subscriptions
 /** Plans that can be bought through Stripe Checkout. */
 export type PaidPlan = Exclude<SubscriptionPlan, "TRIAL">;
