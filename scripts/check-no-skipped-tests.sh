@@ -2,21 +2,21 @@
 # Fails if the test reports show a skipped or todo test, fewer tests than the minimum, or if there is no report to read.
 # Run it after the whole suite.
 #
-#   ./scripts/check-no-skipped-tests.sh surefire [directory] [minimum]   (default: backend/target/surefire-reports, 2113)
-#   ./scripts/check-no-skipped-tests.sh vitest [file] [minimum]          (default: frontend/coverage/vitest.json, 1133)
+#   ./scripts/check-no-skipped-tests.sh surefire [directory] [minimum]   (default: backend/target/surefire-reports, 2129)
+#   ./scripts/check-no-skipped-tests.sh vitest [file] [minimum]          (default: frontend/coverage/vitest.json, 1222)
 #
 # To change only the minimum, pass an empty path: surefire "" 900
 #
 # Complements check-no-disabled-tests.sh, which reads the sources: this one also sees what is skipped at runtime.
 # The minimum catches the tests that never reach the reports, such as those excluded by tag (@Tag and excludedGroups) or
-# by file pattern. A smaller loss goes unnoticed (Vitest: minimum 1133): raise the minimums as the suites grow.
+# by file pattern. A smaller loss goes unnoticed (Vitest: minimum 1222): raise the minimums as the suites grow.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 case ${1:-} in
-  surefire) report=${2:-"$root/backend/target/surefire-reports"} minimum=${3:-2113} ;;
-  vitest) report=${2:-"$root/frontend/coverage/vitest.json"} minimum=${3:-1133} ;;
+  surefire) report=${2:-"$root/backend/target/surefire-reports"} minimum=${3:-2129} ;;
+  vitest) report=${2:-"$root/frontend/coverage/vitest.json"} minimum=${3:-1222} ;;
   *)
     echo "Usage: $0 surefire [directory] [minimum] | vitest [file] [minimum]" >&2
     exit 2

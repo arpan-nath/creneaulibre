@@ -3,13 +3,13 @@
 import Link from "next/link";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import type { Session } from "@/lib/session";
-import { useTrialDaysLeft } from "@/lib/subscription";
+import { isAdminAccount, useVisibleTrialDaysLeft } from "@/lib/subscription";
 import { secondaryButton } from "../styles";
 import type { MessageKey } from "./shared";
 
 /** Warns that the subscription blocks cancellations, and links to billing. */
 export function SubscriptionAlert({
-  session: { subscriptionStatus, trialEndsAt },
+  session,
   paymentRequired,
 }: {
   session: Session;
@@ -18,10 +18,12 @@ export function SubscriptionAlert({
 }) {
   const { t } = useLanguage();
   const d = t.dashboard;
-  const trialDaysLeft = useTrialDaysLeft(trialEndsAt);
+  const { subscriptionStatus, trialEndsAt } = session;
+  const trialDaysLeft = useVisibleTrialDaysLeft(trialEndsAt, session);
 
   let message: MessageKey | null = null;
-  if (subscriptionStatus === "PAST_DUE") message = "subscriptionPastDue";
+  if (isAdminAccount(session)) message = null;
+  else if (subscriptionStatus === "PAST_DUE") message = "subscriptionPastDue";
   else if (subscriptionStatus === "CANCELED") message = "subscriptionCanceled";
   else if (subscriptionStatus === "TRIALING" && trialDaysLeft === 0) {
     message = "subscriptionTrialOver";

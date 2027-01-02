@@ -660,3 +660,9 @@ check `information_schema` (or the JDBC metadata for indexes) and skip what is a
 - **Lead time.** `starts_at` - `cancelled_at`. Bounds belong to the upper bucket: exactly 2 h is `H2_6`, exactly 6 h is `H6_24`, exactly 24 h is `GE_24H`. The 4 buckets are always returned.
 - **Rates.** One decimal, as `smsLatency`; `null` when the count is 0, never 0.
 - **Window.** Same window as `smsLatency`, rolling, on the time of the cancellation. The start is included and the end is excluded: `now - window <= created_at < now`. An audit dated at or after the request is not counted.
+
+## 2027-01-02 — Admin accounts are exempt from the subscription check
+
+- An internal clinic owned by an administrator would lose the core feature when its 14-day trial ends. A non-demo clinic whose `OWNER` is listed in `ADMIN_EMAILS` (case-insensitive) is therefore exempt from the subscription check of `SlotService.cancel`, the only backend operation that requires a subscription. The rule is shared with the admin routes (`AdminProperties#isAdminAccount`). Only the clinic's `OWNER` counts: a listed `STAFF` member does not exempt a clinic, and a demo clinic is never exempt.
+- The exemption depends only on `ADMIN_EMAILS`: it ends when the owner's email is removed from that list, and the clinic is then subject to the normal subscription check. It is computed on each request, with no migration and no change to stored data, Stripe or the trial duration.
+- Stripe Checkout is refused for an admin account (`409 ADMIN_ACCOUNT`, no call to Stripe), so that nobody subscribes by mistake. FR: `Ce compte administrateur n'a pas besoin d'abonnement.` EN: `This administrator account doesn't need a subscription.` The billing portal remains available to manage a subscription that already exists.

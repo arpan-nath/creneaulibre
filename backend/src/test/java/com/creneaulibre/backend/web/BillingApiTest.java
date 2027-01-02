@@ -36,7 +36,7 @@ class BillingApiTest extends StripeApiTestSupport {
                 {"plan": "TRIAL", "status": "TRIALING", "trialEndsAt": "2027-01-29T12:00:00Z",
                  "currentPeriodEnd": null, "stripeConfigured": true, "hasCustomer": false,
                  "activeWaitlistCount": 0, "filledSlotsThisMonth": 0,
-                 "savedRevenueCentsThisMonth": 0}
+                 "savedRevenueCentsThisMonth": 0, "adminAccount": false}
                 """, JsonCompareMode.STRICT));
     }
 
