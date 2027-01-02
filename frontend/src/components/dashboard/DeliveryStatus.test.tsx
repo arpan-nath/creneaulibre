@@ -572,6 +572,7 @@ describe("a response that does not follow the contract", () => {
     ["an error code that is null", altered({ status: "FAILED", errorCode: null })],
     ["an error code that is a number", altered({ status: "FAILED", errorCode: 30003 })],
     ["an error code of the application", altered({ status: "FAILED", errorCode: "PROVIDER_30006" })],
+    ["an error code of the application for Twilio", altered({ status: "FAILED", errorCode: "TWILIO_21610" })],
     ["an error code that is too long", altered({ status: "FAILED", errorCode: "123456789" })],
   ])("is an error (%s)", async (_, body) => {
     read.mockResolvedValue(raw(body));
