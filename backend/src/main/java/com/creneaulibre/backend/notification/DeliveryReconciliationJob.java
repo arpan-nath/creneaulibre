@@ -1,30 +1,31 @@
 package com.creneaulibre.backend.notification;
 
 import com.creneaulibre.backend.notification.NotificationOutbox.UnresolvedDelivery;
+import com.creneaulibre.backend.notification.OfferNotification.Channel;
+import com.creneaulibre.backend.notification.TwilioMessageStatusClient.Fetch;
 import com.creneaulibre.backend.notification.TwilioMessageStatusClient.MessageStatus;
+import com.creneaulibre.backend.notification.TwilioMessageStatusClient.Outcome;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Safety net of the Twilio delivery status callbacks, which Twilio does not retry by default after a 5xx, and which can
- * arrive before the SID is stored. Reads from Twilio the status of the SMS rows that are still without a final status,
- * and applies it through {@link TwilioDeliveryRecorder}, the same monotonic path as the callbacks, alerts included.
+ * Safety net of the Twilio delivery status callbacks. Reads from Twilio the status of the SMS rows that are still
+ * without a final status, and applies it through {@link TwilioDeliveryRecorder}, the same monotonic path as the
+ * callbacks, alerts included.
  *
- * <p>Bounded: at most {@link #BATCH_SIZE} rows per run, each checked at most once every {@link #MIN_CHECK_INTERVAL}.
- * A row accepted less than {@link #MIN_AGE} ago is left to the callbacks. After the end of the offer plus
- * {@link #GIVE_UP_AFTER_OFFER_END}, a row still without a final status is marked ({@code delivery_unresolved_at}) and
- * counted, so that it is not checked for ever. A Twilio error is retried silently at a later run. Logs ids and counts
- * only.
+ * <p>Bounded: at most {@link #BATCH_SIZE} rows per run, each checked at most once every {@link #MIN_CHECK_INTERVAL},
+ * and a pass stops after {@link #PASS_BUDGET}, or at the first timeout or 429. A row is claimed with a lease, so that
+ * two instances do not ask about the same SID. A row accepted less than {@link #MIN_AGE} ago is left to the callbacks.
+ * After the end of the offer plus {@link #GIVE_UP_AFTER_OFFER_END}, or {@link #GIVE_UP_AFTER_ACCEPTANCE} after the
+ * acceptance when the offer has no end, a last GET is made; if there is still no final status, the row is marked and
+ * the grouped alert {@code DELIVERY_STATUS_UNRESOLVED} is raised. Logs ids, outcomes and counts only.
  */
 @Component
 public class DeliveryReconciliationJob {
@@ -33,23 +34,28 @@ public class DeliveryReconciliationJob {
 
     static final Duration MIN_AGE = Duration.ofMinutes(2);
     static final Duration GIVE_UP_AFTER_OFFER_END = Duration.ofMinutes(15);
+    static final Duration GIVE_UP_AFTER_ACCEPTANCE = Duration.ofMinutes(45);
     static final Duration MIN_CHECK_INTERVAL = Duration.ofMinutes(1);
+    static final Duration LEASE = Duration.ofSeconds(30);
+    static final Duration PASS_BUDGET = Duration.ofSeconds(20);
     static final int BATCH_SIZE = 20;
+
+    static final String UNRESOLVED = "DELIVERY_STATUS_UNRESOLVED";
+    static final String UNAUTHORIZED = "TWILIO_401";
 
     private static final Pattern SAFE_ERROR_CODE = Pattern.compile("^[0-9]{1,8}$");
 
     private final NotificationOutbox outbox;
     private final TwilioDeliveryRecorder recorder;
+    private final OpsAlertService alerts;
     private final TwilioMessageStatusClient twilio;
     private final Clock clock;
-    private final AtomicLong unresolved = new AtomicLong();
-    /** Last check of each row by this instance: a row is asked to Twilio at most once every MIN_CHECK_INTERVAL. */
-    private final Map<Long, Instant> lastChecks = new ConcurrentHashMap<>();
 
-    DeliveryReconciliationJob(NotificationOutbox outbox, TwilioDeliveryRecorder recorder,
+    DeliveryReconciliationJob(NotificationOutbox outbox, TwilioDeliveryRecorder recorder, OpsAlertService alerts,
             Optional<TwilioMessageStatusClient> twilio, Clock clock) {
         this.outbox = outbox;
         this.recorder = recorder;
+        this.alerts = alerts;
         this.twilio = twilio.orElse(null);
         this.clock = clock;
     }
@@ -60,56 +66,88 @@ public class DeliveryReconciliationJob {
             return 0;
         }
         Instant now = clock.instant();
+        long started = System.nanoTime();
         List<UnresolvedDelivery> rows = outbox.findDeliveriesToReconcile(now.minus(MIN_AGE), BATCH_SIZE);
-        lastChecks.keySet().removeIf(id -> rows.stream().noneMatch(row -> row.id() == id)
-                && lastChecks.get(id).plus(GIVE_UP_AFTER_OFFER_END.multipliedBy(4)).isBefore(now));
         int applied = 0;
         for (UnresolvedDelivery row : rows) {
-            Instant last = lastChecks.get(row.id());
-            if (last != null && last.plus(MIN_CHECK_INTERVAL).isAfter(now)) {
+            if (Duration.ofNanos(System.nanoTime() - started).compareTo(PASS_BUDGET) >= 0) {
+                log.info("DELIVERY_RECONCILIATION_BUDGET_REACHED");
+                break;
+            }
+            if (!outbox.claimDeliveryCheck(row.id(), now, now.plus(LEASE), now.minus(MIN_CHECK_INTERVAL))) {
                 continue;
             }
-            lastChecks.put(row.id(), now);
             try {
-                if (reconcile(row, now)) {
+                Step step = reconcile(row, now);
+                if (step == Step.APPLIED) {
                     applied++;
                 }
+                if (step == Step.STOP) {
+                    break;
+                }
             } catch (RuntimeException e) {
-                // Tried again at a later run. Only the class: a message could quote a value.
                 log.warn("DELIVERY_RECONCILIATION_ERROR outboxId={} cause={}", row.id(), e.getClass().getSimpleName());
+            } finally {
+                outbox.releaseDeliveryCheck(row.id());
             }
         }
         return applied;
     }
 
-    private boolean reconcile(UnresolvedDelivery row, Instant now) {
-        if (row.offerEndsAt() != null && now.isAfter(row.offerEndsAt().plus(GIVE_UP_AFTER_OFFER_END))) {
-            if (outbox.markDeliveryUnresolved(row.id(), now)) {
-                log.warn("DELIVERY_STATUS_UNRESOLVED outboxId={} unresolvedCount={}", row.id(),
-                        unresolved.incrementAndGet());
+    private enum Step { CONTINUE, APPLIED, STOP }
+
+    private Step reconcile(UnresolvedDelivery row, Instant now) {
+        boolean givingUp = pastDeadline(row, now);
+        Fetch fetched = twilio.fetch(row.providerMessageId());
+        if (fetched.outcome() == Outcome.TIMEOUT || fetched.outcome() == Outcome.RATE_LIMITED) {
+            log.warn("DELIVERY_RECONCILIATION_STOPPED outboxId={} outcome={}", row.id(), fetched.outcome());
+            return Step.STOP;
+        }
+        if (fetched.outcome() == Outcome.UNAUTHORIZED) {
+            log.error("DELIVERY_RECONCILIATION_UNAUTHORIZED outboxId={}", row.id());
+            alerts.recordFailure(Channel.SMS, UNAUTHORIZED);
+            return Step.STOP;
+        }
+        if (fetched.outcome() != Outcome.OK) {
+            log.warn("DELIVERY_RECONCILIATION_TWILIO outboxId={} outcome={}", row.id(), fetched.outcome());
+            if (givingUp && fetched.outcome() == Outcome.NOT_FOUND) {
+                giveUp(row, now);
             }
-            return false;
+            return Step.CONTINUE;
         }
-        Optional<MessageStatus> fetched = twilio.fetch(row.providerMessageId());
-        outbox.markDeliveryChecked(row.id(), now);
-        if (fetched.isEmpty()) {
-            return false;
+        MessageStatus message = fetched.message();
+        Optional<DeliveryStatus> status = DeliveryStatus.fromTwilio(message.status());
+        if (status.isPresent() && isFinal(status.get())) {
+            String errorCode = status.get().isFailure() && message.errorCode() != null
+                    && SAFE_ERROR_CODE.matcher(message.errorCode()).matches() ? message.errorCode() : null;
+            Instant deliveredAt = status.get() == DeliveryStatus.DELIVERED ? message.dateUpdated() : null;
+            boolean moved = recorder.record(row.providerMessageId(), status.get(), errorCode, deliveredAt).applied();
+            return moved ? Step.APPLIED : Step.CONTINUE;
         }
-        Optional<DeliveryStatus> status = DeliveryStatus.fromTwilio(fetched.get().status());
-        if (status.isEmpty()) {
-            return false;
+        if (status.isPresent()) {
+            recorder.record(row.providerMessageId(), status.get(), null);
         }
-        String errorCode = status.get().isFailure() && fetched.get().errorCode() != null
-                && SAFE_ERROR_CODE.matcher(fetched.get().errorCode()).matches() ? fetched.get().errorCode() : null;
-        boolean moved = recorder.record(row.providerMessageId(), status.get(), errorCode).applied();
-        if (TwilioDeliveryStatusService.CARRIER_OPT_OUT.equals(errorCode)) {
-            recorder.recordCarrierOptOut(row.providerMessageId());
+        if (givingUp) {
+            giveUp(row, now);
         }
-        return moved;
+        return Step.CONTINUE;
     }
 
-    /** Rows given up without a final status, since the start. */
-    public long unresolvedCount() {
-        return unresolved.get();
+    private static boolean isFinal(DeliveryStatus status) {
+        return status == DeliveryStatus.DELIVERED || status.isFailure();
+    }
+
+    private boolean pastDeadline(UnresolvedDelivery row, Instant now) {
+        Instant limit = row.offerEndsAt() != null
+                ? row.offerEndsAt().plus(GIVE_UP_AFTER_OFFER_END)
+                : row.acceptedAt().plus(GIVE_UP_AFTER_ACCEPTANCE);
+        return now.isAfter(limit);
+    }
+
+    private void giveUp(UnresolvedDelivery row, Instant now) {
+        if (outbox.markDeliveryUnresolved(row.id(), now)) {
+            log.warn("{} outboxId={}", UNRESOLVED, row.id());
+            alerts.recordFailure(Channel.SMS, UNRESOLVED);
+        }
     }
 }

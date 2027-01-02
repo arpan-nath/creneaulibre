@@ -198,15 +198,19 @@ class DeliveryReconciliationApiTest extends ApiTestSupport {
         jdbc.update("UPDATE slot_offers SET expires_at = '2027-01-15 11:40:00' WHERE id ="
                 + " (SELECT offer_id FROM notification_outbox WHERE id = ?)", outboxId);
 
+        twilioBody = "{\"status\": \"sent\"}";
         reconciliation.reconcileDue();
 
-        assertThat(requests).isEmpty();
+        // MAJ-3: a last GET before giving up.
+        assertThat(requests).hasSize(1);
         assertThat(jdbc.queryForObject("SELECT delivery_unresolved_at FROM notification_outbox WHERE id = ?",
                 java.time.LocalDateTime.class, outboxId)).isNotNull();
-        assertThat(reconciliation.unresolvedCount()).isEqualTo(1);
+        assertThat(unresolvedInDatabase()).isEqualTo(1);
+        verify(alerts).recordFailure(Channel.SMS, "DELIVERY_STATUS_UNRESOLVED");
 
         reconciliation.reconcileDue();
-        assertThat(reconciliation.unresolvedCount()).isEqualTo(1);
+        assertThat(unresolvedInDatabase()).isEqualTo(1);
+        verify(alerts, times(1)).recordFailure(Channel.SMS, "DELIVERY_STATUS_UNRESOLVED");
     }
 
 
@@ -248,6 +252,107 @@ class DeliveryReconciliationApiTest extends ApiTestSupport {
             }
         }
         assertThat(micros).isEqualTo(123_456);
+    }
+
+
+    /** m-9: a status already written by a callback is not applied again, and does not alert again. */
+    @Test
+    void aStatusAlreadyAppliedByACallbackIsNotAppliedAgain() {
+        jdbc.update("UPDATE notification_outbox SET delivery_status = 'UNDELIVERED', delivery_error_code = '30003' WHERE id = ?",
+                outboxId);
+        twilioBody = "{\"status\": \"undelivered\", \"error_code\": 30003}";
+
+        reconciliation.reconcileDue();
+
+        assertThat(deliveryStatus()).isEqualTo("UNDELIVERED");
+        verify(alerts, org.mockito.Mockito.never()).recordFailure(Channel.SMS, "TWILIO_30003");
+    }
+
+    /** m-9: the reconciliation does not downgrade a delivered row, even when Twilio answers an earlier status. */
+    @Test
+    void reconciliationDoesNotDowngradeADeliveredRow() {
+        jdbc.update("UPDATE notification_outbox SET delivery_status = 'DELIVERED' WHERE id = ?", outboxId);
+        twilioBody = "{\"status\": \"sent\"}";
+        reconciliation.reconcileDue();
+        assertThat(deliveryStatus()).isEqualTo("DELIVERED");
+    }
+
+    /** m-3: delivered_at comes from Twilio date_updated. */
+    @Test
+    void deliveredAtComesFromTwilioDateUpdated() {
+        twilioBody = "{\"status\": \"delivered\", \"date_updated\": \"Fri, 15 Jan 2027 11:58:30 +0000\"}";
+        reconciliation.reconcileDue();
+        assertThat(deliveryStatus()).isEqualTo("DELIVERED");
+        assertThat(jdbc.queryForObject("SELECT delivered_at FROM notification_outbox WHERE id = ?",
+                java.time.LocalDateTime.class, outboxId).toString()).startsWith("2027-01-15T11:58:30");
+    }
+
+    /** m-1: a row leased by another instance is not asked again. */
+    @Test
+    void aRowClaimedByAnotherInstanceIsNotAsked() {
+        jdbc.update("UPDATE notification_outbox SET delivery_claimed_until = '2027-01-15 12:00:30' WHERE id = ?", outboxId);
+        reconciliation.reconcileDue();
+        assertThat(requests).isEmpty();
+    }
+
+    /** m-2: a 429 stops the batch. */
+    @Test
+    void a429StopsTheBatch(CapturedOutput output) {
+        twilioStatus = 429;
+        twilioBody = "{\"message\": \"slow down +15145550199\"}";
+        reconciliation.reconcileDue();
+        assertThat(requests).hasSize(1);
+        assertThat(deliveryStatus()).isEqualTo("ACCEPTED");
+        assertThat(output).contains("RATE_LIMITED").doesNotContain("+15145550199", SID);
+    }
+
+    /** m-2: a 401 raises an alert, because the token is wrong. */
+    @Test
+    void a401RaisesAnAlert(CapturedOutput output) {
+        twilioStatus = 401;
+        reconciliation.reconcileDue();
+        verify(alerts).recordFailure(Channel.SMS, "TWILIO_401");
+        assertThat(output).contains("DELIVERY_RECONCILIATION_UNAUTHORIZED").doesNotContain("reconcile-secret");
+    }
+
+    /** m-7: without an offer end, the limit is the acceptance plus 45 minutes. */
+    @Test
+    void withoutAnOfferEndTheLimitIsAcceptancePlusFortyFiveMinutes() {
+        jdbc.update("UPDATE notification_outbox SET offer_id = 999999901, provider_accepted_at = '2027-01-15 11:20:00' WHERE id = ?",
+                outboxId);
+        twilioBody = "{\"status\": \"sent\"}";
+
+        reconciliation.reconcileDue();
+
+        // Accepted 40 minutes ago: still checked, not given up.
+        assertThat(requests).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT delivery_unresolved_at FROM notification_outbox WHERE id = ?",
+                java.time.LocalDateTime.class, outboxId)).isNull();
+
+        jdbc.update("UPDATE notification_outbox SET provider_accepted_at = '2027-01-15 11:10:00', delivery_checked_at = NULL, delivery_claimed_until = NULL WHERE id = ?",
+                outboxId);
+        requests.clear();
+        reconciliation.reconcileDue();
+
+        // Accepted 50 minutes ago: last GET, then given up.
+        assertThat(requests).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT delivery_unresolved_at FROM notification_outbox WHERE id = ?",
+                java.time.LocalDateTime.class, outboxId)).isNotNull();
+    }
+
+
+    /** m-9 / M2: a callback that arrived before the SID was stored is recovered by the reconciliation. */
+    @Test
+    void aCallbackThatArrivedBeforeTheSidWasStoredIsRecovered() {
+        assertThat(deliveryStatus()).isEqualTo("ACCEPTED");
+        twilioBody = "{\"status\": \"delivered\"}";
+        reconciliation.reconcileDue();
+        assertThat(deliveryStatus()).isEqualTo("DELIVERED");
+    }
+
+    private long unresolvedInDatabase() {
+        return jdbc.queryForObject(
+                "SELECT COUNT(*) FROM notification_outbox WHERE delivery_unresolved_at IS NOT NULL", Long.class);
     }
 
     private long awaitRow() throws InterruptedException {

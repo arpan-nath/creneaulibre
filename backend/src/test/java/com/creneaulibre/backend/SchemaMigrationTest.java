@@ -263,6 +263,7 @@ class SchemaMigrationTest {
                 Map.entry("delivery_error_code", "YES"),
                 Map.entry("delivery_checked_at", "YES"),
                 Map.entry("delivery_unresolved_at", "YES"),
+                Map.entry("delivery_claimed_until", "YES"),
                 Map.entry("created_at", "NO"),
                 Map.entry("updated_at", "NO")));
         assertThat(indexColumnsOf("notification_outbox"))
@@ -312,7 +313,7 @@ class SchemaMigrationTest {
         assertThat(fresh.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = SCHEMA()
                     AND table_name = 'notification_outbox' AND column_name LIKE 'delivery_%'
-                """, Integer.class)).isEqualTo(4);
+                """, Integer.class)).isEqualTo(5);
     }
 
     /**

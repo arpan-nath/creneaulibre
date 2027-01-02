@@ -97,10 +97,8 @@ public class TwilioDeliveryStatusService {
 
         StatusUpdate update;
         try {
+            // A 21610 is recorded in the inbox before the terminal status, inside the recorder.
             update = recorder.record(sid, target, errorCode);
-            if (CARRIER_OPT_OUT.equals(errorCode) && update.found()) {
-                recorder.recordCarrierOptOut(sid);
-            }
         } catch (DataAccessException | TransactionException | OptOutNotRecordedException | OptOutTimeoutException e) {
             // Twilio retries a 503 thanks to the connection overrides of the StatusCallback, and the reconciliation
             // reads the status again later anyway.

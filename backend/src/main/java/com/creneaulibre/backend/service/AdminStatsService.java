@@ -79,8 +79,12 @@ public class AdminStatsService {
                 .collect(Collectors.partitioningBy(clinic -> internalIds.contains(clinic.id())));
         List<ClinicStats> real = clinics.get(false);
         List<ClinicStats> internal = clinics.get(true);
-        SmsLatency latency = SmsLatencyCalculator.compute(
+        SmsLatency computed = SmsLatencyCalculator.compute(
                 window, smsLatency.findFinalSmsSince(now.minus(Duration.ofDays(latencyDays))));
+        SmsLatency latency = new SmsLatency(
+                computed.window(), computed.count(), computed.p50Ms(), computed.p95Ms(), computed.under30sPct(),
+                computed.queueP50Ms(), computed.queueP95Ms(), computed.carrierP50Ms(), computed.carrierP95Ms(),
+                computed.failedPct(), smsLatency.countUnresolvedDeliveries());
         return new AdminStatsResponse(
                 now.truncatedTo(ChronoUnit.SECONDS),
                 new Totals(real.size(), internal.size(), repository.countDemoClinics()),

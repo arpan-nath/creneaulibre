@@ -49,6 +49,41 @@ final class TwilioStatusCallback {
 
     private static boolean isLocal(String host) {
         String lower = host.toLowerCase(Locale.ROOT);
-        return LOCAL_HOSTS.contains(lower) || lower.endsWith(".localhost") || lower.startsWith("127.");
+        while (lower.endsWith(".")) {
+            lower = lower.substring(0, lower.length() - 1);
+        }
+        if (LOCAL_HOSTS.contains(lower) || lower.endsWith(".localhost") || lower.equals("localhost")) {
+            return true;
+        }
+        if (lower.startsWith("[") && lower.endsWith("]")) {
+            lower = lower.substring(1, lower.length() - 1);
+        }
+        return isPrivateAddress(lower);
+    }
+
+    /** Literal addresses only: a host name is not resolved here. */
+    private static boolean isPrivateAddress(String host) {
+        if (host.indexOf(':') >= 0) {
+            return host.equals("::1") || host.equals("::") || host.startsWith("fc") || host.startsWith("fd")
+                    || host.startsWith("fe8") || host.startsWith("fe9") || host.startsWith("fea") || host.startsWith("feb");
+        }
+        String[] parts = host.split("[.]", -1);
+        if (parts.length != 4) {
+            return false;
+        }
+        int[] octets = new int[4];
+        for (int i = 0; i < 4; i++) {
+            if (parts[i].isEmpty() || parts[i].length() > 3 || !parts[i].chars().allMatch(Character::isDigit)) {
+                return false;
+            }
+            octets[i] = Integer.parseInt(parts[i]);
+            if (octets[i] > 255) {
+                return false;
+            }
+        }
+        int a = octets[0];
+        int b = octets[1];
+        return a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31)
+                || (a == 192 && b == 168) || (a == 100 && b >= 64 && b <= 127);
     }
 }

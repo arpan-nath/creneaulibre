@@ -38,7 +38,16 @@ public class SmsLatencyRepository {
                 cutoff);
     }
 
+    /** SMS rows that the reconciliation gave up, without a final status. Read from the database, all windows. */
+    public long countUnresolvedDeliveries() {
+        Long count = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM notification_outbox
+                WHERE channel = 'SMS' AND delivery_unresolved_at IS NOT NULL""", Long.class);
+        return count == null ? 0 : count;
+    }
+
     private static Instant toInstant(LocalDateTime value) {
+
         return value == null ? null : value.toInstant(ZoneOffset.UTC);
     }
 }

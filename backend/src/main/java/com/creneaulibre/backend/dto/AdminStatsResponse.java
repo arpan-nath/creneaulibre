@@ -47,7 +47,8 @@ public record AdminStatsResponse(
             Long queueP95Ms,
             Long carrierP50Ms,
             Long carrierP95Ms,
-            Double failedPct) {
+            Double failedPct,
+            long unresolvedCount) {
     }
 
     public record ClinicStats(

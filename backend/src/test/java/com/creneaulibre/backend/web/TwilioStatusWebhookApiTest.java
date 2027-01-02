@@ -36,6 +36,8 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import com.creneaulibre.backend.consent.InboundOptOuts;
+import com.creneaulibre.backend.consent.OptOutNotRecordedException;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
@@ -68,6 +70,9 @@ class TwilioStatusWebhookApiTest extends ApiTestSupport {
 
     @MockitoSpyBean
     private NotificationSender notificationSender;
+
+    @MockitoSpyBean
+    private InboundOptOuts optOuts;
 
     private long outboxId;
 
@@ -220,7 +225,7 @@ class TwilioStatusWebhookApiTest extends ApiTestSupport {
     @Test
     void busyDatabaseReturns503ServiceBusyWithRetryAfter() throws Exception {
         doThrow(new DataAccessResourceFailureException("Pool exhausted"))
-                .when(outbox).recordDeliveryStatus(any(), any(), any(), any());
+                .when(outbox).recordDeliveryStatus(any(), any(), any(), any(), any());
 
         callback(Map.of("MessageSid", SID, "MessageStatus", "delivered"))
                 .andExpect(status().isServiceUnavailable())
@@ -299,6 +304,42 @@ class TwilioStatusWebhookApiTest extends ApiTestSupport {
                         .header("X-Twilio-Signature", signature))
                 .andExpect(status().isOk());
         assertThat(deliveryStatus()).isEqualTo("DELIVERED");
+    }
+
+
+    /** MAJ-1: if the carrier opt-out cannot be recorded, the terminal status is not committed, and Twilio gets a 5xx. */
+    @Test
+    void a21610WhoseOptOutCannotBeRecordedDoesNotCommitTheTerminalStatus(CapturedOutput output) throws Exception {
+        doThrow(new DataAccessResourceFailureException("inbox unavailable"))
+                .when(optOuts).recordSms(any(), any(), any(), any());
+
+        callback(Map.of("MessageSid", SID, "MessageStatus", "undelivered", "ErrorCode", "21610"))
+                .andExpect(status().isServiceUnavailable());
+
+        assertThat(deliveryStatus()).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForList("SELECT type FROM inbound_opt_outs", String.class)).isEmpty();
+        verify(alerts).recordFailure(Channel.SMS, "CARRIER_OPT_OUT_NOT_RECORDED");
+        assertThat(output).contains("CARRIER_OPT_OUT_NOT_RECORDED");
+    }
+
+    /** m-5: a 21610 is an opt-out, not a delivery failure. The clinic still sees FAILED, without the failure alert. */
+    @Test
+    void a21610IsNotAlertedAsADeliveryFailure() throws Exception {
+        callback(Map.of("MessageSid", SID, "MessageStatus", "undelivered", "ErrorCode", "21610"))
+                .andExpect(status().isOk());
+
+        assertThat(deliveryStatus()).isEqualTo("UNDELIVERED");
+        verify(alerts, org.mockito.Mockito.never()).recordFailure(Channel.SMS, "TWILIO_21610");
+        assertThat(jdbc.queryForList("SELECT type FROM inbound_opt_outs", String.class)).containsExactly("CARRIER_21610");
+    }
+
+    /** m-6: the whole treatment of a 21610 callback stays under 10 seconds. */
+    @Test
+    void a21610CallbackIsTreatedInUnderTenSeconds() throws Exception {
+        long start = System.nanoTime();
+        callback(Map.of("MessageSid", SID, "MessageStatus", "failed", "ErrorCode", "21610"))
+                .andExpect(status().isOk());
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - start)).isLessThan(java.time.Duration.ofSeconds(10));
     }
 
     private ResultActions callback(Map<String, String> params) throws Exception {

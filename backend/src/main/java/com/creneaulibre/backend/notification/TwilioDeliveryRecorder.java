@@ -2,10 +2,13 @@ package com.creneaulibre.backend.notification;
 
 import com.creneaulibre.backend.consent.InboundOptOut;
 import com.creneaulibre.backend.consent.InboundOptOuts;
+import com.creneaulibre.backend.consent.OptOutDeadline;
+import com.creneaulibre.backend.consent.OptOutNotRecordedException;
 import com.creneaulibre.backend.notification.NotificationOutbox.SmsRecipient;
 import com.creneaulibre.backend.notification.NotificationOutbox.StatusUpdate;
 import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,8 +37,23 @@ public class TwilioDeliveryRecorder {
     }
 
     public StatusUpdate record(String sid, DeliveryStatus status, String errorCode) {
-        StatusUpdate update = outbox.recordDeliveryStatus(sid, status, errorCode, clock.instant());
-        if (update.applied() && status.isFailure()) {
+        return record(sid, status, errorCode, null);
+    }
+
+    /**
+     * @param deliveredAt {@code date_updated} of Twilio when the reconciliation read a DELIVERED status; null for a
+     *     callback, whose reception is the delivery time
+     */
+    public StatusUpdate record(String sid, DeliveryStatus status, String errorCode, Instant deliveredAt) {
+        boolean carrierOptOut = CARRIER_OPT_OUT.equals(errorCode) && status.isFailure();
+        if (carrierOptOut && outbox.findSmsRecipient(sid).isPresent()) {
+            // Before the terminal status: if the opt-out cannot be recorded, the status stays open, and the row is
+            // tried again by the next callback or by the reconciliation.
+            recordCarrierOptOut(sid);
+        }
+        StatusUpdate update = outbox.recordDeliveryStatus(sid, status, errorCode, clock.instant(), deliveredAt);
+        // 21610 is an opt-out, not a delivery failure: the patient chose it, and there is nothing to repair.
+        if (update.applied() && status.isFailure() && !carrierOptOut) {
             String alertCode = errorCode != null ? "TWILIO_" + errorCode : "TWILIO_" + status.name();
             log.error("NOTIFICATION_DELIVERY_FAILED outboxId={} offerId={} clinicId={} channel=SMS deliveryStatus={}"
                     + " errorCode={}", update.outboxId(), update.offerId(), update.clinicId(), status.name(), alertCode);
@@ -43,6 +61,8 @@ public class TwilioDeliveryRecorder {
         }
         return update;
     }
+
+    static final String CARRIER_OPT_OUT = "21610";
 
     /**
      * Twilio error 21610: the recipient replied STOP. Recorded in the inbox, as when Twilio refuses the sending, so that
@@ -54,6 +74,17 @@ public class TwilioDeliveryRecorder {
             return;
         }
         log.warn("Twilio error 21610 reported by a delivery status: entry {}", recipient.get().waitlistEntryId());
-        optOuts.recordSms(InboundOptOut.Type.CARRIER_21610, recipient.get().phone(), recipient.get().waitlistEntryId());
+        try {
+            optOuts.recordSms(InboundOptOut.Type.CARRIER_21610, recipient.get().phone(), recipient.get().waitlistEntryId(),
+                    OptOutDeadline.start(STATUS_OPT_OUT_BUDGET));
+        } catch (RuntimeException e) {
+            log.error("{} entry {}: {}", OpsAlertService.CARRIER_OPT_OUT_NOT_RECORDED,
+                    recipient.get().waitlistEntryId(), OptOutNotRecordedException.typeOf(e));
+            alerts.recordFailure(Channel.SMS, OpsAlertService.CARRIER_OPT_OUT_NOT_RECORDED);
+            throw e;
+        }
     }
+
+    /** Keeps the whole treatment of a 21610 status under 10 seconds, opt-out included. */
+    static final java.time.Duration STATUS_OPT_OUT_BUDGET = java.time.Duration.ofSeconds(6);
 }

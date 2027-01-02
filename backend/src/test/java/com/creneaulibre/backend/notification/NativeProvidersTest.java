@@ -363,7 +363,7 @@ class NativeProvidersTest {
     @ParameterizedTest
     @org.junit.jupiter.params.provider.NullAndEmptySource
     @org.junit.jupiter.params.provider.ValueSource(strings = {"   ", "https://localhost:8080", "https://localhost",
-            "http://localhost:8080", "https://127.0.0.1", "http://api.creneaulibre.ca", "https://app.localhost"})
+            "http://localhost:8080", "https://127.0.0.1", "http://api.creneaulibre.ca", "https://app.localhost", "https://localhost.", "https://10.0.0.8", "https://192.168.1.4", "https://172.16.0.2", "https://169.254.1.1"})
     void twilioSendsNoStatusCallbackForAnAbsentLocalOrNonHttpsAddress(String apiBaseUrl) {
         responseStatus = 201;
         responseBody = "{\"sid\": \"SM0123456789abcdef0123456789abcdef\"}";

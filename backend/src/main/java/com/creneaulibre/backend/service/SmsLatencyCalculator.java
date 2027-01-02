@@ -62,7 +62,7 @@ public final class SmsLatencyCalculator {
         }
 
         if (finals == 0) {
-            return new SmsLatency(window, 0, null, null, null, null, null, null, null, null);
+            return new SmsLatency(window, 0, null, null, null, null, null, null, null, null, 0);
         }
 
         Collections.sort(totals);
@@ -79,7 +79,8 @@ public final class SmsLatencyCalculator {
                 queues.isEmpty() ? null : nearestRank(queues, 95),
                 carriers.isEmpty() ? null : nearestRank(carriers, 50),
                 carriers.isEmpty() ? null : nearestRank(carriers, 95),
-                percent(failed, finals));
+                percent(failed, finals),
+                0);
     }
 
     private static double percent(long part, long total) {

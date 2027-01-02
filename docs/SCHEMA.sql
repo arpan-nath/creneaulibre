@@ -188,6 +188,8 @@ CREATE TABLE notification_outbox (
   delivery_checked_at DATETIME(6) NULL,
   -- Set when the reconciliation gave up, after the end of the offer + 15 minutes, without a final status.
   delivery_unresolved_at DATETIME(6) NULL,
+  -- Lease of the instance checking the delivery status.
+  delivery_claimed_until DATETIME(6) NULL,
   -- DATETIME(6) since V10: the latency is measured from the creation, to the microsecond.
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -197,7 +199,8 @@ CREATE TABLE notification_outbox (
   CONSTRAINT uk_outbox_provider_message_id UNIQUE (provider_message_id),
   INDEX idx_outbox_due (status, next_attempt_at, claimed_until),
   INDEX idx_outbox_sms_latency (channel, delivery_status, delivered_at),
-  INDEX idx_outbox_delivery_reconcile (channel, status, delivery_status)
+  INDEX idx_outbox_delivery_reconcile (channel, status, delivery_status),
+  INDEX idx_outbox_sms_created (channel, created_at)
 );
 
 -- Rows to lock (V9): a message and an opt-out of the same contact go one after the other, and a claim waits for neither.

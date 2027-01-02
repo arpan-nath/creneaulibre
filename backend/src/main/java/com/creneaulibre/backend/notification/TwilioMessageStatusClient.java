@@ -5,10 +5,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
-import java.util.Optional;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
@@ -21,9 +23,23 @@ class TwilioMessageStatusClient {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern SAFE_SID = Pattern.compile("^[A-Za-z0-9]{1,64}$");
     private static final int MAX_BODY_BYTES = 64 * 1024;
+    private static final DateTimeFormatter RFC_2822 = DateTimeFormatter.RFC_1123_DATE_TIME;
 
-    /** @param errorCode Twilio error code, digits only; null without any */
-    record MessageStatus(String status, String errorCode) {
+    enum Outcome {
+        OK, UNAUTHORIZED, NOT_FOUND, RATE_LIMITED, SERVER_ERROR, TIMEOUT, OTHER
+    }
+
+    /**
+     * @param errorCode Twilio error code, digits only; null without any
+     * @param dateUpdated {@code date_updated} of the message, or null if Twilio did not give a readable one
+     */
+    record MessageStatus(String status, String errorCode, Instant dateUpdated) {
+    }
+
+    record Fetch(Outcome outcome, MessageStatus message) {
+        static Fetch of(Outcome outcome) {
+            return new Fetch(outcome, null);
+        }
     }
 
     private final RestClient client;
@@ -38,10 +54,9 @@ class TwilioMessageStatusClient {
         this.credentials = HttpHeaders.encodeBasicAuth(twilio.accountSid(), twilio.authToken(), StandardCharsets.UTF_8);
     }
 
-    /** @return empty if Twilio did not answer 2xx with a readable status: tried again at a later run */
-    Optional<MessageStatus> fetch(String sid) {
+    Fetch fetch(String sid) {
         if (sid == null || !SAFE_SID.matcher(sid).matches()) {
-            return Optional.empty();
+            return Fetch.of(Outcome.OTHER);
         }
         URI url = UriComponentsBuilder.fromUri(baseUrl)
                 .pathSegment("2010-04-01", "Accounts", accountSid, "Messages", sid + ".json")
@@ -50,26 +65,54 @@ class TwilioMessageStatusClient {
             return client.get().uri(url)
                     .headers(headers -> headers.setBasicAuth(credentials))
                     .exchange((request, response) -> {
+                        int code = response.getStatusCode().value();
+                        if (code == 401 || code == 403) {
+                            return Fetch.of(Outcome.UNAUTHORIZED);
+                        }
+                        if (code == 404) {
+                            return Fetch.of(Outcome.NOT_FOUND);
+                        }
+                        if (code == 429) {
+                            return Fetch.of(Outcome.RATE_LIMITED);
+                        }
+                        if (code >= 500) {
+                            return Fetch.of(Outcome.SERVER_ERROR);
+                        }
                         if (!response.getStatusCode().is2xxSuccessful()) {
-                            return Optional.<MessageStatus>empty();
+                            return Fetch.of(Outcome.OTHER);
                         }
                         JsonNode body;
                         try {
                             body = JSON.readTree(response.getBody().readNBytes(MAX_BODY_BYTES));
                         } catch (java.io.IOException e) {
-                            return Optional.<MessageStatus>empty();
+                            return Fetch.of(Outcome.OTHER);
                         }
                         String status = body.path("status").asText("");
                         if (status.isBlank()) {
-                            return Optional.<MessageStatus>empty();
+                            return Fetch.of(Outcome.OTHER);
                         }
-                        JsonNode code = body.path("error_code");
-                        String errorCode = code.isIntegralNumber() ? code.asText() : null;
-                        return Optional.of(new MessageStatus(status.toLowerCase(Locale.ROOT), errorCode));
+                        JsonNode error = body.path("error_code");
+                        String errorCode = error.isIntegralNumber() ? error.asText() : null;
+                        return new Fetch(Outcome.OK, new MessageStatus(
+                                status.toLowerCase(Locale.ROOT), errorCode, parseDate(body.path("date_updated").asText(null))));
                     });
+        } catch (ResourceAccessException e) {
+            com.creneaulibre.backend.config.WrappedErrors.throwIfError(e);
+            return Fetch.of(Outcome.TIMEOUT);
         } catch (RuntimeException e) {
             com.creneaulibre.backend.config.WrappedErrors.throwIfError(e);
-            return Optional.empty();
+            return Fetch.of(Outcome.OTHER);
+        }
+    }
+
+    private static Instant parseDate(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return RFC_2822.parse(raw, Instant::from);
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 }

@@ -150,11 +150,21 @@ public class NotificationOutbox {
      */
     public StatusUpdate recordDeliveryStatus(
             String providerMessageId, DeliveryStatus nextStatus, String errorCode, Instant now) {
+        return recordDeliveryStatus(providerMessageId, nextStatus, errorCode, now, now);
+    }
+
+    /**
+     * @param deliveredAt instant stored as {@code delivered_at} when the status becomes DELIVERED; the time of the
+     *     callback, or {@code date_updated} of Twilio when the reconciliation read the status
+     */
+    public StatusUpdate recordDeliveryStatus(
+            String providerMessageId, DeliveryStatus nextStatus, String errorCode, Instant now, Instant deliveredAt) {
         if (providerMessageId == null || providerMessageId.isBlank() || nextStatus == null) {
             return StatusUpdate.NOT_APPLIED;
         }
         LocalDateTime atSeconds = column(now);
         LocalDateTime atMicros = columnMicros(now);
+        LocalDateTime deliveredMicros = columnMicros(deliveredAt == null ? now : deliveredAt);
         return newTransaction.execute(transaction -> {
             int updated = switch (nextStatus) {
                 case ACCEPTED -> jdbc.update("""
@@ -175,7 +185,7 @@ public class NotificationOutbox {
                         SET delivery_status = 'DELIVERED', delivered_at = ?, updated_at = ?
                         WHERE provider_message_id = ? AND status = 'SENT'
                           AND (delivery_status IS NULL OR delivery_status IN ('ACCEPTED', 'SENT'))""",
-                        atMicros, atSeconds, providerMessageId);
+                        deliveredMicros, atSeconds, providerMessageId);
                 case UNDELIVERED, FAILED -> jdbc.update("""
                         UPDATE notification_outbox
                         SET delivery_status = ?, delivery_error_code = ?, updated_at = ?
@@ -214,6 +224,36 @@ public class NotificationOutbox {
                             expires == null ? null : expires.toInstant(ZoneOffset.UTC));
                 },
                 columnMicros(acceptedBefore), limit);
+    }
+
+
+    /**
+     * Takes the row for this instance until {@code leaseUntil}, if no other instance holds it and it was not checked
+     * since {@code checkedBefore}. Atomic: of two instances, only one updates the row.
+     *
+     * @return true if this instance may ask Twilio about the row
+     */
+    public boolean claimDeliveryCheck(long id, Instant now, Instant leaseUntil, Instant checkedBefore) {
+        return jdbc.update("""
+                UPDATE notification_outbox
+                SET delivery_claimed_until = ?, delivery_checked_at = ?
+                WHERE id = ? AND status = 'SENT' AND delivery_unresolved_at IS NULL
+                  AND (delivery_status IS NULL OR delivery_status IN ('ACCEPTED', 'SENT'))
+                  AND (delivery_claimed_until IS NULL OR delivery_claimed_until <= ?)
+                  AND (delivery_checked_at IS NULL OR delivery_checked_at <= ?)""",
+                columnMicros(leaseUntil), columnMicros(now), id, columnMicros(now), columnMicros(checkedBefore)) == 1;
+    }
+
+    public void releaseDeliveryCheck(long id) {
+        jdbc.update("UPDATE notification_outbox SET delivery_claimed_until = NULL WHERE id = ?", id);
+    }
+
+    /** SMS rows that the reconciliation gave up, without a final status. */
+    public long countUnresolvedDeliveries() {
+        Long count = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM notification_outbox
+                WHERE channel = 'SMS' AND delivery_unresolved_at IS NOT NULL""", Long.class);
+        return count == null ? 0 : count;
     }
 
     public void markDeliveryChecked(long id, Instant now) {

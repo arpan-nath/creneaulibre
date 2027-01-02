@@ -42,6 +42,8 @@ public class V10__delivery_status extends BaseJavaMigration {
         addColumn(connection, "delivery_checked_at", "DATETIME(6) NULL");
         // Set when the reconciliation gave up, after the end of the offer + 15 minutes, without a final status.
         addColumn(connection, "delivery_unresolved_at", "DATETIME(6) NULL");
+        // Lease of the instance that is checking the row, so that two instances do not ask Twilio about the same SID.
+        addColumn(connection, "delivery_claimed_until", "DATETIME(6) NULL");
         // Multiple NULLs are allowed by UNIQUE.
         if (!exists(connection, """
                 SELECT COUNT(*) FROM information_schema.table_constraints
@@ -52,6 +54,8 @@ public class V10__delivery_status extends BaseJavaMigration {
         }
         addIndex(connection, "idx_outbox_sms_latency", "channel, delivery_status, delivered_at");
         addIndex(connection, "idx_outbox_delivery_reconcile", "channel, status, delivery_status");
+        // Covers the filter of the latency stats: channel = 'SMS' AND created_at >= ?.
+        addIndex(connection, "idx_outbox_sms_created", "channel, created_at");
         if (!exists(connection, """
                 SELECT COUNT(*) FROM information_schema.columns
                 WHERE table_schema = ? AND LOWER(table_name) = ? AND LOWER(column_name) = ?

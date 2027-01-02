@@ -352,10 +352,11 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
 - `offersSent`: all the offers of the clinic, whatever their status. `offersClaimed`: those with the `CLAIMED` status.
 - `lastActivityAt`: latest of the creation of the clinic, the creation or update of a slot, the creation of a waitlist entry, the sending or claim of an offer, and the audit log. Never `null`.
 - `smsLatency` (optional query param `?window=7d|30d`, default `7d`; invalid value -> `400 INVALID_PARAMETER`):
-  - `{ "window": "7d", "count": 20, "p50Ms": 11000, "p95Ms": 20900, "under30sPct": 90.0, "failedPct": 5.0, "queueP50Ms": 1000, "queueP95Ms": 1900, "carrierP50Ms": 10000, "carrierP95Ms": 19000 }`
+  - `{ "window": "7d", "count": 20, "p50Ms": 11000, "p95Ms": 20900, "under30sPct": 90.0, "failedPct": 5.0, "queueP50Ms": 1000, "queueP95Ms": 1900, "carrierP50Ms": 10000, "carrierP95Ms": 19000, "unresolvedCount": 0 }`
   - Measured on delivered SMS rows (`channel = 'SMS'`, `delivery_status = 'DELIVERED'`) from outbox `created_at` to `delivered_at`, split into queue time (`created_at -> provider_accepted_at`) and carrier time (`provider_accepted_at -> delivered_at`).
   - Uses deterministic nearest-rank percentiles (`ceil((p / 100) * n) - 1` on sorted samples). `count` and the percentiles are those of the delivered SMS.
   - `under30sPct`: SMS delivered in 30 seconds or less (`<= 30000 ms`), divided by all the SMS with a final status, the failed ones included (UNDELIVERED, FAILED, or a sending that failed). `failedPct`: failed SMS, divided by the same total. The window is on the creation of the row, stored to the microsecond. Target: 95% under 30 seconds.
+  - `unresolvedCount`: SMS rows that the reconciliation gave up, without a final status. Counted from the database, over all windows.
   - All percentile and percentage fields are `null` when no SMS has a final status. Aggregates only; never per patient.
 - **No personal data**: the response never contains the name, email, phone or offer token of a patient, nor the email of a user.
 

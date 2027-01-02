@@ -60,7 +60,7 @@ public class InboundOptOuts {
         recordSms(type, phone, entryId, OptOutDeadline.start());
     }
 
-    void recordSms(Type type, String phone, Long entryId, OptOutDeadline deadline) {
+    public void recordSms(Type type, String phone, Long entryId, OptOutDeadline deadline) {
         // Once, whatever the number of attempts: it gives the order.
         Instant receivedAt = clock.instant();
         String key = ContactNormalizer.phone(phone);
