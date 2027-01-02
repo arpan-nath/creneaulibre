@@ -74,6 +74,8 @@ app:
     price-id-solo: ${STRIPE_PRICE_ID_SOLO:}
     price-id-clinic: ${STRIPE_PRICE_ID_CLINIC:}
     api-base-url: ${STRIPE_API_BASE_URL:https://api.stripe.com}
+    # Time allowed to Stripe to answer a request. No environment variable is required.
+    timeout: 20s
   # APP_PUBLIC_BASE_URL : adresse publique du frontend, à la base des liens envoyés aux patients.
   public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:3000}
   # APP_API_PUBLIC_BASE_URL: public address of this API, used to build the links of the .ics calendar feeds

@@ -23,7 +23,8 @@ import org.springframework.context.support.GenericApplicationContext;
 @IntegrationTest
 class TestJvmExitGuardTest {
 
-    private static final Pattern ENDS_THE_JVM = Pattern.compile("System\\s*\\.\\s*exit\\s*\\(|System::exit|getRuntime\\(");
+    private static final Pattern ENDS_THE_JVM = Pattern.compile("System\\s*\\.\\s*exit\\s*\\(|System::exit|getRuntime\\("
+            + "|import\\s+static\\s+java\\s*\\.\\s*lang\\s*\\.\\s*(System|Runtime)\\s*\\.\\s*(exit|halt|getRuntime|\\*)");
     private static final Pattern REAL_EXIT =
             Pattern.compile(ENDS_THE_JVM + "|SystemExit|BackendApplication\\s*(\\.|::)\\s*main|[uU]seMainMethod");
 
@@ -61,6 +62,21 @@ class TestJvmExitGuardTest {
     void noTestRefersToTheRealExit() throws IOException {
         assertThat(filesMatching("src/test/java", REAL_EXIT)).containsExactly("TestJvmExitGuardTest.java");
         assertThat(filesMatching("src/main/java", ENDS_THE_JVM)).containsExactly("SystemExit.java");
+    }
+
+    /** An exit imported statically is called as exit(1), without System. */
+    @Test
+    void detectsExitsImportedStatically() {
+        // Built from parts: this file already names the real exit, and the pieces are never called.
+        String prefix = "import " + "static java.lang.";
+        for (String imported : java.util.List.of(
+                "System.exit;", "System.*;", "Runtime.getRuntime;", "Runtime.*;", "System . exit ;")) {
+            String source = prefix + imported + "\nclass Example { void end() { exit(1); } }";
+            assertThat(ENDS_THE_JVM.matcher(source).find()).as(imported).isTrue();
+            assertThat(REAL_EXIT.matcher(source).find()).as(imported).isTrue();
+        }
+        assertThat(ENDS_THE_JVM.matcher("import static org.junit.jupiter.api.Assertions.assertEquals;").find()).isFalse();
+        assertThat(ENDS_THE_JVM.matcher(prefix + "System.lineSeparator;").find()).isFalse();
     }
 
     private static List<String> filesMatching(String directory, Pattern pattern) throws IOException {

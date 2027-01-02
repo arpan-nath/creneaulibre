@@ -257,6 +257,52 @@ class BillingApiTest extends StripeApiTestSupport {
         assertThat(output).contains("Stripe").doesNotContain(SECRET_KEY, "refus pour");
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.creneaulibre.backend.billing.BillingService billingService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.creneaulibre.backend.config.ApplicationExit exit;
+
+    @Test
+    void aRefusedConnectionToStripeIsABadGateway(CapturedOutput output) throws Exception {
+        setStripeIds("cus_1", null);
+        int port = com.creneaulibre.backend.billing.StripeClientErrorsTest.closedPort();
+        try (var ignored = com.creneaulibre.backend.billing.StripeClientErrorsTest.redirectToPort(billingService, port)) {
+            checkout("{\"plan\": \"SOLO\"}").andExpect(error(502, "BILLING_PROVIDER_ERROR"));
+            portal().andExpect(error(502, "BILLING_PROVIDER_ERROR"));
+        }
+
+        assertThat(CALLS).isEmpty();
+        assertThat(output).contains("ConnectException").doesNotContain(SECRET_KEY);
+        assertThat(((com.creneaulibre.backend.config.RecordingExit) exit).calls()).isEmpty();
+    }
+
+    /** A real server that accepts the connections and never answers: the configured short Stripe read timeout applies. */
+    @Test
+    void aTimeoutOfStripeIsABadGateway(CapturedOutput output) throws Exception {
+        setStripeIds("cus_1", null);
+        try (var server = com.creneaulibre.backend.billing.StripeClientErrorsTest.silentServer();
+                var ignored = com.creneaulibre.backend.billing.StripeClientErrorsTest.redirectToPortWithConfiguredTimeout(
+                        billingService, server.port(), "app.stripe.timeout=200ms");
+                var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            long start = System.nanoTime();
+            var checkout = executor.submit(() -> checkout("{\"plan\": \"SOLO\"}")
+                    .andExpect(error(502, "BILLING_PROVIDER_ERROR")));
+            var portal = executor.submit(() -> portal()
+                    .andExpect(error(502, "BILLING_PROVIDER_ERROR")));
+            checkout.get(40, java.util.concurrent.TimeUnit.SECONDS);
+            portal.get(40, java.util.concurrent.TimeUnit.SECONDS);
+
+            assertThat(server.accepted.get()).isEqualTo(2);
+            assertThat(java.time.Duration.ofNanos(System.nanoTime() - start))
+                    .isBetween(java.time.Duration.ofMillis(180), java.time.Duration.ofSeconds(10));
+        }
+
+        assertThat(output).contains("Stripe call /v1/checkout/sessions failed", "Stripe call /v1/billing_portal/sessions failed")
+                .doesNotContain(SECRET_KEY);
+        assertThat(((com.creneaulibre.backend.config.RecordingExit) exit).calls()).isEmpty();
+    }
+
     /** Even with a Stripe customer, which a demo clinic never has: the refusal comes before any other check. */
     @Test
     void aDemoClinicHasNeitherCheckoutNorPortal() throws Exception {

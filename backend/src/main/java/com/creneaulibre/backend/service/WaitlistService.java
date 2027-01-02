@@ -70,7 +70,7 @@ public class WaitlistService {
 
     /**
      * Adds a patient whose consent is attested by the clinic, for each contact entered. An earlier opt-out of these
-     * contacts in the clinic still applies.          * contacts in the clinic still applies. That of an SMS in another clinic is shown as UNAVAILABLE: see {@link ContactOptOuts}.
+     * contacts in the clinic still applies. That of an SMS in another clinic is shown as UNAVAILABLE: see {@link ContactOptOuts}.
      */
     @Transactional
     public WaitlistEntryDto create(Long clinicId, CreateWaitlistEntryRequest request) {
