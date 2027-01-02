@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { Lang } from "@/i18n/dictionaries";
 import * as legal from "@/i18n/legal";
-import { privacy, PRIVACY_LATEST_BACKUP_RETENTION } from "@/i18n/legal";
+import { privacy, PRIVACY_HOSTING_REGION, PRIVACY_LATEST_BACKUP_RETENTION } from "@/i18n/legal";
 import { renderInLanguage } from "@/test/renderInLanguage";
 import { PrivacyContent } from "./PrivacyContent";
 import { TermsContent } from "./TermsContent";
@@ -94,7 +94,7 @@ const PRIVACY: ExpectedPolicy[] = [
           "Twilio : envoi des SMS, suivi de leur livraison et réception des réponses de désinscription et de réactivation.",
           "Resend : envoi des courriels transactionnels.",
           "Stripe : facturation des cliniques. Notre base de données conserve les identifiants du client et de l'abonnement chez Stripe, et non les numéros de carte de crédit.",
-          "Les données sont hébergées chez nos fournisseurs. Railway, Cloudflare, Twilio, Resend et Stripe peuvent traiter ou conserver des renseignements dans différents pays, selon leurs propres pratiques.",
+          "Les données de CréneauLibre (application et base de données) sont hébergées par Railway à Amsterdam, aux Pays-Bas. Nos fournisseurs Twilio (SMS), Resend (courriels) et Stripe (paiements) peuvent traiter des renseignements aux États-Unis. Cloudflare peut traiter ou conserver des renseignements dans différents pays, selon ses propres pratiques.",
           "Une clinique peut s'abonner à son calendrier CréneauLibre depuis une application de calendrier, au moyen d'une adresse secrète. Toute personne ou application qui possède cette adresse peut consulter le nom de la clinique, son fuseau horaire et, pour chaque créneau réservé, offert ou obtenu, le service, les heures de début et de fin, le statut et le nom du praticien. Ce calendrier ne reprend pas les coordonnées enregistrées dans la liste d'attente. Toutefois, si la clinique a importé un calendrier et que le titre d'un événement contenait le nom ou le numéro de téléphone d'un patient, ce titre peut apparaître comme nom du praticien."
         ]
       ],
@@ -198,7 +198,7 @@ const PRIVACY: ExpectedPolicy[] = [
           "Twilio: SMS delivery, delivery tracking and receipt of unsubscribe and reactivation replies.",
           "Resend: transactional emails.",
           "Stripe: clinic billing. Our database stores the Stripe customer and subscription identifiers, not credit card numbers.",
-          "Data is hosted by our service providers. Railway, Cloudflare, Twilio, Resend and Stripe may process or store information in different countries, in accordance with their own practices.",
+          "CréneauLibre's data (application and database) is hosted by Railway in Amsterdam, the Netherlands. Our providers Twilio (text messages), Resend (email) and Stripe (payments) may process information in the United States. Cloudflare may process or store information in different countries, in accordance with its own practices.",
           "A clinic can subscribe to its CréneauLibre calendar from a calendar application, using a secret address. Anyone or any application with this address can view the clinic name, its time zone and, for each booked, open or claimed slot, the service, start and end times, status and practitioner name. This calendar does not include the contact details stored in the waitlist. However, if the clinic imported a calendar and an event title contained a patient's name or phone number, that title may appear as the practitioner name."
         ]
       ],
@@ -535,7 +535,7 @@ it.each([
     lang: "fr" as const,
     providers: "Fournisseurs de services",
     retention: "Conservation des renseignements",
-    hosting: "Les données sont hébergées chez nos fournisseurs.",
+    hosting: "Les données de CréneauLibre (application et base de données) sont hébergées par Railway à Amsterdam, aux Pays-Bas. Nos fournisseurs Twilio (SMS), Resend (courriels) et Stripe (paiements) peuvent traiter des renseignements aux États-Unis.",
     rendered:
       "Sauvegardes : Nos sauvegardes chiffrées de la base de données sont conservées 30 jours, puis supprimées automatiquement ; la plus récente est conservée jusqu'à ce qu'une nouvelle la remplace.",
     backup:
@@ -547,7 +547,7 @@ it.each([
     lang: "en" as const,
     providers: "Service providers",
     retention: "Data retention",
-    hosting: "Data is hosted by our service providers.",
+    hosting: "CréneauLibre's data (application and database) is hosted by Railway in Amsterdam, the Netherlands. Our providers Twilio (text messages), Resend (email) and Stripe (payments) may process information in the United States.",
     rendered:
       "Backups: Our encrypted database backups are kept for 30 days and then deleted automatically; the most recent one is kept until a newer one replaces it.",
     backup:
@@ -555,7 +555,7 @@ it.each([
     prefix:
       "Our encrypted database backups are kept for 30 days and then deleted automatically; ",
   },
-])("shows general hosting and the exact backup retention sentence ($lang)", (c) => {
+])("shows hosting and the exact backup retention sentence ($lang)", (c) => {
   expect(c.prefix + PRIVACY_LATEST_BACKUP_RETENTION[c.lang] + ".").toBe(c.backup);
   renderInLanguage(c.lang, <PrivacyContent />);
   const paragraphs = Array.from(
@@ -570,11 +570,37 @@ it.each([
   expect(item!.textContent).toBe(c.rendered);
 });
 
-it("does not mention a hosting region in any French or English legal text", () => {
-  const strings = allStrings(legal);
-  expect(strings).toContain(privacy.fr.title);
-  expect(strings).toContain(privacy.en.title);
+it.each([
+  {
+    lang: "fr" as const,
+    providers: "Fournisseurs de services",
+    hosting: "Les données de CréneauLibre (application et base de données) sont hébergées par Railway à Amsterdam, aux Pays-Bas. Nos fournisseurs Twilio (SMS), Resend (courriels) et Stripe (paiements) peuvent traiter des renseignements aux États-Unis.",
+    cloudflare: "Cloudflare peut traiter ou conserver des renseignements dans différents pays, selon ses propres pratiques.",
+    list: "Cloudflare : DNS et acheminement des courriels.",
+  },
+  {
+    lang: "en" as const,
+    providers: "Service providers",
+    hosting: "CréneauLibre's data (application and database) is hosted by Railway in Amsterdam, the Netherlands. Our providers Twilio (text messages), Resend (email) and Stripe (payments) may process information in the United States.",
+    cloudflare: "Cloudflare may process or store information in different countries, in accordance with its own practices.",
+    list: "Cloudflare: DNS and email routing.",
+  },
+])("shows the exact hosting and provider location sentences ($lang)", (c) => {
+  expect(PRIVACY_HOSTING_REGION[c.lang]).toBe(c.hosting);
+  renderInLanguage(c.lang, <PrivacyContent />);
+  const paragraphs = Array.from(
+    section(c.providers).querySelectorAll("p"),
+    (p) => p.textContent,
+  );
+  expect(paragraphs).toContain(c.hosting + " " + c.cloudflare);
   expect(
-    strings.filter((text) => /amsterdam|pays[-‐‑–\s]*bas|netherlands/i.test(text)),
-  ).toEqual([]);
+    within(section(c.providers))
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toContain(c.list);
+  const hostingParagraphs = Array.from(
+    screen.getByRole("article").querySelectorAll("p, li"),
+    (item) => item.textContent ?? "",
+  ).filter((text) => /Amsterdam|Pays-Bas|Netherlands/.test(text));
+  expect(hostingParagraphs).toEqual([c.hosting + " " + c.cloudflare]);
 });
