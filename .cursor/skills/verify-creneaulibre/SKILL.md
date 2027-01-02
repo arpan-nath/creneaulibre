@@ -35,7 +35,7 @@ MySQL 8, required for anything that touches locks, transactions, queries or migr
 
 Without a local MySQL 8, rely on the CI job `backend-mysql` and say so in the PR.
 
-Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports of the **whole suite**. The script fails if they are missing or empty, if a test was skipped, or if there are fewer than 2113 tests:
+Pass means 0 failures, 0 errors **and 0 skipped**. After the tests, check the reports of the **whole suite**. The script fails if they are missing or empty, if a test was skipped, or if there are fewer than 2124 tests:
 
 ```bash
 ./scripts/check-no-skipped-tests.sh surefire
@@ -59,9 +59,9 @@ Defined in `.github/workflows/ci.yml`:
 | Job | Name in GitHub | Proves |
 | --- | --- | --- |
 | `guards` | Guards (No Disabled Tests) | no test is disabled, skipped or focused; no build skips them |
-| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 2113 tests |
-| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 2113 tests |
-| `backend-mysql-97` | Backend (Spring Boot — MySQL 9.7.4) | same suite on the version of production, 0 skipped, at least 2113 tests |
+| `backend` | Backend (Spring Boot — H2) | full backend suite on H2, 0 skipped, at least 2124 tests |
+| `backend-mysql` | Backend (Spring Boot — MySQL 8) | same suite, real MySQL 8 locks, 0 skipped, at least 2124 tests |
+| `backend-mysql-97` | Backend (Spring Boot — MySQL 9.7.4) | same suite on the version of production, 0 skipped, at least 2124 tests |
 | `frontend` | Frontend (Next.js) | tests, 0 skipped or todo, at least 1021 tests, lint, types and build |
 
 GitHub does not enforce this yet: `main` had no branch protection on 2026-12-31. Check the five jobs before merging.
