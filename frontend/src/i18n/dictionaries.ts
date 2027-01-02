@@ -2,7 +2,7 @@ const fr = {
   /** Browser tab titles; the dashboard pages use the names of `nav`. */
   titles: {
     home: "Vos rendez-vous annulés trouvent preneur",
-    login: "Espace clinique",
+    login: "Espace professionnel",
     claim: "Réclamer un créneau",
     waitlist: "Liste d'attente",
     unsubscribe: "Désinscription",
@@ -16,7 +16,7 @@ const fr = {
     text: "L'adresse est peut-être incomplète, ou la page n'existe plus.",
     home: "Aller à l'accueil",
     patient:
-      "Vous veniez d'un SMS ou d'un courriel de votre clinique ? Rouvrez le lien au complet depuis le message.",
+      "Vous veniez d'un SMS ou d'un courriel de votre établissement ? Rouvrez le lien au complet depuis le message.",
   },
   /** Any page that crashed, including those of the patients. */
   pageError: {
@@ -32,7 +32,7 @@ const fr = {
   },
   header: {
     home: "CréneauLibre, accueil",
-    login: "Espace clinique",
+    login: "Espace professionnel",
     trial: "Essai gratuit",
     skip: "Aller au contenu",
     dashboard: "Tableau de bord",
@@ -87,7 +87,7 @@ const fr = {
       "Le créneau lui est attribué. Les autres voient aussitôt qu'il n'est plus libre.",
     startTitle: "Ce qu'il vous faut pour commencer",
     startIntro:
-      "Un nom de clinique, un courriel et un mot de passe. Le reste se fait dans le tableau de bord, qui vous guide.",
+      "Un nom d'établissement, un courriel et un mot de passe. Le reste se fait dans le tableau de bord, qui vous guide.",
     start1Title: "Inscrivez vos services",
     start1Text: "Un nom, une durée et, si vous le voulez, un prix.",
     start2Title: "Affichez votre code QR",
@@ -157,7 +157,7 @@ const fr = {
       "La démo n'a pas pu démarrer. Réessayez dans un instant.",
   },
   auth: {
-    title: "Espace clinique",
+    title: "Espace professionnel",
     intro:
       "Gérez vos annulations et votre liste d'attente au même endroit.",
     trialNote: "14 jours d'essai gratuit, sans carte de crédit.",
@@ -166,7 +166,7 @@ const fr = {
     modes: "Connexion ou inscription",
     loginTab: "Connexion",
     registerTab: "Inscription",
-    clinicName: "Nom de la clinique",
+    clinicName: "Nom de votre établissement",
     email: "Courriel",
     password: "Mot de passe",
     passwordHint: "Au moins 8 caractères.",
@@ -177,15 +177,15 @@ const fr = {
     registerSubmit: "Créer le compte",
     registerLoading: "Création du compte…",
     required: "Ce champ est requis.",
-    emailInvalid: "Entrez un courriel valide, par exemple nom@clinique.ca.",
+    emailInvalid: "Entrez un courriel valide, par exemple nom@exemple.ca.",
     passwordShort: "Le mot de passe doit contenir au moins 8 caractères.",
     errorCredentials: "Courriel ou mot de passe incorrect.",
     errorEmailTaken:
       "Un compte existe déjà avec ce courriel. Connectez-vous plutôt.",
     errorClinicTaken:
-      "Une clinique est déjà inscrite sous ce nom. Choisissez un autre nom, par exemple en ajoutant votre quartier ou votre ville.",
+      "Un établissement est déjà inscrit sous ce nom. Choisissez un autre nom, par exemple en ajoutant votre quartier ou votre ville.",
     errorConflict:
-      "Ces informations sont déjà utilisées par un autre compte. Modifiez le nom de la clinique ou le courriel, ou connectez-vous.",
+      "Ces informations sont déjà utilisées par un autre compte. Modifiez le nom de votre établissement ou le courriel, ou connectez-vous.",
     errorInvalid:
       "Certaines informations ont été refusées. Vérifiez les champs et réessayez.",
     errorNetwork:
@@ -218,7 +218,7 @@ const fr = {
     openGoogleCalendar: "Ouvrir dans Google Agenda",
     newTab: "nouvel onglet",
     calendarTitle: "{service} – {clinic}",
-    calendarDetails: "Praticien : {practitioner}\nClinique : {clinic}",
+    calendarDetails: "Praticien : {practitioner}\nÉtablissement : {clinic}",
     takenTitle: "Quelqu’un a répondu avant vous",
     takenText: "Cette place est déjà prise.",
     expiredTitle: "Cette offre a expiré",
@@ -230,7 +230,7 @@ const fr = {
     ineligibleTitle: "Cette offre n’est plus disponible pour vous",
     ineligibleText:
       "Votre inscription sur la liste d’attente a été annulée ou a déjà obtenu un créneau. Ce lien ne permet plus de prendre cette place.",
-    ineligibleContact: "Contactez la clinique si vous avez des questions.",
+    ineligibleContact: "Contactez l'établissement si vous avez des questions.",
     notFoundTitle: "Offre introuvable",
     notFoundText:
       "Vérifiez que le lien du SMS ou du courriel est complet, puis ouvrez-le de nouveau.",
@@ -251,7 +251,7 @@ const fr = {
     title: "Liste d'attente",
     intro:
       "Si un rendez-vous est annulé, vous recevez une alerte rapide avec un lien pour prendre la place. Aucun compte à créer.",
-    clinic: "Clinique",
+    clinic: "Établissement",
     service: "Service",
     servicePlaceholder: "Choisir un service",
     serviceOption: "{name} ({minutes} min)",
@@ -281,18 +281,18 @@ const fr = {
     phoneRejected:
       "Ce numéro de téléphone n'a pas été accepté. Vérifiez-le, par exemple 514 555-0199.",
     consentRequired:
-      "Cochez cette case pour que la clinique puisse vous prévenir.",
+      "Cochez cette case pour que l'établissement puisse vous prévenir.",
     errorInvalid:
       "Certaines informations ont été refusées. Vérifiez les champs et réessayez.",
     errorNotFound:
-      "Cette clinique ou ce service est introuvable. Rechargez la clinique pour voir les services offerts.",
+      "Cet établissement ou ce service est introuvable. Rechargez la page pour voir les services offerts.",
     errorUncertain:
       "Nous n'avons pas pu confirmer votre inscription. Vérifiez votre connexion et réessayez : si elle est déjà enregistrée, nous vous le dirons.",
     errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
     errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
     errorBusy:
       "Service momentanément occupé, réessayez dans quelques secondes.",
-    reloadClinic: "Recharger la clinique",
+    reloadClinic: "Recharger la page",
     joinedTitle: "Vous êtes sur la liste d'attente",
     joinedTextEmail:
       "Si un créneau se libère, vous recevrez un courriel avec un lien pour le réclamer.",
@@ -304,13 +304,13 @@ const fr = {
       "Premier arrivé, premier servi : ouvrez le lien dès que vous le recevez. D'ici là, vous n'avez rien à faire.",
     alreadyTitle: "Vous êtes déjà sur la liste d'attente pour ce service",
     alreadyText:
-      "Tout est en ordre : votre inscription est bien enregistrée. La clinique vous préviendra si un créneau se libère.",
+      "Tout est en ordre : votre inscription est bien enregistrée. L'établissement vous préviendra si un créneau se libère.",
     closedTitle: "La liste d'attente n'est pas encore ouverte",
     closedText:
-      "{clinic} n'offre aucun service en ligne pour l'instant. Revenez plus tard ou contactez la clinique.",
-    notFoundTitle: "Clinique introuvable",
+      "{clinic} n'offre aucun service en ligne pour l'instant. Revenez plus tard ou contactez l'établissement.",
+    notFoundTitle: "Établissement introuvable",
     notFoundText:
-      "Vérifiez que le lien est complet, ou demandez à votre clinique de vous l'envoyer de nouveau.",
+      "Vérifiez que le lien est complet, ou demandez à votre établissement de vous l'envoyer de nouveau.",
     loadErrorTitle: "Une erreur est survenue",
     loadErrorText:
       "Impossible d'afficher la liste d'attente. Vérifiez votre connexion et réessayez.",
@@ -321,13 +321,13 @@ const fr = {
     title: "Se désinscrire des courriels de {clinic} ?",
     text: "Vous ne recevrez plus de courriels de {clinic} au sujet des places libérées.",
     /** Replaces {clinic} when the API gives no name. */
-    clinicFallback: "votre clinique",
+    clinicFallback: "votre établissement",
     submit: "Confirmer la désinscription",
     submitting: "Désinscription en cours…",
     doneTitle: "Vous êtes désinscrit des courriels de {clinic}.",
     doneText: "Vous n'avez rien d'autre à faire. Vous pouvez fermer cette page.",
     /** Approved text: do not change without a green light. */
-    recorded: "Votre demande est enregistrée. Vous ne recevrez plus de courriels de cette clinique.",
+    recorded: "Votre demande est enregistrée. Vous ne recevrez plus de courriels de cet établissement.",
     notFoundTitle: "Lien non valide",
     notFoundText: "Ce lien de désinscription n'est pas valide ou a expiré.",
     errorTitle: "Une erreur est survenue",
@@ -362,7 +362,7 @@ const fr = {
     optional: "facultatif",
     required: "Ce champ est requis.",
     errorSession: "Votre session a expiré. Reconnectez-vous.",
-    errorForbidden: "Vous n'avez pas accès à ces données de clinique.",
+    errorForbidden: "Vous n'avez pas accès aux données de cet établissement.",
     errorSubscription:
       "Cette action exige un abonnement actif. Consultez la page Facturation.",
     errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
@@ -465,7 +465,7 @@ const fr = {
       "Affichez ce code QR au comptoir ou partagez le lien : vos clients s'ajoutent à la liste d'attente sans vous appeler.",
     qrAlt: "Code QR menant à la liste d'attente de {clinic}",
     qrUnavailable:
-      "Le code QR de votre clinique n'est pas disponible pour l'instant.",
+      "Le code QR de votre établissement n'est pas disponible pour l'instant.",
     qrLoading: "Création du code QR…",
     qrFailed:
       "Le code QR n'a pas pu être créé. Le lien ci-dessous fonctionne quand même.",
@@ -524,7 +524,7 @@ const fr = {
     consentMissing: "Consentement manquant",
     consentOptedOutSms: "Désinscrit (STOP)",
     consentOptedOutEmail: "Désinscrit",
-    smsOptOutScope: "S'applique à toutes les cliniques CréneauLibre",
+    smsOptOutScope: "S'applique à tous les établissements CréneauLibre",
     consentUnavailableSms: "SMS indisponible",
     consentUnavailableEmail: "Courriel indisponible",
     consentUnknown: "Statut inconnu",
@@ -534,7 +534,7 @@ const fr = {
     attestConflict:
       "Ce consentement ne peut pas être confirmé pour l'instant. Vérifiez le statut du patient dans la liste avant de réessayer.",
     attestOptedOut:
-      "Ce patient s'est désinscrit de ce canal : la clinique ne peut pas le réactiver.",
+      "Ce patient s'est désinscrit de ce canal : l'établissement ne peut pas le réactiver.",
     attestNoContact: "Ce patient n'a pas de coordonnée pour ce canal.",
     attestUnavailable: "Les SMS ne sont pas disponibles pour ce numéro.",
     attestInactive: "Cette inscription n'est plus active.",
@@ -582,7 +582,7 @@ const fr = {
     newSlotTitle: "Nouveau créneau",
     addSlotSubmit: "Ajouter le créneau",
     endComputed: "Calculée selon la durée du service ({count} min). Vous pouvez la modifier.",
-    practitionerPicks: "Praticiens de la clinique",
+    practitionerPicks: "Praticiens de l'établissement",
     weekPicker: "Choisir un jour",
     weekPrevious: "Semaine précédente",
     weekNext: "Semaine suivante",
@@ -663,11 +663,11 @@ const fr = {
     cancelOnly: "Annuler le rendez-vous",
     cancelAnyway: "Annuler le rendez-vous quand même",
     cancelKeep: "Garder le rendez-vous",
-    contactTitle: "Coordonnées de la clinique",
+    contactTitle: "Coordonnées de l'établissement",
     contactText:
       "Elles apparaissent sur la page de confirmation du patient et dans l'invitation de calendrier (.ics).",
     contactAddress: "Adresse",
-    contactPhone: "Téléphone de la clinique",
+    contactPhone: "Téléphone de l'établissement",
     contactNone: "Non renseigné",
     contactSave: "Enregistrer",
     contactSaving: "Enregistrement…",
@@ -677,14 +677,14 @@ const fr = {
     contactUncertain:
       "Nous n'avons pas pu confirmer l'enregistrement. Vérifiez votre connexion et réessayez.",
     contactBusy:
-      "Service momentanément occupé. Vérifiez les coordonnées enregistrées de la clinique, puis réessayez dans quelques secondes.",
+      "Service momentanément occupé. Vérifiez les coordonnées enregistrées de l'établissement, puis réessayez dans quelques secondes.",
     contactForbidden:
-      "Seul le propriétaire de la clinique peut modifier ces coordonnées.",
+      "Seul le propriétaire de l'établissement peut modifier ces coordonnées.",
   },
   nav: {
-    label: "Pages de la clinique",
+    label: "Pages de l'établissement",
     mobileLabel: "Navigation rapide",
-    moreLabel: "Autres pages de la clinique",
+    moreLabel: "Autres pages de l'établissement",
     daily: "Au quotidien",
     management: "Gestion",
     schedule: "Horaire",
@@ -711,13 +711,13 @@ const fr = {
     loadFailed:
       "Impossible de charger l'équipe. Vérifiez votre connexion et réessayez.",
     ownerOnly:
-      "Seul le propriétaire de la clinique peut inviter ou retirer des membres de l'équipe.",
+      "Seul le propriétaire de l'établissement peut inviter ou retirer des membres de l'équipe.",
     membersTitle: "Membres actifs",
     you: "Vous",
     memberSince: "Membre depuis : {date}",
     remove: "Retirer",
     removeQuestion:
-      "Retirer {email} de l'équipe ? Cette personne n'aura plus accès à la clinique.",
+      "Retirer {email} de l'équipe ? Cette personne n'aura plus accès à l'établissement.",
     removeConfirm: "Confirmer le retrait",
     removing: "Retrait en cours…",
     removed: "Retrait de l'équipe effectué : {email}.",
@@ -735,7 +735,7 @@ const fr = {
     invited:
       "Invitation créée pour {email}. Copiez son lien dans les invitations en attente et envoyez-le à cette personne.",
     required: "Ce champ est requis.",
-    emailInvalid: "Entrez un courriel valide, par exemple nom@clinique.ca.",
+    emailInvalid: "Entrez un courriel valide, par exemple nom@exemple.ca.",
     errorPending:
       "Une invitation est déjà en attente pour ce courriel. Copiez son lien dans la liste, ou révoquez-la pour en créer une autre.",
     errorEmailTaken:
@@ -760,7 +760,7 @@ const fr = {
       "Cette invitation n'est plus en attente. La liste est en cours d'actualisation.",
     revokeUncertain:
       "Nous n'avons pas pu confirmer la révocation. Vérifiez votre connexion, puis la liste avant de réessayer.",
-    errorForbidden: "Seul le propriétaire de la clinique peut faire cette action.",
+    errorForbidden: "Seul le propriétaire de l'établissement peut faire cette action.",
     errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
     errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
   },
@@ -768,7 +768,7 @@ const fr = {
     loading: "Chargement de votre invitation…",
     title: "Rejoignez l'équipe de {clinic}",
     intro: "Choisissez un mot de passe pour créer votre compte.",
-    clinic: "Clinique",
+    clinic: "Établissement",
     email: "Courriel",
     expires: "Invitation valable jusqu'au",
     password: "Mot de passe",
@@ -784,13 +784,13 @@ const fr = {
     retry: "Réessayer",
     notFoundTitle: "Invitation introuvable",
     notFoundText:
-      "Vérifiez que le lien est complet, ou demandez à la clinique de vous l'envoyer de nouveau.",
+      "Vérifiez que le lien est complet, ou demandez à l'établissement de vous l'envoyer de nouveau.",
     expiredTitle: "Cette invitation a expiré",
     expiredText:
-      "Demandez au propriétaire de la clinique de vous envoyer une nouvelle invitation.",
+      "Demandez au propriétaire de l'établissement de vous envoyer une nouvelle invitation.",
     revokedTitle: "Cette invitation a été révoquée",
     revokedText:
-      "Ce lien ne permet plus de rejoindre l'équipe. Contactez le propriétaire de la clinique si vous avez des questions.",
+      "Ce lien ne permet plus de rejoindre l'équipe. Contactez le propriétaire de l'établissement si vous avez des questions.",
     usedTitle: "Cette invitation n'est plus disponible",
     usedText:
       "Elle a déjà été utilisée. Si vous avez créé votre compte, connectez-vous avec votre courriel et votre mot de passe.",
@@ -801,7 +801,7 @@ const fr = {
     sessionText:
       "Votre session n'a toutefois pas pu s'ouvrir. Vérifiez votre connexion et que votre navigateur accepte les témoins (cookies), puis réessayez ou connectez-vous.",
     errorEmailTaken:
-      "Un compte existe déjà avec ce courriel. Connectez-vous, ou demandez à la clinique d'inviter une autre adresse.",
+      "Un compte existe déjà avec ce courriel. Connectez-vous, ou demandez à l'établissement d'inviter une autre adresse.",
     errorInvalid:
       "Ce mot de passe a été refusé. Choisissez-en un autre d'au moins 8 caractères.",
     errorUncertain:
@@ -818,11 +818,11 @@ const fr = {
       "Impossible de charger le calendrier. Vérifiez votre connexion et réessayez.",
     feedTitle: "S'abonner au calendrier",
     feedText:
-      "Ajoutez ce lien à votre application de calendrier pour y voir les créneaux de la clinique. Ils s'y mettent à jour automatiquement.",
+      "Ajoutez ce lien à votre application de calendrier pour y voir les créneaux de l'établissement. Ils s'y mettent à jour automatiquement.",
     feedPrivate:
-      "Ce lien est privé : toute personne qui l'a peut voir les créneaux de la clinique.",
+      "Ce lien est privé : toute personne qui l'a peut voir les créneaux de l'établissement.",
     feedUrl: "Lien privé du calendrier",
-    timezone: "Fuseau horaire de la clinique",
+    timezone: "Fuseau horaire de l'établissement",
     setupTitle: "Comment l'ajouter",
     google: "Google Agenda",
     googleSteps:
@@ -845,7 +845,7 @@ const fr = {
     rotated:
       "Le lien est régénéré. L'ancien ne fonctionne plus : utilisez celui affiché ci-dessus.",
     rotateOwnerOnly:
-      "Seul le propriétaire de la clinique peut régénérer ce lien privé.",
+      "Seul le propriétaire de l'établissement peut régénérer ce lien privé.",
     rotateUncertain:
       "Nous n'avons pas pu confirmer la régénération. Vérifiez votre connexion, actualisez la page, puis copiez de nouveau le lien.",
     importTitle: "Importer un fichier .ics",
@@ -888,7 +888,7 @@ const fr = {
       "Ce service est introuvable. Choisissez-en un autre dans la liste actualisée.",
     errorUncertain:
       "Nous n'avons pas pu confirmer l'importation. Vérifiez votre connexion et réessayez : les créneaux déjà importés seront ignorés.",
-    errorForbidden: "Vous n'avez pas accès au calendrier de cette clinique.",
+    errorForbidden: "Vous n'avez pas accès au calendrier de cet établissement.",
     errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
     errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
   },
@@ -909,7 +909,7 @@ const fr = {
     notConfigured:
       "Stripe n'est pas encore configuré dans cet environnement : le paiement en ligne est indisponible pour le moment. Vos données et votre tableau de bord restent accessibles.",
     ownerOnly:
-      "Seul le propriétaire de la clinique peut gérer l'abonnement et la facturation. Vous consultez cette page en lecture seule.",
+      "Seul le propriétaire de l'établissement peut gérer l'abonnement et la facturation. Vous consultez cette page en lecture seule.",
     statusTitle: "Votre abonnement",
     statusTrialing: "Essai gratuit",
     statusTrialOver: "Essai terminé",
@@ -945,26 +945,26 @@ const fr = {
     upgrade: "Passer à ce forfait",
     downgrade: "Passer à ce forfait",
     redirecting: "Ouverture de Stripe…",
-    errorForbidden: "Vous n'avez pas accès à la facturation de cette clinique.",
+    errorForbidden: "Vous n'avez pas accès à la facturation de cet établissement.",
     errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
     errorNetwork:
       "Impossible de joindre le serveur. Vérifiez votre connexion et réessayez.",
     errorNoCustomer:
-      "Aucun compte de facturation n'existe encore pour cette clinique. Choisissez d'abord un forfait.",
+      "Aucun compte de facturation n'existe encore pour cet établissement. Choisissez d'abord un forfait.",
     errorAlreadySubscribed:
-      "Un abonnement est déjà en cours pour cette clinique. Utilisez « Gérer mon abonnement » pour changer de forfait ou mettre à jour votre paiement dans le portail de facturation.",
+      "Un abonnement est déjà en cours pour cet établissement. Utilisez « Gérer mon abonnement » pour changer de forfait ou mettre à jour votre paiement dans le portail de facturation.",
     errorGeneric: "Une erreur est survenue. Réessayez dans un instant.",
   },
   audit: {
     title: "Journal d'audit",
     intro:
-      "Retrouvez qui a fait quoi dans votre clinique. Les heures sont celles de Toronto.",
+      "Retrouvez qui a fait quoi dans votre établissement. Les heures sont celles de Toronto.",
     loading: "Chargement du journal d'audit…",
     loadFailed:
       "Impossible de charger le journal d'audit. Vérifiez votre connexion et réessayez.",
     restrictedTitle: "Accès réservé au propriétaire",
     restrictedText:
-      "Le journal d'audit est réservé au propriétaire de la clinique. Si vous avez besoin d'un renseignement, adressez-vous à cette personne.",
+      "Le journal d'audit est réservé au propriétaire de l'établissement. Si vous avez besoin d'un renseignement, adressez-vous à cette personne.",
     backToDashboard: "Retour au tableau de bord",
     filtersTitle: "Filtres",
     filterAction: "Action",
@@ -1011,12 +1011,12 @@ const fr = {
       SERVICE_DELETED: "Service supprimé",
       WAITLIST_ENTRY_DELETED: "Inscription supprimée",
       WAITLIST_CONSENT_RECORDED: "Consentement enregistré à l'ajout",
-      WAITLIST_CONSENT_ATTESTED: "Consentement confirmé par la clinique",
+      WAITLIST_CONSENT_ATTESTED: "Consentement confirmé par l'établissement",
       WAITLIST_SMS_OPTED_OUT: "Désinscription des SMS (STOP)",
       WAITLIST_SMS_OPTED_IN: "Désinscription des SMS annulée (START)",
       WAITLIST_SMS_CARRIER_OPT_OUT_21610: "SMS bloqués par l'opérateur (21610)",
       WAITLIST_EMAIL_UNSUBSCRIBED: "Désinscription des courriels",
-      CLINIC_CONTACT_UPDATED: "Coordonnées de la clinique modifiées",
+      CLINIC_CONTACT_UPDATED: "Coordonnées de l'établissement modifiées",
     },
     entities: {
       SLOT: "Créneau",
@@ -1024,7 +1024,7 @@ const fr = {
       STAFF_INVITATION: "Invitation",
       USER: "Compte utilisateur",
       WAITLIST_ENTRY: "Inscription à la liste d'attente",
-      CLINIC: "Clinique",
+      CLINIC: "Établissement",
     },
     statuses: {
       BOOKED: "Réservé",
@@ -1068,8 +1068,8 @@ const fr = {
     retry: "Réessayer",
     generatedAt: "Données générées le {date}",
     totalsTitle: "Totaux",
-    realClinics: "Cliniques réelles",
-    internalClinics: "Cliniques internes / tests",
+    realClinics: "Établissements réels",
+    internalClinics: "Établissements internes / tests",
     activeDemos: "Démos actives",
     demoTitle: "Sessions de démo",
     last7Days: "7 derniers jours",
@@ -1079,8 +1079,8 @@ const fr = {
       "Diagramme des sessions de démo par jour, du {start} au {end} (maximum\u00a0: {max} par jour)",
     dailyValues: "Voir les valeurs par jour",
     scrollableTable: "Tableau à faire défiler\u00a0: {title}",
-    noRealClinics: "Aucune clinique réelle pour l'instant",
-    noInternalClinics: "Aucune clinique interne ou de test.",
+    noRealClinics: "Aucun établissement réel pour l'instant",
+    noInternalClinics: "Aucun établissement interne ou de test.",
     columnName: "Nom",
     columnCreatedAt: "Inscription",
     columnPlan: "Forfait / statut",
@@ -1099,7 +1099,7 @@ export type Dictionary = typeof fr;
 const en: Dictionary = {
   titles: {
     home: "Your cancelled appointments fill themselves",
-    login: "Clinic sign-in",
+    login: "Business sign-in",
     claim: "Claim a slot",
     waitlist: "Waitlist",
     unsubscribe: "Unsubscribe",
@@ -1113,7 +1113,7 @@ const en: Dictionary = {
     text: "The address may be incomplete, or the page no longer exists.",
     home: "Go to the home page",
     patient:
-      "Did you come from a text or an email from your clinic? Open the full link again from the message.",
+      "Did you come from a text or an email from your business? Open the full link again from the message.",
   },
   pageError: {
     title: "Something went wrong",
@@ -1128,7 +1128,7 @@ const en: Dictionary = {
   },
   header: {
     home: "CréneauLibre, home",
-    login: "Clinic sign-in",
+    login: "Business sign-in",
     trial: "Free trial",
     skip: "Skip to content",
     dashboard: "Dashboard",
@@ -1183,7 +1183,7 @@ const en: Dictionary = {
       "The slot is theirs. Everyone else sees right away that it is no longer available.",
     startTitle: "What you need to get started",
     startIntro:
-      "A clinic name, an email and a password. The rest happens in the dashboard, which guides you.",
+      "A business name, an email and a password. The rest happens in the dashboard, which guides you.",
     start1Title: "List your services",
     start1Text: "A name, a duration and, if you like, a price.",
     start2Title: "Put up your QR code",
@@ -1251,7 +1251,7 @@ const en: Dictionary = {
     errorGeneric: "The demo could not be started. Try again in a moment.",
   },
   auth: {
-    title: "Clinic sign-in",
+    title: "Business sign-in",
     intro: "Manage your cancellations and your waitlist in one place.",
     trialNote: "14-day free trial, no credit card needed.",
     or: "or",
@@ -1259,7 +1259,7 @@ const en: Dictionary = {
     modes: "Sign in or sign up",
     loginTab: "Sign in",
     registerTab: "Sign up",
-    clinicName: "Clinic name",
+    clinicName: "Your business name",
     email: "Email",
     password: "Password",
     passwordHint: "At least 8 characters.",
@@ -1270,15 +1270,15 @@ const en: Dictionary = {
     registerSubmit: "Create account",
     registerLoading: "Creating account…",
     required: "This field is required.",
-    emailInvalid: "Enter a valid email, for example name@clinic.ca.",
+    emailInvalid: "Enter a valid email, for example name@example.ca.",
     passwordShort: "The password must be at least 8 characters long.",
     errorCredentials: "Incorrect email or password.",
     errorEmailTaken:
       "An account already exists with this email. Sign in instead.",
     errorClinicTaken:
-      "A clinic is already registered under this name. Choose another name, for example by adding your neighbourhood or city.",
+      "A business is already registered under this name. Choose another name, for example by adding your neighbourhood or city.",
     errorConflict:
-      "This information is already used by another account. Change the clinic name or the email, or sign in.",
+      "This information is already used by another account. Change your business name or the email, or sign in.",
     errorInvalid:
       "Some of the information was rejected. Check the fields and try again.",
     errorNetwork:
@@ -1311,7 +1311,7 @@ const en: Dictionary = {
     openGoogleCalendar: "Open in Google Calendar",
     newTab: "new tab",
     calendarTitle: "{service} – {clinic}",
-    calendarDetails: "Practitioner: {practitioner}\nClinic: {clinic}",
+    calendarDetails: "Practitioner: {practitioner}\nBusiness: {clinic}",
     takenTitle: "Someone else answered first",
     takenText: "This slot has already been taken.",
     expiredTitle: "This offer has expired",
@@ -1323,7 +1323,7 @@ const en: Dictionary = {
     ineligibleTitle: "This offer is no longer available to you",
     ineligibleText:
       "Your waitlist registration was cancelled or has already been used to get a slot. This link can no longer be used to claim this slot.",
-    ineligibleContact: "Contact the clinic if you have any questions.",
+    ineligibleContact: "Contact the business if you have any questions.",
     notFoundTitle: "Offer not found",
     notFoundText:
       "Check that the link from the text or email is complete, then open it again.",
@@ -1344,7 +1344,7 @@ const en: Dictionary = {
     title: "Waitlist",
     intro:
       "If an appointment is cancelled, you get a quick alert with a link to take the spot. No account to create.",
-    clinic: "Clinic",
+    clinic: "Business",
     service: "Service",
     servicePlaceholder: "Choose a service",
     serviceOption: "{name} ({minutes} min)",
@@ -1373,18 +1373,18 @@ const en: Dictionary = {
       "This email was not accepted. Check it, for example name@example.com.",
     phoneRejected:
       "This phone number was not accepted. Check it, for example 514-555-0199.",
-    consentRequired: "Check this box so the clinic can notify you.",
+    consentRequired: "Check this box so the business can notify you.",
     errorInvalid:
       "Some of the information was rejected. Check the fields and try again.",
     errorNotFound:
-      "This clinic or service could not be found. Reload the clinic to see the services it offers.",
+      "This business or service could not be found. Reload the page to see the services it offers.",
     errorUncertain:
       "We could not confirm that you joined. Check your connection and try again: if you are already on the list, we will let you know.",
     errorRateLimited: "Too many attempts. Please try again in a moment.",
     errorGeneric: "Something went wrong. Try again in a moment.",
     errorBusy:
       "The service is busy right now. Please try again in a few seconds.",
-    reloadClinic: "Reload the clinic",
+    reloadClinic: "Reload the page",
     joinedTitle: "You are on the waitlist",
     joinedTextEmail:
       "If a slot opens up, you will receive an email with a link to claim it.",
@@ -1399,10 +1399,10 @@ const en: Dictionary = {
       "Everything is in order: your registration is on file. You will be notified if a slot opens up.",
     closedTitle: "The waitlist is not open yet",
     closedText:
-      "{clinic} has no services available online right now. Check back later or contact the clinic.",
-    notFoundTitle: "Clinic not found",
+      "{clinic} has no services available online right now. Check back later or contact the business.",
+    notFoundTitle: "Business not found",
     notFoundText:
-      "Check that the link is complete, or ask your clinic to send it to you again.",
+      "Check that the link is complete, or ask your business to send it to you again.",
     loadErrorTitle: "Something went wrong",
     loadErrorText:
       "We could not display the waitlist. Check your connection and try again.",
@@ -1412,13 +1412,13 @@ const en: Dictionary = {
     loading: "Loading your unsubscribe request…",
     title: "Unsubscribe from emails from {clinic}?",
     text: "You will no longer receive emails from {clinic} about freed-up slots.",
-    clinicFallback: "your clinic",
+    clinicFallback: "your business",
     submit: "Confirm unsubscription",
     submitting: "Unsubscribing…",
     doneTitle: "You are unsubscribed from emails from {clinic}.",
     doneText: "There is nothing else you need to do. You can close this page.",
     /** Approved text: do not change without a green light. */
-    recorded: "Your request has been recorded. You will no longer receive emails from this clinic.",
+    recorded: "Your request has been recorded. You will no longer receive emails from this business.",
     notFoundTitle: "Invalid link",
     notFoundText: "This unsubscribe link is not valid or has expired.",
     errorTitle: "Something went wrong",
@@ -1452,7 +1452,7 @@ const en: Dictionary = {
     optional: "optional",
     required: "This field is required.",
     errorSession: "Your session has expired. Sign in again.",
-    errorForbidden: "You don't have access to this clinic's data.",
+    errorForbidden: "You don't have access to this business's data.",
     errorSubscription:
       "This action requires an active subscription. See the Billing page.",
     errorRateLimited: "Too many attempts. Please try again in a moment.",
@@ -1552,7 +1552,7 @@ const en: Dictionary = {
     publicLinkText:
       "Display this QR code at the counter or share the link: your clients join the waitlist without calling you.",
     qrAlt: "QR code leading to the {clinic} waitlist",
-    qrUnavailable: "Your clinic's QR code is not available right now.",
+    qrUnavailable: "Your business's QR code is not available right now.",
     qrLoading: "Creating the QR code…",
     qrFailed:
       "The QR code could not be created. The link below still works.",
@@ -1609,7 +1609,7 @@ const en: Dictionary = {
     consentMissing: "Consent missing",
     consentOptedOutSms: "Unsubscribed (STOP)",
     consentOptedOutEmail: "Unsubscribed",
-    smsOptOutScope: "Applies to all CréneauLibre clinics",
+    smsOptOutScope: "Applies to all CréneauLibre businesses",
     consentUnavailableSms: "SMS unavailable",
     consentUnavailableEmail: "Email unavailable",
     consentUnknown: "Status unknown",
@@ -1619,7 +1619,7 @@ const en: Dictionary = {
     attestConflict:
       "This consent cannot be confirmed right now. Check the patient's status in the list before trying again.",
     attestOptedOut:
-      "This patient unsubscribed from this channel: the clinic cannot reactivate it.",
+      "This patient unsubscribed from this channel: the business cannot reactivate it.",
     attestNoContact: "This patient has no contact details for this channel.",
     attestUnavailable: "SMS isn't available for this number.",
     attestInactive: "This registration is no longer active.",
@@ -1667,7 +1667,7 @@ const en: Dictionary = {
     newSlotTitle: "New slot",
     addSlotSubmit: "Save slot",
     endComputed: "Based on the length of the service ({count} min). You can change it.",
-    practitionerPicks: "Practitioners at the clinic",
+    practitionerPicks: "Practitioners at the business",
     weekPicker: "Choose a day",
     weekPrevious: "Previous week",
     weekNext: "Next week",
@@ -1746,11 +1746,11 @@ const en: Dictionary = {
     cancelOnly: "Cancel appointment",
     cancelAnyway: "Cancel slot anyway",
     cancelKeep: "Keep the appointment",
-    contactTitle: "Clinic contact details",
+    contactTitle: "Business contact details",
     contactText:
       "They appear on the patient's confirmation screen and in the calendar invite (.ics).",
     contactAddress: "Address",
-    contactPhone: "Clinic phone",
+    contactPhone: "Business phone",
     contactNone: "Not set",
     contactSave: "Save",
     contactSaving: "Saving…",
@@ -1760,13 +1760,13 @@ const en: Dictionary = {
     contactUncertain:
       "We could not confirm that this was saved. Check your connection and try again.",
     contactBusy:
-      "The service is busy right now. Check the clinic's saved contact details, then try again in a few seconds.",
-    contactForbidden: "Only the clinic owner can change these details.",
+      "The service is busy right now. Check the business's saved contact details, then try again in a few seconds.",
+    contactForbidden: "Only the business owner can change these details.",
   },
   nav: {
-    label: "Clinic pages",
+    label: "Business pages",
     mobileLabel: "Quick navigation",
-    moreLabel: "Other clinic pages",
+    moreLabel: "Other business pages",
     daily: "Daily",
     management: "Management",
     schedule: "Schedule",
@@ -1790,13 +1790,13 @@ const en: Dictionary = {
     title: "Team",
     loading: "Loading the team…",
     loadFailed: "Could not load the team. Check your connection and try again.",
-    ownerOnly: "Only the clinic owner can invite or remove team members.",
+    ownerOnly: "Only the business owner can invite or remove team members.",
     membersTitle: "Active members",
     you: "You",
     memberSince: "Member since: {date}",
     remove: "Remove",
     removeQuestion:
-      "Remove {email} from the team? They will no longer have access to the clinic.",
+      "Remove {email} from the team? They will no longer have access to the business.",
     removeConfirm: "Confirm removal",
     removing: "Removing…",
     removed: "Removed from the team: {email}.",
@@ -1814,7 +1814,7 @@ const en: Dictionary = {
     invited:
       "Invitation created for {email}. Copy its link from the pending invitations and send it to them.",
     required: "This field is required.",
-    emailInvalid: "Enter a valid email, for example name@clinic.ca.",
+    emailInvalid: "Enter a valid email, for example name@example.ca.",
     errorPending:
       "An invitation is already pending for this email. Copy its link from the list, or revoke it to create another one.",
     errorEmailTaken:
@@ -1839,7 +1839,7 @@ const en: Dictionary = {
       "This invitation is no longer pending. The list is being refreshed.",
     revokeUncertain:
       "We could not confirm the revocation. Check your connection, then check the list before trying again.",
-    errorForbidden: "Only the clinic owner can do this.",
+    errorForbidden: "Only the business owner can do this.",
     errorRateLimited: "Too many attempts. Please try again in a moment.",
     errorGeneric: "Something went wrong. Try again in a moment.",
   },
@@ -1847,7 +1847,7 @@ const en: Dictionary = {
     loading: "Loading your invitation…",
     title: "Join the {clinic} team",
     intro: "Choose a password to create your account.",
-    clinic: "Clinic",
+    clinic: "Business",
     email: "Email",
     expires: "Invitation valid until",
     password: "Password",
@@ -1863,12 +1863,12 @@ const en: Dictionary = {
     retry: "Try again",
     notFoundTitle: "Invitation not found",
     notFoundText:
-      "Check that the link is complete, or ask the clinic to send it to you again.",
+      "Check that the link is complete, or ask the business to send it to you again.",
     expiredTitle: "This invitation has expired",
-    expiredText: "Ask the clinic owner to send you a new invitation.",
+    expiredText: "Ask the business owner to send you a new invitation.",
     revokedTitle: "This invitation has been revoked",
     revokedText:
-      "This link can no longer be used to join the team. Contact the clinic owner if you have any questions.",
+      "This link can no longer be used to join the team. Contact the business owner if you have any questions.",
     usedTitle: "This invitation is no longer available",
     usedText:
       "It has already been used. If you created your account, sign in with your email and password.",
@@ -1879,7 +1879,7 @@ const en: Dictionary = {
     sessionText:
       "However, your session could not be opened. Check your connection and that your browser accepts cookies, then try again or sign in.",
     errorEmailTaken:
-      "An account already exists with this email. Sign in, or ask the clinic to invite another address.",
+      "An account already exists with this email. Sign in, or ask the business to invite another address.",
     errorInvalid:
       "This password was rejected. Choose another one with at least 8 characters.",
     errorUncertain:
@@ -1896,11 +1896,11 @@ const en: Dictionary = {
       "Could not load the calendar. Check your connection and try again.",
     feedTitle: "Subscribe to the calendar",
     feedText:
-      "Add this link to your calendar app to see the clinic's slots there. They update automatically.",
+      "Add this link to your calendar app to see the business's slots there. They update automatically.",
     feedPrivate:
-      "This link is private: anyone who has it can see the clinic's slots.",
+      "This link is private: anyone who has it can see the business's slots.",
     feedUrl: "Private calendar link",
-    timezone: "Clinic time zone",
+    timezone: "Business time zone",
     setupTitle: "How to add it",
     google: "Google Calendar",
     googleSteps:
@@ -1920,7 +1920,7 @@ const en: Dictionary = {
     rotating: "Regenerating…",
     rotated:
       "The link has been regenerated. The old one no longer works: use the one shown above.",
-    rotateOwnerOnly: "Only the clinic owner can regenerate this private link.",
+    rotateOwnerOnly: "Only the business owner can regenerate this private link.",
     rotateUncertain:
       "We could not confirm the regeneration. Check your connection, refresh the page, then copy the link again.",
     importTitle: "Import an .ics file",
@@ -1961,7 +1961,7 @@ const en: Dictionary = {
       "This service could not be found. Choose another one from the refreshed list.",
     errorUncertain:
       "We could not confirm the import. Check your connection and try again: slots already imported will be skipped.",
-    errorForbidden: "You don't have access to this clinic's calendar.",
+    errorForbidden: "You don't have access to this business's calendar.",
     errorRateLimited: "Too many attempts. Please try again in a moment.",
     errorGeneric: "Something went wrong. Try again in a moment.",
   },
@@ -1981,7 +1981,7 @@ const en: Dictionary = {
     notConfigured:
       "Stripe is not configured in this environment yet, so online payment is unavailable for now. Your data and dashboard remain accessible.",
     ownerOnly:
-      "Only the clinic owner can manage billing and the subscription. You are viewing this page in read-only mode.",
+      "Only the business owner can manage billing and the subscription. You are viewing this page in read-only mode.",
     statusTitle: "Your subscription",
     statusTrialing: "Free trial",
     statusTrialOver: "Trial ended",
@@ -2017,25 +2017,25 @@ const en: Dictionary = {
     upgrade: "Upgrade",
     downgrade: "Switch to this plan",
     redirecting: "Opening Stripe…",
-    errorForbidden: "You don't have access to this clinic's billing.",
+    errorForbidden: "You don't have access to this business's billing.",
     errorRateLimited: "Too many attempts. Please try again in a moment.",
     errorNetwork:
       "Could not reach the server. Check your connection and try again.",
     errorNoCustomer:
-      "This clinic has no billing account yet. Choose a plan first.",
+      "This business has no billing account yet. Choose a plan first.",
     errorAlreadySubscribed:
-      "This clinic already has a running subscription. Use “Manage billing” to change plans or update your payment in the billing portal.",
+      "This business already has a running subscription. Use “Manage billing” to change plans or update your payment in the billing portal.",
     errorGeneric: "Something went wrong. Try again in a moment.",
   },
   audit: {
     title: "Audit log",
-    intro: "See who did what in your clinic. Times are Toronto times.",
+    intro: "See who did what in your business. Times are Toronto times.",
     loading: "Loading the audit log…",
     loadFailed:
       "Could not load the audit log. Check your connection and try again.",
     restrictedTitle: "Only the owner has access",
     restrictedText:
-      "The audit log is reserved for the clinic owner. If you need something from it, please ask them.",
+      "The audit log is reserved for the business owner. If you need something from it, please ask them.",
     backToDashboard: "Back to the dashboard",
     filtersTitle: "Filters",
     filterAction: "Action",
@@ -2080,12 +2080,12 @@ const en: Dictionary = {
       SERVICE_DELETED: "Service deleted",
       WAITLIST_ENTRY_DELETED: "Waitlist entry deleted",
       WAITLIST_CONSENT_RECORDED: "Consent recorded when added",
-      WAITLIST_CONSENT_ATTESTED: "Consent confirmed by the clinic",
+      WAITLIST_CONSENT_ATTESTED: "Consent confirmed by the business",
       WAITLIST_SMS_OPTED_OUT: "Unsubscribed from SMS (STOP)",
       WAITLIST_SMS_OPTED_IN: "SMS opt-out cancelled (START)",
       WAITLIST_SMS_CARRIER_OPT_OUT_21610: "SMS blocked by the carrier (21610)",
       WAITLIST_EMAIL_UNSUBSCRIBED: "Unsubscribed from emails",
-      CLINIC_CONTACT_UPDATED: "Clinic contact details updated",
+      CLINIC_CONTACT_UPDATED: "Business contact details updated",
     },
     entities: {
       SLOT: "Slot",
@@ -2093,7 +2093,7 @@ const en: Dictionary = {
       STAFF_INVITATION: "Invitation",
       USER: "User account",
       WAITLIST_ENTRY: "Waitlist entry",
-      CLINIC: "Clinic",
+      CLINIC: "Business",
     },
     statuses: {
       BOOKED: "Booked",
@@ -2133,8 +2133,8 @@ const en: Dictionary = {
     retry: "Try again",
     generatedAt: "Generated on {date}",
     totalsTitle: "Totals",
-    realClinics: "Real clinics",
-    internalClinics: "Internal / test clinics",
+    realClinics: "Real businesses",
+    internalClinics: "Internal / test businesses",
     activeDemos: "Active demos",
     demoTitle: "Demo sessions",
     last7Days: "Last 7 days",
@@ -2144,8 +2144,8 @@ const en: Dictionary = {
       "Bar chart of the demo sessions per day, from {start} to {end} (highest: {max} per day)",
     dailyValues: "Show the daily values",
     scrollableTable: "Scrollable table: {title}",
-    noRealClinics: "No real clinics yet",
-    noInternalClinics: "No internal or test clinics.",
+    noRealClinics: "No real businesses yet",
+    noInternalClinics: "No internal or test businesses.",
     columnName: "Name",
     columnCreatedAt: "Signed up",
     columnPlan: "Plan / status",

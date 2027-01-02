@@ -3,9 +3,9 @@ import { Suspense } from "react";
 import { AuthForm, AuthLoading } from "@/components/AuthForm";
 
 export const metadata: Metadata = {
-  title: "Espace clinique",
+  title: "Espace professionnel",
   description:
-    "Connectez-vous à CréneauLibre ou créez le compte de votre clinique.",
+    "Connectez-vous à CréneauLibre ou créez le compte de votre établissement.",
 };
 
 export default function LoginPage() {
