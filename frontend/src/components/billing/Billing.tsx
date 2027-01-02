@@ -221,14 +221,7 @@ function ClinicBilling({
                 {b.notConfigured}
               </p>
             )}
-            <FormAlert
-              message={
-                stripe.error &&
-                (typeof stripe.error === "string"
-                  ? b[stripe.error]
-                  : stripe.error.apiMessage)
-              }
-            />
+            <FormAlert message={stripe.error && b[stripe.error]} />
             <StatusCard
               billing={billing}
               opening={stripe.pending === "PORTAL"}
@@ -248,7 +241,11 @@ function ClinicBilling({
               <Plans
                 billing={billing}
                 pending={stripe.pending}
-                disabled={notConfigured || stripe.pending !== null}
+                disabled={
+                  notConfigured ||
+                  stripe.pending !== null ||
+                  stripe.checkoutBlocked
+                }
                 onChoose={choosePlan}
                 viaPortal={plansUsePortal}
               />
@@ -274,9 +271,9 @@ function useStripeRedirect({
   onNotConfigured: () => void;
 }) {
   const [pending, setPending] = useState<Destination | null>(null);
-  const [error, setError] = useState<
-    MessageKey | { apiMessage: string } | null
-  >(null);
+  const [error, setError] = useState<MessageKey | null>(null);
+  const [checkoutBlocked, setCheckoutBlocked] = useState(false);
+  const checkoutBlockedRef = useRef(false);
   /** Synchronous lock: two clicks can precede the next render. */
   const requestRef = useRef<AbortController | null>(null);
 
@@ -304,11 +301,12 @@ function useStripeRedirect({
    */
   async function open(destination: Destination, origin: Destination = destination) {
     if (!enabled || requestRef.current) return;
+    if (destination !== "PORTAL" && checkoutBlockedRef.current) return;
     const controller = new AbortController();
     requestRef.current = controller;
     const { signal } = controller;
     setPending(origin);
-    setError(null);
+    setError(checkoutBlockedRef.current ? "errorAdminAccount" : null);
     try {
       const url = toHttpUrl(
         destination === "PORTAL"
@@ -335,17 +333,18 @@ function useStripeRedirect({
         cause instanceof ApiError &&
         cause.status === 409 &&
         cause.code === "ADMIN_ACCOUNT" &&
-        destination !== "PORTAL" &&
-        cause.message.trim() !== ""
+        destination !== "PORTAL"
       ) {
-        setError({ apiMessage: cause.message });
+        checkoutBlockedRef.current = true;
+        setCheckoutBlocked(true);
+        setError("errorAdminAccount");
       } else setError(toStripeError(cause, destination));
     }
     requestRef.current = null;
     setPending(null);
   }
 
-  return { pending, error, open };
+  return { pending, error, open, checkoutBlocked };
 }
 
 function toStripeError(error: unknown, destination: Destination): MessageKey {

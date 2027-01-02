@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dictionaries, type Lang } from "@/i18n/dictionaries";
 import { LanguageProvider, useLanguage } from "@/i18n/LanguageProvider";
@@ -258,21 +258,63 @@ describe.each(["fr", "en"] as const)("admin account billing (%s)", (lang) => {
     );
 
     it.each(["SOLO", "CLINIC"] as const)(
-      "shows the API message when %s checkout answers 409 ADMIN_ACCOUNT",
+      "shows the translated message and blocks checkout when %s answers 409 ADMIN_ACCOUNT",
       async (plan) => {
         account(false);
+        const serverMessage = "Ce compte administrateur n'a pas besoin d'abonnement.";
+        const displayed =
+          lang === "fr"
+            ? "Ce compte administrateur n'a pas besoin d'abonnement."
+            : "This administrator account doesn't need a subscription.";
+        const redirect = vi.fn();
+        const originalLocation = window.location;
         checkoutAnswer = {
           status: 409,
-          body: { code: "ADMIN_ACCOUNT", message: e.conflict },
+          body: {
+            code: "ADMIN_ACCOUNT",
+            message: serverMessage,
+            checkoutUrl: "https://checkout.stripe.com/c/pay/fictitious",
+          },
         };
         await showBilling(lang);
+        const fakeLocation = {
+          href: originalLocation.href,
+          origin: originalLocation.origin,
+          pathname: originalLocation.pathname,
+          search: originalLocation.search,
+          hash: originalLocation.hash,
+          assign: redirect,
+          replace: redirect,
+        };
+        Object.defineProperty(fakeLocation, "href", {
+          get: () => originalLocation.href,
+          set: (value: string) => redirect(value),
+        });
+        vi.stubGlobal("location", fakeLocation);
         const name = plan === "SOLO" ? b.planSolo : b.planClinic;
         fireEvent.click(
           screen.getByRole("button", { name: b.subscribe + ", " + name }),
         );
-        expect(await screen.findByText(e.conflict)).toBeVisible();
+        expect(await screen.findByText(displayed)).toBeVisible();
+        expect(redirect).not.toHaveBeenCalled();
+        if (lang === "en") expect(screen.queryByText(serverMessage)).toBeNull();
         expect(screen.queryByText(b.errorGeneric)).toBeNull();
         expect(checkoutCalls).toEqual([{ plan }]);
+        expect(redirect).not.toHaveBeenCalled();
+        expect(window.location.href).toBe(originalLocation.href);
+
+        for (const planName of [b.planSolo, b.planClinic]) {
+          const button = screen.getByRole("button", {
+            name: b.subscribe + ", " + planName,
+          });
+          expect(button).toBeDisabled();
+          fireEvent.click(button);
+        }
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+        expect(checkoutCalls).toEqual([{ plan }]);
+        expect(redirect).not.toHaveBeenCalled();
       },
     );
   });
