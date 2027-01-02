@@ -99,6 +99,26 @@ NEXT_PUBLIC_API_URL=https://api.creneaulibre.ca/api
 
 4. In **Settings** → **Networking** → **Custom Domain**, add `creneaulibre.ca` (and optionally `www.creneaulibre.ca`). Railway will give you a `CNAME` target.
 
+### Healthcheck timeout and watch paths
+
+On 2027-01-02 the backend deployment `e395233d` (commit `3877d62`, a frontend-only PR) failed the Railway healthcheck by about 1 second. Spring was ready after 60.2 s of process time, while `healthcheckTimeout` was 60. `backend/railway.json` now sets `healthcheckTimeout` to 180. Flyway stayed under 1 s; the slowdown was JVM start, Hibernate and bean initialization. Resources were not saturated.
+
+Measured on 2027-01-02 (Eastern Time), Spring duration / process duration:
+
+| Deploy | Time | Spring | Process |
+| --- | --- | --- | --- |
+| `611547ba` | 00:31 | 14.2 s | 15.7 s |
+| #26 | 09:30 | 18.3 s | 19.5 s |
+| #29 | 09:51 | 42.3 s | 49.0 s |
+| #32 (`e395233d`) | 10:18 | 47.9 s | 60.2 s, failed |
+
+Watch paths keep a frontend-only commit from redeploying the backend, and a backend-only commit from redeploying the frontend. Patterns are relative to the repository root, even with Root Directory `backend` or `frontend` ([build configuration](https://docs.railway.com/builds/build-configuration), [monorepo](https://docs.railway.com/deployments/monorepo)):
+
+- Backend: `/backend/**` (includes `backend/railway.json`)
+- Frontend: `/frontend/**` (includes `frontend/railway.json`)
+
+A PR that touches both `backend/` and `frontend/` redeploys both services.
+
 ---
 
 ## 3. Configure DNS Records in Cloudflare
