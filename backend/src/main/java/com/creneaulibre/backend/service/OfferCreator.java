@@ -13,6 +13,7 @@ import com.creneaulibre.backend.notification.OfferNotification.Channel;
 import com.creneaulibre.backend.notification.OffersCreatedEvent;
 import com.creneaulibre.backend.notification.QueuedNotification;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -39,20 +40,22 @@ class OfferCreator {
     private final NotificationOutbox outbox;
     private final ApplicationEventPublisher events;
     private final ContactOptOuts optOuts;
+    private final Clock clock;
 
     OfferCreator(SlotOfferRepository offers, NotificationOutbox outbox, ApplicationEventPublisher events,
-            ContactOptOuts optOuts) {
+            ContactOptOuts optOuts, Clock clock) {
         this.offers = offers;
         this.outbox = outbox;
         this.events = events;
         this.optOuts = optOuts;
+        this.clock = clock;
     }
 
     /**
      * Creates one PENDING offer per entry, which becomes NOTIFIED. The slot and the entries must be locked. The messages
      * to send are stored in the same transaction: an offer never exists without them.
      *
-     * @param now truncated to the second, like the columns
+     * @param now truncated to the second, like the columns of the offers; the outbox row keeps the microsecond
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void offer(Slot slot, List<WaitlistEntry> lockedEntries, Instant now) {
@@ -74,7 +77,7 @@ class OfferCreator {
             if (channels.isEmpty()) {
                 log.warn("Offre {} : aucune coordonnée pour le canal {}", offer.getId(), entry.getNotifyChannel());
             }
-            channels.forEach(channel -> notifications.add(outbox.add(offer, channel, now)));
+            channels.forEach(channel -> notifications.add(outbox.add(offer, channel, clock.instant())));
         }
         // Les envois n'ont lieu qu'après le commit (voir OfferNotificationListener).
         events.publishEvent(new OffersCreatedEvent(notifications));

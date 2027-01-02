@@ -78,7 +78,7 @@ Every delivery has a status visible to the clinic, with a retry and then an aler
   - Never sent twice: `NotificationRetryTest#onlyOneOfManyConcurrentDispatchesSends`, `#anSmsWithoutAnAnswerIsNotSentAgain`, `#anAmbiguousAnswerIsOnlyRetriedByEmail`, `#theAttemptsOfAnEmailHaveTheSameIdempotencyKey`, `WebhookRetryTest`, `NotificationDispatchTest#aStaleWorkerChangesNothingOnceItsLeaseWasTakenOver`. A message that may have left is only sent again if its provider deduplicates it (Resend): otherwise it is a failure, with an alert.
   - An offer that expires before its message leaves is a failure too: `NotificationDispatchTest#anOfferThatExpiresBeforeAnyMessageLeavesIsAFailure`.
   - Failures logged as `NOTIFICATION_DELIVERY_FAILED`, then grouped in an email to the administrators: `NotificationRetryTest#givesUpLoudlyAfterTheLastAttempt`, `OpsAlertServiceTest`. That email is **off by default** (`OPS_ALERT_EMAIL_ENABLED`).
-- **KNOWN GAP, to be fixed by Loop 3**: the clinic does not see the delivery status, and nothing alerts when the service itself stops.
+- **Delivery status (Loop 3)**: the clinic sees the delivery status of each message of a slot (`GET /api/slots/{slotId}/deliveries`), Twilio delivery failures raise the grouped `NOTIFICATION_DELIVERY_FAILED` alert, and the SMS latency is measured in `GET /api/admin/stats` (`smsLatency`).
 
 ## Ways of working
 

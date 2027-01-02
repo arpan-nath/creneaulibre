@@ -80,7 +80,7 @@ final class DeliveryClassifier {
             case NO_ANSWER -> withoutAnswer;
             case ANSWERED -> {
                 if (reply.status() >= 200 && reply.status() < 300) {
-                    yield DeliveryResult.sent();
+                    yield DeliveryResult.sent(reply.messageId());
                 }
                 String code = provider + "_" + (error == null ? "HTTP_" + reply.status() : error);
                 yield isTransient

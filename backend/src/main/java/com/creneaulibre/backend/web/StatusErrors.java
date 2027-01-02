@@ -5,6 +5,7 @@ import com.creneaulibre.backend.consent.OptOutNotRecordedException;
 import com.creneaulibre.backend.consent.OptOutTimeoutException;
 import com.creneaulibre.backend.consent.UnsubscriptionNotConfirmedException;
 import com.creneaulibre.backend.dto.ApiError;
+import com.creneaulibre.backend.notification.DeliveryStatusNotRecordedException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -27,7 +28,9 @@ final class StatusErrors {
      */
     static boolean isBusy(Throwable error) {
         return error instanceof OptOutTimeoutException || error instanceof OptOutNotRecordedException
-                || error instanceof UnsubscriptionNotConfirmedException || ConnectionFailures.isPoolTimeout(error);
+                || error instanceof DeliveryStatusNotRecordedException
+                || error instanceof UnsubscriptionNotConfirmedException
+                || ConnectionFailures.isPoolTimeout(error);
     }
 
     static ResponseEntity<ApiError> busy() {

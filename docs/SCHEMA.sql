@@ -178,12 +178,29 @@ CREATE TABLE notification_outbox (
   claimed_until DATETIME NULL,
   -- A code of the application, never a value received from a provider as is.
   last_error_code VARCHAR(64) NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  -- V10: provider delivery status tracking.
+  provider_message_id VARCHAR(64) NULL,
+  delivery_status VARCHAR(16) NULL,
+  provider_accepted_at DATETIME(6) NULL,
+  delivered_at DATETIME(6) NULL,
+  delivery_error_code VARCHAR(16) NULL,
+  -- Last time the reconciliation asked Twilio about the message.
+  delivery_checked_at DATETIME(6) NULL,
+  -- Set when the reconciliation gave up, after the end of the offer + 15 minutes, without a final status.
+  delivery_unresolved_at DATETIME(6) NULL,
+  -- Lease of the instance checking the delivery status.
+  delivery_claimed_until DATETIME(6) NULL,
+  -- DATETIME(6) since V10: the latency is measured from the creation, to the microsecond.
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   -- No foreign key on offer_id: see V9 and docs/decisions.md (MySQL 9.7.4 cascade bug).
   CONSTRAINT fk_outbox_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
   CONSTRAINT uk_outbox_offer_channel UNIQUE (offer_id, channel),
-  INDEX idx_outbox_due (status, next_attempt_at, claimed_until)
+  CONSTRAINT uk_outbox_provider_message_id UNIQUE (provider_message_id),
+  INDEX idx_outbox_due (status, next_attempt_at, claimed_until),
+  INDEX idx_outbox_sms_latency (channel, delivery_status, delivered_at),
+  INDEX idx_outbox_delivery_reconcile (channel, status, delivery_status),
+  INDEX idx_outbox_sms_created (channel, created_at)
 );
 
 -- Rows to lock (V9): a message and an opt-out of the same contact go one after the other, and a claim waits for neither.

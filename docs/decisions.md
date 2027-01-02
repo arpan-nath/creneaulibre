@@ -333,7 +333,7 @@ The price of a lease that ends too early is therefore a failure reported for a m
 - A message whose offer expires while the application is stopped is only reported as `FAILED` once it has restarted. If the slot started or was claimed meanwhile, it is `CANCELLED`, with a warning only.
 - **Follow-up: `notification_outbox` is never purged.** It grows by one row per offer and channel, without any patient data. A purge would delete production data: it needs Arpan's green light, and a retention period.
 - The offer, the slot and the clinic are checked right before the call, under the lock of the contact. That lock does not stop a claim: one committed during the call itself can still cross the message. One committed before, including while the message waited for its turn, cancels it.
-- The status is not visible to the clinic, and nothing alerts when the service itself stops: Loop 3.
+- The status is visible to the clinic since Loop 3 (GET /api/slots/{slotId}/deliveries), and a delivery failure reported by Twilio raises the grouped NOTIFICATION_DELIVERY_FAILED alert. Nothing alerts yet when the service itself stops.
 - "Sent" means accepted by the provider, not received by the patient.
 - **MySQL 9.7.4 can orphan rows when a clinic is deleted directly.** Production runs MySQL 9.7.4 (image mysql:9 on Railway). With the first V9, DELETE FROM clinics left a slot_offers row whose slot and waitlist entry were already gone.
   - Cause: since MySQL 9.6, foreign key cascades are handled by the SQL layer unless innodb_native_foreign_keys=ON (default OFF). See the [MySQL 9.7 release notes](https://dev.mysql.com/doc/relnotes/mysql/9.7/en/) and the [Oracle blog of 2026-01-30](https://blogs.oracle.com/mysql/no-more-hidden-changes-how-mysql-9-6-transforms-foreign-key-management). [Bug #121880](https://bugs.mysql.com/bug.php?id=121880) (open, 9.7.4): a multi-level ON DELETE CASCADE leaves children of the second level. Reproduced locally: the bug script leaves B=3, C=6 on 9.7.4 and 0 on 8.0.44.
@@ -522,7 +522,7 @@ This procedure requires Arpan's approval. Nothing in it is executed by the pull 
 ## 2026-12-31 — SMS opt-out with Twilio
 - The inbound webhook answers with an empty TwiML, `<Response></Response>`: Twilio already sends the confirmation, and advises against sending another one. See [Advanced Opt-Out](https://www.twilio.com/docs/messaging/tutorials/advanced-opt-out).
 - `ARRET` is not one of the default keywords of Twilio. The application honours it, but the patient only gets a confirmation if the keyword is added to Advanced Opt-Out, in French.
-- [Error 21610](https://www.twilio.com/docs/api/errors/21610) (unsubscribed recipient) records the opt-out, in case the webhook was missed. Only the direct response of the API is read. Twilio documents that this error can also be reported asynchronously, on the status of the message; that would need a status callback, which is not implemented.
+- [Error 21610](https://www.twilio.com/docs/api/errors/21610) (unsubscribed recipient) records the opt-out, in case the webhook was missed. Only the direct response of the API is read. Twilio documents that this error can also be reported asynchronously, on the status of the message; that would need a status callback, which is not implemented. *(Superseded by "Delivery status: lost callbacks, reconciliation, and latency (QA of PR #23)" below: a 21610 reported on the status callback, or found by the reconciliation, is now recorded through `inbound_opt_outs`, like the one from the direct API response.)*
 - The webhook is authenticated by its [signature](https://www.twilio.com/docs/usage/webhooks/webhooks-security), compared in constant time. Without `TWILIO_AUTH_TOKEN`, everything is refused.
 
 ## 2026-12-31 — Unsubscribing from emails
@@ -559,3 +559,76 @@ This procedure requires Arpan's approval. Nothing in it is executed by the pull 
   - `main` has no branch protection: GitHub does not block a merge when a CI job is red.
 - Side effect: the new tests add Spring contexts, whose idle connection pools exceeded the 151 connections of MySQL. The test profile now releases idle connections (peak of 28 instead of 152); the maximum per pool is unchanged.
 - Proof: `./scripts/check-no-disabled-tests.sh`; `cd backend && mvn -B test`: 1117 tests, 0 failures, 0 skipped, on H2 and on MySQL 8.4.6; `cd frontend && npm test`: 386 tests passed.
+
+## Maximum notification delivery duration (with retries)
+
+Computed from the actual defaults in `application.yml` (`app.notification.retry.*` and `app.notifications.*`), unchanged:
+- `max-attempts = 5` (1 initial attempt + 4 retries)
+- `initial-delay = 30s`, doubling per retry (`30s, 60s, 120s, 240s`), capped at `max-delay = 5m` (300s)
+- `jitter-factor = 0.25` (up to `+25%`, rounded up to the next second via `ceilToSecond`): `38s + 75s + 150s + 300s = 563s` (9 min 23 s)
+- `max-retry-after = 5m` (300s): if a provider returns `Retry-After >= 300s` on every retryable failure, `4 x 300s = 1200s` (20 min)
+- `poll-interval = 15s`: up to `4 x 15s = 60s` wait between `next_attempt_at` and pickup
+- `connect-timeout = 2s`, `read-timeout = 5s`: up to `5 x 7s = 35s` across 5 HTTP attempts
+- `claim-lease = 60s`: if an instance crashes mid-attempt, takeover waits up to `60s + 15s` per interrupted attempt
+
+Totals (always bounded above by the offer deadline `min(slot.startsAt, offer.expiresAt)`, 30 min by default):
+- **Worst case without `Retry-After` and without crash**: `563s + 60s + 35s = 658s` (**10 min 58 s**) — exceeds 10 min (600 s) by 58 s.
+- **Worst case with `Retry-After: 5m` on all 4 retries**: `1200s + 60s + 35s = 1295s` (**21 min 35 s**).
+- **Hard ceiling**: the offer deadline (30 min by default), after which no retry is scheduled.
+
+**Frontend polling**: the frontend polls the API every 5 s at first, then every 30 s, then every 60 s, for up to 30 min, because the worst case of a send (658 s without `Retry-After`, 1295 s with `Retry-After`) exceeds 10 min, and 30 min corresponds to the offer ceiling. The frontend adapts to these durations; the backend retry configuration remains unchanged.
+
+## Delivery status: lost callbacks, reconciliation, and latency (QA of PR #23)
+
+**Connection overrides on the StatusCallback.** Each SMS is sent with
+`StatusCallback = ${APP_API_PUBLIC_BASE_URL}/api/webhooks/twilio/status#rc=3&rp=ct,rt,5xx`, and only if
+`APP_API_PUBLIC_BASE_URL` is a public `https://` address (not absent, empty, `http://`, `localhost`, `127.x` or
+`[::1]`). Sources, checked on 2027-01-01:
+
+- [Webhook connection overrides](https://www.twilio.com/docs/usage/webhooks/webhooks-connection-overrides): the overrides
+  are a URL fragment (`#`, then `key=value` pairs separated by `&`); `rc` is the retry count (0 to 5, default 1) and
+  `rp` the retry policy (`4xx`, `5xx`, `ct`, `rt`, `all`; default `ct`, a TCP connect or TLS handshake failure).
+  "When you validate signatures from Twilio webhooks, omit the fragment. Twilio doesn't include the fragment in the
+  signature computation." And: "You can override connections on all product webhooks except for Twilio Conversations and
+  Twilio Frontline. You can specify the overrides in webhook URLs in both the API resource properties and TwiML
+  attributes." The `StatusCallback` of a message is such an API resource property.
+- [Message resource](https://www.twilio.com/docs/messaging/api/message-resource): "Whenever a Message resource's
+  `Status` changes, Twilio sends a `POST` request to the Message resource's `StatusCallback` URL."
+
+So Twilio retries a callback that got a 5xx (such as the 503 of a busy database), a connection failure or a read timeout,
+up to 3 times, within the total time `tt` (15 s by default). The fragment never reaches the server, so the signature is
+checked on the URL without it. Twilio recommends the Webhooks configuration API instead of the overrides; the overrides
+remain supported.
+
+**Reconciliation, the safety net.** Every 60 s, `DeliveryReconciliationJob` takes at most 20 SMS rows that Twilio
+accepted, with a SID, without a final delivery status (`DELIVERED`, `UNDELIVERED`, `FAILED`), accepted more than
+2 minutes ago, and asks Twilio for each one (`GET /2010-04-01/Accounts/{AccountSid}/Messages/{Sid}.json`), at most once
+a minute per row. The status is applied by `TwilioDeliveryRecorder`, the same monotonic path as the callbacks, with the
+grouped `NOTIFICATION_DELIVERY_FAILED` alert on UNDELIVERED or FAILED, and the carrier opt-out on 21610. A Twilio error
+is retried silently at a later run. After the end of the offer (`slot_offers.expires_at`) plus 15 minutes, a row still
+without a final status gets `delivery_unresolved_at`, is no longer checked, and is counted (log
+`DELIVERY_STATUS_UNRESOLVED`). A signed callback whose SID matches no row still gets 200, is counted, and is logged once
+every 100 times (`DELIVERY_STATUS_UNKNOWN_SID`), without the SID. A busy database still gets 503. Only when Twilio is
+configured. Logs contain ids and counts only.
+
+**Latency.** `created_at` of `notification_outbox` is DATETIME(6), written to the microsecond, so the latency is
+measured to the millisecond. `under30sPct` = SMS delivered in 30 s or less / all SMS with a final status, the failed
+ones included (UNDELIVERED, FAILED, or a sending that failed); `failedPct` = failed SMS / the same total. `count` and
+the percentiles remain those of the delivered SMS. The window is on `created_at`.
+
+**V10 is idempotent.** V10 is not on `main`. MySQL commits each DDL statement on its own, so a failure in the middle
+leaves the previous statements applied. V10 is a Java migration (`db/migration/V10__delivery_status.java`) whose steps
+check `information_schema` (or the JDBC metadata for indexes) and skip what is already done: after a failure,
+`flyway repair` followed by a new start finishes it.
+
+## Delivery status: second QA review of PR #23
+
+- **21610 before the terminal status.** A delivery status with error 21610 records the carrier opt-out (`CARRIER_21610` in `inbound_opt_outs`) before the terminal status is written, on the webhook and on the reconciliation. If the opt-out cannot be recorded, the terminal status is not written, `CARRIER_OPT_OUT_NOT_RECORDED` is logged and alerted, and the webhook answers 503 so that Twilio retries it. The opt-out of a status has a budget of 6 seconds, so that the whole callback stays under 10 seconds.
+- **21610 is an opt-out, not a delivery failure.** It is recorded without the `NOTIFICATION_DELIVERY_FAILED` alert. The clinic still sees `FAILED`.
+- **Own scheduler.** The reconciliation runs on its own scheduler of one thread. The default scheduler is declared explicitly, because a single `TaskScheduler` bean would otherwise become the default. A pass stops after 20 seconds, or at the first timeout or 429.
+- **Lease.** Each row is claimed with `delivery_claimed_until` (30 seconds), so that two instances do not ask Twilio about the same SID.
+- **Twilio answers.** 401 and 403 raise `TWILIO_401` and stop the pass. 404, 5xx and other answers are logged by outcome, without the SID or a phone number, and tried later. 429 stops the pass.
+- **Last GET.** After the end of the offer plus 15 minutes, or 45 minutes after the acceptance when the offer has no end, the reconciliation asks Twilio one last time. If there is still no final status, the row gets `delivery_unresolved_at` and the grouped alert `DELIVERY_STATUS_UNRESOLVED` is raised. `smsLatency.unresolvedCount` counts those rows from the database, over all windows.
+- **delivered_at.** When the reconciliation reads `DELIVERED`, `delivered_at` is the `date_updated` of Twilio.
+- **StatusCallback address.** Private and literal local addresses, and `localhost.`, get no StatusCallback.
+- **Index.** `idx_outbox_sms_created (channel, created_at)` covers the window of the latency stats.

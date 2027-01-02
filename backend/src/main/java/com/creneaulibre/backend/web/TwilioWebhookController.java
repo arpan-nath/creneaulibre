@@ -1,5 +1,6 @@
 package com.creneaulibre.backend.web;
 
+import com.creneaulibre.backend.notification.TwilioDeliveryStatusService;
 import com.creneaulibre.backend.notification.TwilioWebhookService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
@@ -18,9 +19,11 @@ public class TwilioWebhookController {
     private static final MediaType TEXT_XML = new MediaType(MediaType.TEXT_XML, StandardCharsets.UTF_8);
 
     private final TwilioWebhookService webhooks;
+    private final TwilioDeliveryStatusService deliveryStatus;
 
-    public TwilioWebhookController(TwilioWebhookService webhooks) {
+    public TwilioWebhookController(TwilioWebhookService webhooks, TwilioDeliveryStatusService deliveryStatus) {
         this.webhooks = webhooks;
+        this.deliveryStatus = deliveryStatus;
     }
 
     /** The whole request is needed, because the signature covers its URL and all its parameters. */
@@ -28,5 +31,12 @@ public class TwilioWebhookController {
     public ResponseEntity<String> receive(HttpServletRequest request) {
         webhooks.receive(request);
         return ResponseEntity.ok().contentType(TEXT_XML).body(EMPTY_TWIML);
+    }
+
+    /** Delivery status callbacks set per message via StatusCallback. */
+    @PostMapping("/api/webhooks/twilio/status")
+    public ResponseEntity<Void> status(HttpServletRequest request) {
+        deliveryStatus.receive(request);
+        return ResponseEntity.ok().build();
     }
 }

@@ -225,7 +225,7 @@ public class NotificationDispatcher {
         int attempts = claim.attempts() + 1;
         switch (result.outcome()) {
             case SENT -> {
-                if (!written(claim, () -> outbox.sent(claim, attempts, clock.instant()))) {
+                if (!written(claim, () -> outbox.sent(claim, attempts, result.providerMessageId(), clock.instant()))) {
                     logLostClaim(claim);
                 }
             }

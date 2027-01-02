@@ -35,6 +35,11 @@ public final class OptOutDeadline {
         return new OptOutDeadline(TOTAL, CONNECTION_WAIT);
     }
 
+    /** A shorter budget, for a caller that must answer sooner than the usual 15 seconds. */
+    public static OptOutDeadline start(Duration total) {
+        return new OptOutDeadline(total, CONNECTION_WAIT);
+    }
+
     /** Whether another attempt would still have the time to wait for a connection, after this pause. */
     boolean allowsAnAttemptAfter(Duration pause) {
         return remaining().minus(pause).compareTo(connectionWait) >= 0;

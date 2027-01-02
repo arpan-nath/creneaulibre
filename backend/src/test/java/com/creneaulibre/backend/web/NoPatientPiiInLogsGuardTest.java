@@ -1089,4 +1089,73 @@ class NoPatientPiiInLogsGuardTest extends ApiTestSupport {
                  "notifyChannel": "%s", "consent": true, "smsConsentAttested": true, "emailConsentAttested": true}
                 """.formatted(clinic.serviceId(), patient.name(), patient.email(), patient.phone(), patient.channel());
     }
+
+    /** Twilio delivery status callbacks and the clinic deliveries API must never log patient PII. */
+    @Test
+    void theDeliveryStatusWebhookAndDeliveriesApiLogNoPatientData() throws Exception {
+        List<String> secrets = new ArrayList<>(allSecrets());
+        secrets.add(TWILIO_TOKEN);
+
+        List<String> logs = capture(() -> {
+            Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+            add(clinic, SMS_PATIENT);
+            add(clinic, EMAIL_PATIENT);
+            long slot = bookedSlot(clinic);
+            doReturn(DeliveryResult.sent("SMGUARD0001")).when(sender).send(any());
+            // Use distinct SIDs via DB update after send, or simple null SID then set explicitly.
+            doReturn(DeliveryResult.sent()).when(sender).send(any());
+            postAs(clinic.token(), clinic.path("/slots/" + slot + "/cancel"), null)
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.offersSent").value(2));
+            long deadline = System.currentTimeMillis() + 5_000;
+            while (System.currentTimeMillis() < deadline) {
+                Integer pending = jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM notification_outbox WHERE status = 'PENDING'", Integer.class);
+                if (pending != null && pending == 0) break;
+                Thread.sleep(20);
+            }
+            jdbc.update("UPDATE notification_outbox SET provider_message_id = 'SMGUARD0001' WHERE channel = 'SMS'");
+            secrets.addAll(tokens());
+            secrets.addAll(unsubscribeTokens());
+
+            // Unsigned / invalid signature -> 403
+            mockMvc.perform(post("/api/webhooks/twilio/status")
+                            .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                            .param("MessageSid", "SMGUARD0001")
+                            .param("MessageStatus", "failed")
+                            .param("To", SMS_PATIENT.phone())
+                            .param("Body", SMS_PATIENT.name()))
+                    .andExpect(error(403, "INVALID_SIGNATURE"));
+
+            // Unknown SID -> 200
+            Map<String, String> unknownParams = Map.of(
+                    "MessageSid", "SMUNKNOWN999",
+                    "MessageStatus", "delivered",
+                    "To", SMS_PATIENT.phone());
+            mockMvc.perform(signedStatusCallback(unknownParams)).andExpect(status().isOk());
+
+            // Valid FAILED callback carrying patient phone/name in extra params & ErrorCode -> 200 + alert
+            Map<String, String> failParams = Map.of(
+                    "MessageSid", "SMGUARD0001",
+                    "MessageStatus", "undelivered",
+                    "ErrorCode", "30003",
+                    "To", SMS_PATIENT.phone(),
+                    "Body", SMS_PATIENT.name());
+            mockMvc.perform(signedStatusCallback(failParams)).andExpect(status().isOk());
+
+            // Clinic deliveries endpoint -> 200
+            getAs(clinic.token(), "/api/slots/" + slot + "/deliveries").andExpect(status().isOk());
+        });
+
+        assertThat(logs).anyMatch(log -> log.contains("NOTIFICATION_DELIVERY_FAILED"));
+        assertNoneIn(logs, secrets);
+    }
+
+    private static MockHttpServletRequestBuilder signedStatusCallback(Map<String, String> params) throws Exception {
+        String sig = TwilioSignatures.sign(TWILIO_TOKEN, "http://localhost/api/webhooks/twilio/status", params);
+        MockHttpServletRequestBuilder req = post("/api/webhooks/twilio/status")
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .header("X-Twilio-Signature", sig);
+        params.forEach(req::param);
+        return req;
+    }
 }

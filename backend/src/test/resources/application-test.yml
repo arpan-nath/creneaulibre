@@ -29,6 +29,9 @@ app:
     retry:
       # The tests call NotificationRetryJob directly.
       enabled: false
+    delivery-reconciliation:
+      # The tests call DeliveryReconciliationJob directly.
+      enabled: false
   opt-out-inbox:
     # The tests call OptOutInboxJob directly.
     enabled: false
