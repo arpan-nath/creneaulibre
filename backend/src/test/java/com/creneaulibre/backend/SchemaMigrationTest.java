@@ -42,7 +42,7 @@ class SchemaMigrationTest {
         assertThat(flyway.info().applied())
                 .allSatisfy(migration -> assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS))
                 .extracting(migration -> migration.getVersion().getVersion()).containsExactly(
-                        "1", "2", "3", "4", "5", "6", "7", "8", "9");
+                        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
     }
 
     @Test
@@ -179,7 +179,7 @@ class SchemaMigrationTest {
         String url = "jdbc:h2:mem:migration-demo-sessions;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
                 + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
         JdbcTemplate fresh = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
-        assertThat(Flyway.configure().dataSource(url, "sa", "").load().migrate().migrationsExecuted).isEqualTo(9);
+        assertThat(Flyway.configure().dataSource(url, "sa", "").load().migrate().migrationsExecuted).isEqualTo(10);
         String insert = "INSERT INTO demo_session_daily (`day`) VALUES ('2026-12-30')";
 
         fresh.update(insert);
@@ -256,11 +256,65 @@ class SchemaMigrationTest {
                 Map.entry("next_attempt_at", "NO"),
                 Map.entry("claimed_until", "YES"),
                 Map.entry("last_error_code", "YES"),
+                Map.entry("provider_message_id", "YES"),
+                Map.entry("delivery_status", "YES"),
+                Map.entry("provider_accepted_at", "YES"),
+                Map.entry("delivered_at", "YES"),
+                Map.entry("delivery_error_code", "YES"),
+                Map.entry("delivery_checked_at", "YES"),
+                Map.entry("delivery_unresolved_at", "YES"),
+                Map.entry("delivery_claimed_until", "YES"),
                 Map.entry("created_at", "NO"),
                 Map.entry("updated_at", "NO")));
         assertThat(indexColumnsOf("notification_outbox"))
                 .containsEntry("idx_outbox_due", List.of("status", "next_attempt_at", "claimed_until"))
-                .containsValue(List.of("offer_id", "channel"));
+                .containsEntry("idx_outbox_sms_latency", List.of("channel", "delivery_status", "delivered_at"))
+                .containsEntry("idx_outbox_sms_created", List.of("channel", "created_at"))
+                .containsValue(List.of("offer_id", "channel"))
+                .containsValue(List.of("provider_message_id"));
+    }
+
+    /** m7: the creation of an outbox row is stored to the microsecond, so that the latency is measured to the millisecond. */
+    @Test
+    void v10StoresTheCreationOfTheOutboxToTheMicrosecond() {
+        assertThat(jdbc.queryForObject("""
+                SELECT datetime_precision FROM information_schema.columns WHERE table_schema = SCHEMA()
+                    AND table_name = 'notification_outbox' AND column_name = 'created_at'
+                """, Integer.class)).isEqualTo(6);
+    }
+
+    /**
+     * V10 is a Java migration whose steps skip what is already done: running it again on a schema that already has it
+     * changes nothing and fails nowhere, as after a failure in the middle followed by flyway repair.
+     */
+    @Test
+    void v10CanBeRunAgainWithoutError() {
+        String url = "jdbc:h2:mem:migration-v10-again;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
+                + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
+        JdbcTemplate fresh = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
+        Flyway.configure().dataSource(url, "sa", "").load().migrate();
+        fresh.execute((ConnectionCallback<Void>) connection -> {
+            new db.migration.V10__delivery_status().migrate(new org.flywaydb.core.api.migration.Context() {
+                @Override
+                public org.flywaydb.core.api.configuration.Configuration getConfiguration() {
+                    return null;
+                }
+
+                @Override
+                public java.sql.Connection getConnection() {
+                    return connection;
+                }
+            });
+            return null;
+        });
+        assertThat(fresh.queryForObject("""
+                SELECT datetime_precision FROM information_schema.columns WHERE table_schema = SCHEMA()
+                    AND table_name = 'notification_outbox' AND column_name = 'created_at'
+                """, Integer.class)).isEqualTo(6);
+        assertThat(fresh.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = SCHEMA()
+                    AND table_name = 'notification_outbox' AND column_name LIKE 'delivery_%'
+                """, Integer.class)).isEqualTo(5);
     }
 
     /**

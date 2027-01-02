@@ -29,11 +29,17 @@ class TwilioSmsNotificationSender implements NotificationSender {
     private final URI url;
     private final String credentials;
     private final String from;
+    private final String statusCallbackUrl;
     private final InboundOptOuts optOuts;
     private final OpsAlertService alerts;
 
     TwilioSmsNotificationSender(RestClient client, URI baseUrl, Twilio twilio, InboundOptOuts optOuts,
             OpsAlertService alerts) {
+        this(client, baseUrl, twilio, "", optOuts, alerts);
+    }
+
+    TwilioSmsNotificationSender(RestClient client, URI baseUrl, Twilio twilio, String statusCallbackUrl,
+            InboundOptOuts optOuts, OpsAlertService alerts) {
         this.client = client;
         this.url = UriComponentsBuilder.fromUri(baseUrl)
                 .pathSegment("2010-04-01", "Accounts", twilio.accountSid(), "Messages.json")
@@ -41,6 +47,7 @@ class TwilioSmsNotificationSender implements NotificationSender {
         this.credentials = HttpHeaders.encodeBasicAuth(
                 twilio.accountSid(), twilio.authToken(), StandardCharsets.UTF_8);
         this.from = twilio.fromNumber();
+        this.statusCallbackUrl = statusCallbackUrl == null ? "" : statusCallbackUrl.strip();
         this.optOuts = optOuts;
         this.alerts = alerts;
     }
@@ -57,11 +64,14 @@ class TwilioSmsNotificationSender implements NotificationSender {
         form.add("From", from);
         form.add("Body", ConsentTexts.offerSms(
                 notification.clinicName(), notification.serviceName(), notification.claimUrl()));
+        if (!statusCallbackUrl.isEmpty()) {
+            form.add("StatusCallback", statusCallbackUrl);
+        }
         HttpReply reply = NotificationHttp.send(client.post()
                 .uri(url)
                 .headers(headers -> headers.setBasicAuth(credentials))
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .body(form), notification.channel(), "Twilio");
+                .body(form), notification.channel(), "Twilio", true);
         if (reply.code() == UNSUBSCRIBED_RECIPIENT) {
             afterRelease.accept(() -> recordOptOut(notification));
         }

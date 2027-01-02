@@ -24,6 +24,6 @@ The full list of tests per rule is in `design-principles`. The CI job `guards` k
 ## Initial targets (to be calibrated)
 
 - 40% of slots cancelled >= 2 hours in advance, with at least one eligible patient, are filled.
-- 95% of SMS delivered in < 30 seconds (not yet measured — to be instrumented).
+- 95% of SMS delivered in < 30 seconds (measured: `smsLatency.under30sPct` of `GET /api/admin/stats`, over the SMS with a final status).
 - First paying clinic no later than 2027-03-31.
 - Clinic onboarding <= 2 minutes.

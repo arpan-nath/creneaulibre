@@ -313,7 +313,7 @@ class NotificationDispatchTest {
             await().atMost(Duration.ofSeconds(10)).until(() -> taken.size() >= pool.getMaximumPoolSize());
             return call.callRealMethod();
         };
-        doAnswer(onceAllAreTaken).when(afterThePoolIsExhausted).sent(any(), anyInt(), any());
+        doAnswer(onceAllAreTaken).when(afterThePoolIsExhausted).sent(any(), anyInt(), any(), any());
         doAnswer(onceAllAreTaken).when(afterThePoolIsExhausted).failed(any(), anyInt(), any(), any());
         doAnswer(onceAllAreTaken).when(afterThePoolIsExhausted).retryAt(any(), anyInt(), any(), any(), any());
         CompletableFuture<Void> sending = CompletableFuture.runAsync(
@@ -350,7 +350,7 @@ class NotificationDispatchTest {
             // Each wait for a connection takes a part of the lease.
             CLOCK.advance(Duration.ofSeconds(20));
             throw new CannotCreateTransactionException("x", new SQLTransientConnectionException("x"));
-        }).when(failing).sent(any(), anyInt(), any());
+        }).when(failing).sent(any(), anyInt(), any(), any());
 
         assertThatThrownBy(() -> dispatcher(failing).dispatch(id)).isInstanceOf(CannotCreateTransactionException.class);
 
@@ -364,7 +364,7 @@ class NotificationDispatchTest {
     void theResultIsOnlyWrittenAgainForAFewSeconds() {
         long id = message(Channel.SMS);
         NotificationOutbox failing = spy(AopTestUtils.<NotificationOutbox>getTargetObject(outbox));
-        doThrow(new CannotCreateTransactionException("x")).when(failing).sent(any(), anyInt(), any());
+        doThrow(new CannotCreateTransactionException("x")).when(failing).sent(any(), anyInt(), any(), any());
         long start = System.nanoTime();
 
         assertThatThrownBy(() -> dispatcher(failing).dispatch(id)).isInstanceOf(CannotCreateTransactionException.class);
@@ -377,11 +377,11 @@ class NotificationDispatchTest {
     void aWriteThatMayHaveSucceededIsNotRepeated() {
         long id = message(Channel.SMS);
         NotificationOutbox failing = spy(AopTestUtils.<NotificationOutbox>getTargetObject(outbox));
-        doThrow(new DataAccessResourceFailureException("x")).when(failing).sent(any(), anyInt(), any());
+        doThrow(new DataAccessResourceFailureException("x")).when(failing).sent(any(), anyInt(), any(), any());
 
         assertThatThrownBy(() -> dispatcher(failing).dispatch(id)).isInstanceOf(DataAccessResourceFailureException.class);
 
-        verify(failing).sent(any(), anyInt(), any());
+        verify(failing).sent(any(), anyInt(), any(), any());
     }
 
     /** Spring wraps it when a transaction begins: it must still shut the application down. */
@@ -390,11 +390,11 @@ class NotificationDispatchTest {
         long id = message(Channel.SMS);
         Error error = new LinkageError("planted");
         NotificationOutbox failing = spy(AopTestUtils.<NotificationOutbox>getTargetObject(outbox));
-        doThrow(new CannotCreateTransactionException("x", error)).when(failing).sent(any(), anyInt(), any());
+        doThrow(new CannotCreateTransactionException("x", error)).when(failing).sent(any(), anyInt(), any(), any());
 
         assertThatThrownBy(() -> dispatcher(failing).dispatch(id)).isSameAs(error);
 
-        verify(failing).sent(any(), anyInt(), any());
+        verify(failing).sent(any(), anyInt(), any(), any());
     }
 
     private NotificationDispatcher dispatcher(NotificationOutbox outbox) {

@@ -55,7 +55,7 @@ class SecurityConfig {
                 .securityMatchers(matchers -> matchers
                         .requestMatchers(HttpMethod.GET, "/api/health")
                         .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/demo", "/api/auth/login",
-                                "/api/auth/logout", "/api/webhooks/stripe", "/api/webhooks/twilio/sms")
+                                "/api/auth/logout", "/api/webhooks/stripe", "/api/webhooks/twilio/sms", "/api/webhooks/twilio/status")
                         .requestMatchers("/api/public/**"))
                 .authorizeHttpRequests(requests -> requests.anyRequest().permitAll())
                 .build();

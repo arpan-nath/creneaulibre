@@ -52,6 +52,24 @@ class TwilioSignatureVerifierTest {
         assertThat(verifier.isValid(URL, Map.of(), signature, token)).isFalse();
     }
 
+    /**
+     * m2: a name repeated with the same value is signed with that value twice, as Twilio does. Signed independently:
+     * HMAC-SHA1 of URL + "Extra" + "a" + "Extra" + "a" + "MessageSid" + "SM1".
+     */
+    @Test
+    void keepsIdenticalRepeatedValues() throws Exception {
+        String url = "https://api.example.test/api/webhooks/twilio/status";
+        StringBuilder signed = new StringBuilder(url).append("Extra").append("a").append("Extra").append("a")
+                .append("MessageSid").append("SM1");
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA1");
+        mac.init(new javax.crypto.spec.SecretKeySpec(TOKEN.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA1"));
+        String signature = java.util.Base64.getEncoder()
+                .encodeToString(mac.doFinal(signed.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        Map<String, List<String>> form = Map.of("Extra", List.of("a", "a"), "MessageSid", List.of("SM1"));
+
+        assertThat(verifier.isValid(url, form, signature, TOKEN)).isTrue();
+    }
+
     @Test
     void refusesAChangedAddedOrRemovedParameter() {
         Map<String, List<String>> changed = new HashMap<>(FORM);

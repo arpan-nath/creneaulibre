@@ -5,8 +5,10 @@ import com.creneaulibre.backend.dto.AdminStatsResponse;
 import com.creneaulibre.backend.dto.AdminStatsResponse.ClinicStats;
 import com.creneaulibre.backend.dto.AdminStatsResponse.DailySessions;
 import com.creneaulibre.backend.dto.AdminStatsResponse.DemoSessions;
+import com.creneaulibre.backend.dto.AdminStatsResponse.SmsLatency;
 import com.creneaulibre.backend.dto.AdminStatsResponse.Totals;
 import com.creneaulibre.backend.repository.AdminStatsRepository;
+import com.creneaulibre.backend.repository.SmsLatencyRepository;
 import com.creneaulibre.backend.repository.AdminStatsRepository.AuditLogs;
 import com.creneaulibre.backend.repository.AdminStatsRepository.ClinicEmail;
 import com.creneaulibre.backend.repository.AdminStatsRepository.Count;
@@ -15,6 +17,7 @@ import com.creneaulibre.backend.repository.AdminStatsRepository.Offers;
 import com.creneaulibre.backend.repository.AdminStatsRepository.Slots;
 import com.creneaulibre.backend.security.AdminProperties;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
@@ -40,13 +43,15 @@ public class AdminStatsService {
             Comparator.comparing(ClinicStats::lastActivityAt).thenComparing(ClinicStats::id).reversed();
 
     private final AdminStatsRepository repository;
+    private final SmsLatencyRepository smsLatency;
     private final DemoSessionCounter demoSessions;
     private final AdminProperties admin;
     private final Clock clock;
 
-    public AdminStatsService(AdminStatsRepository repository, DemoSessionCounter demoSessions, AdminProperties admin,
-            Clock clock) {
+    public AdminStatsService(AdminStatsRepository repository, SmsLatencyRepository smsLatency,
+            DemoSessionCounter demoSessions, AdminProperties admin, Clock clock) {
         this.repository = repository;
+        this.smsLatency = smsLatency;
         this.demoSessions = demoSessions;
         this.admin = admin;
         this.clock = clock;
@@ -55,6 +60,18 @@ public class AdminStatsService {
     /** The caller must have been recognized as an administrator. */
     @Transactional(readOnly = true)
     public AdminStatsResponse stats() {
+        return stats("7d");
+    }
+
+    /** The caller must have been recognized as an administrator. */
+    @Transactional(readOnly = true)
+    public AdminStatsResponse stats(String window) {
+        int latencyDays = switch (window) {
+            case "7d" -> RECENT_DAYS;
+            case "30d" -> DAYS;
+            default -> throw new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "INVALID_PARAMETER", "Valeur invalide pour le paramètre « window » (attendu : 7d ou 30d).");
+        };
         Instant now = clock.instant();
         Set<Long> internalIds = internalClinicIds();
         Map<Boolean, List<ClinicStats>> clinics = clinicStats().stream()
@@ -62,12 +79,19 @@ public class AdminStatsService {
                 .collect(Collectors.partitioningBy(clinic -> internalIds.contains(clinic.id())));
         List<ClinicStats> real = clinics.get(false);
         List<ClinicStats> internal = clinics.get(true);
+        SmsLatency computed = SmsLatencyCalculator.compute(
+                window, smsLatency.findFinalSmsSince(now.minus(Duration.ofDays(latencyDays))));
+        SmsLatency latency = new SmsLatency(
+                computed.window(), computed.count(), computed.p50Ms(), computed.p95Ms(), computed.under30sPct(),
+                computed.queueP50Ms(), computed.queueP95Ms(), computed.carrierP50Ms(), computed.carrierP95Ms(),
+                computed.failedPct(), smsLatency.countUnresolvedDeliveries());
         return new AdminStatsResponse(
                 now.truncatedTo(ChronoUnit.SECONDS),
                 new Totals(real.size(), internal.size(), repository.countDemoClinics()),
                 demoSessions(LocalDate.ofInstant(now, DemoSessionCounter.ZONE)),
                 real,
-                internal);
+                internal,
+                latency);
     }
 
     /** Clinics owned by an administrator; a listed STAFF member does not make a clinic internal. */

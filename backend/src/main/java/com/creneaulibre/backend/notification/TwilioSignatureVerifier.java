@@ -35,7 +35,7 @@ class TwilioSignatureVerifier {
         StringBuilder signed = new StringBuilder(url);
         // Like the libraries of Twilio, for a name that is repeated.
         new TreeMap<>(form).forEach((name, values) ->
-                values.stream().distinct().sorted().forEach(value -> signed.append(name).append(value)));
+                values.stream().sorted().forEach(value -> signed.append(name).append(value)));
         String expected = Base64.getEncoder().encodeToString(hmac(authToken, signed.toString()));
         // MessageDigest.isEqual takes the same time wherever the first difference is.
         return MessageDigest.isEqual(

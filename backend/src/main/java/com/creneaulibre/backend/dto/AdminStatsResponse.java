@@ -16,7 +16,8 @@ public record AdminStatsResponse(
         Totals totals,
         DemoSessions demoSessions,
         List<ClinicStats> realClinics,
-        List<ClinicStats> internalClinics) {
+        List<ClinicStats> internalClinics,
+        SmsLatency smsLatency) {
 
     /** @param activeDemoClinics demo clinics not deleted yet */
     public record Totals(int realClinics, int internalClinics, long activeDemoClinics) {
@@ -27,6 +28,27 @@ public record AdminStatsResponse(
     }
 
     public record DailySessions(LocalDate date, int sessions) {
+    }
+
+    /**
+     * Aggregate SMS delivery latency over a rolling window ("7d" or "30d"), using nearest-rank percentiles.
+     * {@code count} and the percentiles are those of the delivered SMS. {@code under30sPct}: SMS delivered in 30 s or
+     * less, divided by all the SMS with a final status (failed ones included). {@code failedPct}: SMS that failed,
+     * divided by the same total. Target: 95% under 30 seconds. All percentile and percentage fields are null when no SMS
+     * has a final status.
+     */
+    public record SmsLatency(
+            String window,
+            long count,
+            Long p50Ms,
+            Long p95Ms,
+            Double under30sPct,
+            Long queueP50Ms,
+            Long queueP95Ms,
+            Long carrierP50Ms,
+            Long carrierP95Ms,
+            Double failedPct,
+            long unresolvedCount) {
     }
 
     public record ClinicStats(

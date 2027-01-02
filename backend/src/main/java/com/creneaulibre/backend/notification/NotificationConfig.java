@@ -13,6 +13,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -47,7 +48,8 @@ class NotificationConfig {
     @Bean
     NotificationSender notificationSender(
             RestClient.Builder builder, Environment environment, NotificationProperties properties,
-            InboundOptOuts optOuts, OpsAlertService alerts) {
+            InboundOptOuts optOuts, OpsAlertService alerts,
+            @Value("${app.api-public-base-url:}") String apiBaseUrl) {
         boolean devOrTest = Arrays.stream(environment.getActiveProfiles())
                 .anyMatch(profile -> profile.equals("dev") || profile.equals("test"));
         Supplier<RestClient> client = () ->
@@ -66,9 +68,10 @@ class NotificationConfig {
         NotificationSender sms = fallback;
         Twilio twilio = properties.twilio();
         if (!twilio.isAbsent() && isComplete("Twilio", twilio.missingVariables(), devOrTest)) {
+            String statusCallback = TwilioStatusCallback.urlFor(apiBaseUrl);
             sms = new TwilioSmsNotificationSender(
-                    client.get(), parseUrl("TWILIO_BASE_URL", twilio.baseUrl(), devOrTest), twilio, optOuts,
-                    alerts);
+                    client.get(), parseUrl("TWILIO_BASE_URL", twilio.baseUrl(), devOrTest), twilio, statusCallback,
+                    optOuts, alerts);
         }
         NotificationSender email = fallback;
         Resend resend = properties.resend();
@@ -128,6 +131,21 @@ class NotificationConfig {
             throw new IllegalArgumentException(variable + " doit contenir un nom d'hôte valide");
         }
         return url;
+    }
+
+    /** Only when Twilio sends the SMS: otherwise the reconciliation has nothing to ask. */
+    @Bean
+    TwilioMessageStatusClient twilioMessageStatusClient(
+            RestClient.Builder builder, Environment environment, NotificationProperties properties) {
+        boolean devOrTest = Arrays.stream(environment.getActiveProfiles())
+                .anyMatch(profile -> profile.equals("dev") || profile.equals("test"));
+        Twilio twilio = properties.twilio();
+        if (twilio.isAbsent() || !twilio.missingVariables().isEmpty()) {
+            return null;
+        }
+        return new TwilioMessageStatusClient(
+                NotificationHttp.client(builder, properties.connectTimeout(), properties.readTimeout()),
+                parseUrl("TWILIO_BASE_URL", twilio.baseUrl(), devOrTest), twilio);
     }
 
     @Bean

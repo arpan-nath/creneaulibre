@@ -393,7 +393,7 @@ class AdminStatsApiTest extends ApiTestSupport {
         jdbc.update("UPDATE clinics SET address = '12, rue Masson', phone = '514-555-0199'");
 
         String body = statsWithToken().andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(5))
+                .andExpect(jsonPath("$.length()").value(6))
                 .andExpect(jsonPath("$.realClinics[0].length()").value(13))
                 .andReturn().getResponse().getContentAsString();
 
