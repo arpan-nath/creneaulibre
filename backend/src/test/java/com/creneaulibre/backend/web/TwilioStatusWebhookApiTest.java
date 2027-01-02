@@ -333,6 +333,38 @@ class TwilioStatusWebhookApiTest extends ApiTestSupport {
         assertThat(jdbc.queryForList("SELECT type FROM inbound_opt_outs", String.class)).containsExactly("CARRIER_21610");
     }
 
+    /** A 21610 replayed after a success adds no second opt-out, even after the first one was applied and deleted. */
+    @Test
+    void a21610ReplayedAfterSuccessRecordsTheCarrierOptOutOnlyOnce() throws Exception {
+        Map<String, String> event = Map.of("MessageSid", SID, "MessageStatus", "undelivered", "ErrorCode", "21610");
+
+        doThrow(new DataAccessResourceFailureException("inbox unavailable"))
+                .when(optOuts).recordSms(any(), any(), any(), any());
+        callback(event).andExpect(status().isServiceUnavailable());
+        assertThat(deliveryStatus()).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForList("SELECT type FROM inbound_opt_outs", String.class)).isEmpty();
+
+        reset(optOuts);
+        callback(event).andExpect(status().isOk());
+        assertThat(deliveryStatus()).isEqualTo("UNDELIVERED");
+        assertThat(jdbc.queryForList("SELECT type FROM inbound_opt_outs", String.class)).containsExactly("CARRIER_21610");
+
+        callback(event).andExpect(status().isOk());
+        recorderForReplay.record(SID, com.creneaulibre.backend.notification.DeliveryStatus.FAILED, "21610");
+        assertThat(jdbc.queryForList("SELECT type FROM inbound_opt_outs", String.class)).containsExactly("CARRIER_21610");
+
+        optOutInbox.applyDue();
+        assertThat(jdbc.queryForList("SELECT type FROM inbound_opt_outs", String.class)).isEmpty();
+        callback(event).andExpect(status().isOk());
+        assertThat(jdbc.queryForList("SELECT type FROM inbound_opt_outs", String.class)).isEmpty();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM waitlist_entries WHERE patient_name = 'Alice Martin' AND sms_opted_out_at IS NOT NULL",
+                Integer.class)).isEqualTo(1);
+    }
+
+    @Autowired
+    private com.creneaulibre.backend.notification.TwilioDeliveryRecorder recorderForReplay;
+
     /** m-6: the whole treatment of a 21610 callback stays under 10 seconds. */
     @Test
     void a21610CallbackIsTreatedInUnderTenSeconds() throws Exception {

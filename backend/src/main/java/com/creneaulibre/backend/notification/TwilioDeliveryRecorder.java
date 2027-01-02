@@ -49,7 +49,11 @@ public class TwilioDeliveryRecorder {
         if (carrierOptOut && outbox.findSmsRecipient(sid).isPresent()) {
             // Before the terminal status: if the opt-out cannot be recorded, the status stays open, and the row is
             // tried again by the next callback or by the reconciliation.
-            recordCarrierOptOut(sid);
+            // A replay after a success adds nothing: the inbox row may already be applied and deleted, but the
+            // terminal status still tells that it was recorded.
+            if (!outbox.hasRecordedCarrierOptOut(sid)) {
+                recordCarrierOptOut(sid);
+            }
         }
         StatusUpdate update = outbox.recordDeliveryStatus(sid, status, errorCode, clock.instant(), deliveredAt);
         // 21610 is an opt-out, not a delivery failure: the patient chose it, and there is nothing to repair.

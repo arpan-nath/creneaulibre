@@ -54,6 +54,37 @@ class TwilioMessageStatusClient {
         this.credentials = HttpHeaders.encodeBasicAuth(twilio.accountSid(), twilio.authToken(), StandardCharsets.UTF_8);
     }
 
+    /**
+     * The whole GET, connection and body included, ends within the time left in the pass. The request is interrupted
+     * when that time is over.
+     */
+    Fetch fetch(String sid, java.time.Duration remaining) {
+        if (remaining.isZero() || remaining.isNegative()) {
+            return Fetch.of(Outcome.TIMEOUT);
+        }
+        var task = new java.util.concurrent.FutureTask<Fetch>(() -> fetch(sid));
+        Thread.ofVirtual().name("delivery-status-get").start(task);
+        try {
+            return task.get(remaining.toNanos(), java.util.concurrent.TimeUnit.NANOSECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            task.cancel(true);
+            return Fetch.of(Outcome.TIMEOUT);
+        } catch (InterruptedException e) {
+            task.cancel(true);
+            Thread.currentThread().interrupt();
+            return Fetch.of(Outcome.TIMEOUT);
+        } catch (java.util.concurrent.ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            return Fetch.of(Outcome.OTHER);
+        }
+    }
+
     Fetch fetch(String sid) {
         if (sid == null || !SAFE_SID.matcher(sid).matches()) {
             return Fetch.of(Outcome.OTHER);

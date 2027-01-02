@@ -50,6 +50,8 @@ public class DeliveryReconciliationJob {
     private final OpsAlertService alerts;
     private final TwilioMessageStatusClient twilio;
     private final Clock clock;
+    /** PASS_BUDGET; shorter in the tests of a slow client. */
+    Duration passBudget = PASS_BUDGET;
 
     DeliveryReconciliationJob(NotificationOutbox outbox, TwilioDeliveryRecorder recorder, OpsAlertService alerts,
             Optional<TwilioMessageStatusClient> twilio, Clock clock) {
@@ -70,7 +72,7 @@ public class DeliveryReconciliationJob {
         List<UnresolvedDelivery> rows = outbox.findDeliveriesToReconcile(now.minus(MIN_AGE), BATCH_SIZE);
         int applied = 0;
         for (UnresolvedDelivery row : rows) {
-            if (Duration.ofNanos(System.nanoTime() - started).compareTo(PASS_BUDGET) >= 0) {
+            if (remaining(started).isZero()) {
                 log.info("DELIVERY_RECONCILIATION_BUDGET_REACHED");
                 break;
             }
@@ -78,7 +80,7 @@ public class DeliveryReconciliationJob {
                 continue;
             }
             try {
-                Step step = reconcile(row, now);
+                Step step = reconcile(row, now, started);
                 if (step == Step.APPLIED) {
                     applied++;
                 }
@@ -96,9 +98,21 @@ public class DeliveryReconciliationJob {
 
     private enum Step { CONTINUE, APPLIED, STOP }
 
-    private Step reconcile(UnresolvedDelivery row, Instant now) {
+    private Duration remaining(long started) {
+        Duration left = passBudget.minusNanos(System.nanoTime() - started);
+        return left.isNegative() ? Duration.ZERO : left;
+    }
+
+    private Step reconcile(UnresolvedDelivery row, Instant now, long started) {
         boolean givingUp = pastDeadline(row, now);
-        Fetch fetched = twilio.fetch(row.providerMessageId());
+        // Claiming the row took some time: check again right before the GET.
+        Duration remaining = remaining(started);
+        if (remaining.isZero()) {
+            log.info("DELIVERY_RECONCILIATION_BUDGET_REACHED");
+            outbox.undoDeliveryCheck(row.id(), now);
+            return Step.STOP;
+        }
+        Fetch fetched = twilio.fetch(row.providerMessageId(), remaining);
         if (fetched.outcome() == Outcome.TIMEOUT || fetched.outcome() == Outcome.RATE_LIMITED) {
             log.warn("DELIVERY_RECONCILIATION_STOPPED outboxId={} outcome={}", row.id(), fetched.outcome());
             return Step.STOP;

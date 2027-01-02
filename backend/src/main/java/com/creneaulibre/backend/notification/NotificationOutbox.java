@@ -244,6 +244,13 @@ public class NotificationOutbox {
                 columnMicros(leaseUntil), columnMicros(now), id, columnMicros(now), columnMicros(checkedBefore)) == 1;
     }
 
+    /** The claim was taken, but the budget ended before asking Twilio: the row is left to the next pass. */
+    public void undoDeliveryCheck(long id, Instant claimedAt) {
+        jdbc.update("""
+                UPDATE notification_outbox SET delivery_checked_at = NULL
+                WHERE id = ? AND delivery_checked_at = ?""", id, columnMicros(claimedAt));
+    }
+
     public void releaseDeliveryCheck(long id) {
         jdbc.update("UPDATE notification_outbox SET delivery_claimed_until = NULL WHERE id = ?", id);
     }
@@ -267,6 +274,16 @@ public class NotificationOutbox {
                 WHERE id = ? AND delivery_unresolved_at IS NULL
                   AND (delivery_status IS NULL OR delivery_status IN ('ACCEPTED', 'SENT'))""",
                 columnMicros(now), id) == 1;
+    }
+
+    /** The terminal status 21610 is written only after the carrier opt-out was recorded. */
+    public boolean hasRecordedCarrierOptOut(String providerMessageId) {
+        Integer count = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM notification_outbox
+                WHERE provider_message_id = ? AND channel = 'SMS'
+                  AND delivery_status IN ('UNDELIVERED', 'FAILED') AND delivery_error_code = '21610'""",
+                Integer.class, providerMessageId);
+        return count != null && count > 0;
     }
 
     /** The entry and the phone number of the SMS with this SID, to record an opt-out reported by the carrier. */
