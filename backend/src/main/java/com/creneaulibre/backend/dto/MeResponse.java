@@ -17,12 +17,13 @@ public record MeResponse(
         SubscriptionStatus subscriptionStatus,
         Instant trialEndsAt,
         String address,
-        String phone) {
+        String phone,
+        boolean adminAccount) {
 
-    public static MeResponse from(User user) {
+    public static MeResponse from(User user, boolean adminAccount) {
         Clinic clinic = user.getClinic();
         return new MeResponse(clinic.getId(), clinic.getSlug(), clinic.getName(), user.getEmail(), user.getRole(),
                 clinic.getSubscriptionPlan(), clinic.getSubscriptionStatus(), clinic.getTrialEndsAt(),
-                clinic.getAddress(), clinic.getPhone());
+                clinic.getAddress(), clinic.getPhone(), adminAccount);
     }
 }

@@ -1,6 +1,7 @@
 package com.creneaulibre.backend.security;
 
 import com.creneaulibre.backend.domain.ContactNormalizer;
+import com.creneaulibre.backend.domain.UserRole;
 import com.creneaulibre.backend.repository.AdminStatsRepository;
 import java.util.List;
 import java.util.Set;
@@ -37,6 +38,7 @@ class AdminSettingsCheck {
         }
         // Compared again here, as the database may match more emails, for example if it ignores the accents.
         Set<String> owners = repository.findOwnersByEmails(admin.normalizedEmails()).stream()
+                .filter(owner -> admin.isAdminAccount(UserRole.OWNER, false, owner.email()))
                 .map(owner -> ContactNormalizer.lowerCaseEmail(owner.email()))
                 .collect(Collectors.toSet());
         for (int i = 0; i < entries.size(); i++) {

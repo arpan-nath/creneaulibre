@@ -48,7 +48,7 @@ class DemoApiTest extends ApiTestSupport {
         String me = """
                 {"clinicId": %d, "clinicSlug": "%s", "clinicName": "%s", "email": "%s", "role": "OWNER",
                  "subscriptionPlan": "TRIAL", "subscriptionStatus": "TRIALING", "trialEndsAt": "2027-01-29T12:00:00Z",
-                 "address": "1420, boul. Saint-Martin Ouest, bureau 204, Laval (QC)", "phone": "450-555-0194"}
+                 "address": "1420, boul. Saint-Martin Ouest, bureau 204, Laval (QC)", "phone": "450-555-0194", "adminAccount": false}
                 """.formatted(auth.get("clinicId").asLong(), auth.get("clinicSlug").asText(), CLINIC_NAME,
                 auth.get("email").asText());
         getAs(cookie.getValue(), "/api/auth/me").andExpect(status().isOk())
