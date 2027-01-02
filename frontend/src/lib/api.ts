@@ -31,7 +31,7 @@ import type {
   PublicClinicDto,
   PublicInvitationDto,
   PublicOfferResponse,
-  PublicUnsubscribeDto,
+  PublicUnsubscribeAnswer,
   PublicWaitlistJoinRequest,
   PublicWaitlistJoinResponse,
   RegisterRequest,
@@ -133,6 +133,8 @@ interface RequestOptions {
   emptyResponse?: boolean;
   cache?: RequestCache;
   signal?: AbortSignal;
+  /** Gives the status of a successful response to callers that must tell them apart. */
+  onSuccessStatus?: (status: number) => void;
 }
 
 /** Équivalent de AbortSignal.any pour les navigateurs qui ne l'ont pas. */
@@ -192,6 +194,7 @@ async function request<T>(
     emptyResponse = false,
     cache,
     signal,
+    onSuccessStatus,
   }: RequestOptions = {},
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -213,6 +216,7 @@ async function request<T>(
 
     if (!response.ok) throw await toApiError(response, combined);
 
+    onSuccessStatus?.(response.status);
     const text = await response.text();
     if (emptyResponse && !text.trim()) return undefined as T;
 
@@ -330,26 +334,67 @@ export function joinPublicWaitlist(
 }
 
 // Public email unsubscribe. The token identifies the patient and the clinic.
+function parseUnsubscribeAnswer(
+  status: number,
+  body: unknown,
+  method: "GET" | "POST",
+): PublicUnsubscribeAnswer {
+  if (typeof body === "object" && body !== null && !Array.isArray(body)) {
+    const b = body as Record<string, unknown>;
+    if (status === 202) {
+      if (
+        b.code === "UNSUBSCRIBE_RECORDED_PENDING" &&
+        typeof b.message === "string" &&
+        Object.keys(b).length === 2
+      ) {
+        return { code: b.code, message: b.message };
+      }
+    } else if (
+      status === 200 &&
+      typeof b.clinicName === "string" &&
+      typeof b.emailUnsubscribed === "boolean" &&
+      !("code" in b) &&
+      (method === "GET" || b.emailUnsubscribed === true)
+    ) {
+      return { clinicName: b.clinicName, emailUnsubscribed: b.emailUnsubscribed };
+    }
+  }
+  throw new ApiError(status, null, "Invalid unsubscribe response");
+}
+
+async function unsubscribeRequest(
+  token: string,
+  method: "GET" | "POST",
+  signal?: AbortSignal,
+): Promise<PublicUnsubscribeAnswer> {
+  let status = 0;
+  const body = await request<unknown>(
+    "/public/unsubscribe/" + encodeURIComponent(token),
+    {
+      ...(method === "GET" ? { cache: "no-store" as const } : { method }),
+      signal,
+      onSuccessStatus: (value) => {
+        status = value;
+      },
+    },
+  );
+  return parseUnsubscribeAnswer(status, body, method);
+}
+
 /** Read-only: mail scanners open links, so nothing changes before the POST. */
 export function getUnsubscribe(
   token: string,
   signal?: AbortSignal,
-): Promise<PublicUnsubscribeDto> {
-  return request(`/public/unsubscribe/${encodeURIComponent(token)}`, {
-    cache: "no-store",
-    signal,
-  });
+): Promise<PublicUnsubscribeAnswer> {
+  return unsubscribeRequest(token, "GET", signal);
 }
 
 /** Idempotent: safe to send again. */
 export function unsubscribeEmail(
   token: string,
   signal?: AbortSignal,
-): Promise<PublicUnsubscribeDto> {
-  return request(`/public/unsubscribe/${encodeURIComponent(token)}`, {
-    method: "POST",
-    signal,
-  });
+): Promise<PublicUnsubscribeAnswer> {
+  return unsubscribeRequest(token, "POST", signal);
 }
 
 // Services (session cookie)

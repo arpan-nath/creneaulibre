@@ -24,6 +24,7 @@ type UnsubscribeState =
   /** error: why the last attempt to unsubscribe did not go through. */
   | { kind: "ready"; clinicName: string; error?: MessageKey }
   | { kind: "done"; clinicName: string }
+  | { kind: "recorded"; clinicName?: string }
   | { kind: "notFound" }
   | { kind: "loadError"; error: MessageKey };
 
@@ -47,6 +48,12 @@ export function Unsubscribe({ token }: { token: string }) {
   const { pending, run } = useAction();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const ready = state.kind === "ready";
+  const recorded = state.kind === "recorded";
+  const recordedRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (recorded) recordedRef.current?.focus();
+  }, [recorded]);
 
   // Only reads: mail scanners open the links of an email by themselves.
   useEffect(() => {
@@ -58,11 +65,15 @@ export function Unsubscribe({ token }: { token: string }) {
       setState((current) => (current.kind === "loading" ? next : current));
     };
     getUnsubscribe(token, controller.signal).then(
-      ({ clinicName, emailUnsubscribed }) =>
-        settle({
-          kind: emailUnsubscribed === true ? "done" : "ready",
-          clinicName,
-        }),
+      (answer) =>
+        settle(
+          "code" in answer
+            ? { kind: "recorded" }
+            : {
+                kind: answer.emailUnsubscribed === true ? "done" : "ready",
+                clinicName: answer.clinicName,
+              },
+        ),
       (error: unknown) =>
         settle(
           fromError(error, {
@@ -91,8 +102,14 @@ export function Unsubscribe({ token }: { token: string }) {
     void run(async () => {
       setState({ kind: "ready", clinicName });
       try {
-        await unsubscribeEmail(token);
-        setState({ kind: "done", clinicName });
+        const answer = await unsubscribeEmail(token);
+        if ("code" in answer) {
+          setState({ kind: "recorded", clinicName });
+        } else if (answer.emailUnsubscribed === true) {
+          setState({ kind: "done", clinicName });
+        } else {
+          setState({ kind: "ready", clinicName, error: "errorSubmitText" });
+        }
       } catch (error) {
         setState(
           fromError(error, {
@@ -150,6 +167,21 @@ export function Unsubscribe({ token }: { token: string }) {
             title={withClinic(u.doneTitle, state.clinicName)}
             text={u.doneText}
           />
+        </UnsubscribeCard>
+      );
+
+    case "recorded":
+      return (
+        <UnsubscribeCard>
+          <div role="status" aria-live="polite" aria-atomic="true">
+            <h1
+              ref={recordedRef}
+              tabIndex={-1}
+              className="text-2xl font-bold tracking-tight text-balance break-words outline-none"
+            >
+              {u.recorded}
+            </h1>
+          </div>
         </UnsubscribeCard>
       );
 
