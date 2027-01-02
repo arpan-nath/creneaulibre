@@ -293,6 +293,21 @@ public class WaitlistEntry {
         this.status = WaitlistStatus.NOTIFIED;
     }
 
+    /**
+     * Erases the contact details of a removed entry (issue #27). The phone stays only while the entry carries an SMS
+     * opt-out, and the email only while it carries an unsubscribe: they are the keys by which the opt-out is found for
+     * the other entries of the same contact. The unsubscribe token is replaced apart, because it is not updatable.
+     */
+    public void eraseContactDetails() {
+        this.patientName = "";
+        if (smsOptedOutAt == null) {
+            this.patientPhone = null;
+        }
+        if (emailUnsubscribedAt == null) {
+            this.patientEmail = null;
+        }
+    }
+
     /** De nouveau éligible aux prochains créneaux ; sans effet sur une inscription close ou déjà en attente. */
     public void requeue() {
         if (status == WaitlistStatus.NOTIFIED) {

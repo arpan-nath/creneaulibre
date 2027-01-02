@@ -188,6 +188,9 @@ public class WaitlistService {
         pending.forEach(SlotOffer::expire);
         WaitlistStatus previousStatus = entry.getStatus();
         entry.cancel();
+        entry.eraseContactDetails();
+        entries.flush();
+        entries.replaceUnsubscribeToken(entryId, newUnsubscribeToken());
         // Offre créée avant l'obtention du verrou sur l'entrée : son créneau n'est pas verrouillé, il faut reprendre.
         if (!offers.findEntryIdsWithPendingOffer(List.of(entryId)).isEmpty()) {
             throw new ConcurrencyFailureException("Offre créée pendant l'annulation de l'inscription " + entryId);
@@ -205,5 +208,11 @@ public class WaitlistService {
 
     private static ApiException entryNotFound() {
         return ApiException.notFound("Inscription introuvable.");
+    }
+
+    private static String newUnsubscribeToken() {
+        byte[] bytes = new byte[32];
+        new java.security.SecureRandom().nextBytes(bytes);
+        return java.util.HexFormat.of().formatHex(bytes);
     }
 }

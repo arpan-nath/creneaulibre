@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 public interface WaitlistEntryRepository extends JpaRepository<WaitlistEntry, Long> {
@@ -127,4 +128,9 @@ public interface WaitlistEntryRepository extends JpaRepository<WaitlistEntry, Lo
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select e from WaitlistEntry e where e.id in :ids order by e.id")
     List<WaitlistEntry> findAllByIdForUpdate(Collection<Long> ids);
+
+    /** Replaces the unsubscribe token of a removed entry, so that its old unsubscribe link finds nothing. */
+    @Modifying
+    @Query(value = "UPDATE waitlist_entries SET unsubscribe_token = :token WHERE id = :id", nativeQuery = true)
+    void replaceUnsubscribeToken(Long id, String token);
 }
