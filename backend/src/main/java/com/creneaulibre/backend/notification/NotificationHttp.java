@@ -99,7 +99,7 @@ final class NotificationHttp {
 
     /** Only the failures that certainly come before the request is sent. Any other one, including a timeout, may not. */
     private static boolean neverConnected(Throwable error) {
-        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+        for (Throwable cause : WrappedErrors.causes(error)) {
             if (cause instanceof ConnectException || cause instanceof HttpConnectTimeoutException
                     || cause instanceof UnknownHostException || cause instanceof UnresolvedAddressException
                     || cause instanceof NoRouteToHostException || cause instanceof SSLHandshakeException) {

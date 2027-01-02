@@ -375,13 +375,14 @@ The price of a lease that ends too early is therefore a failure reported for a m
   - `spring.task.scheduling.shutdown.await-termination-period` is not in the formula, since it is not set. In `application.yml`, it makes `HaltTimeoutTest` fail if the margin does not cover it; in an environment variable of Railway, nothing detects it.
   - With an unreachable database, closing the connections can exceed the margin. The requests and the notifications are over by then.
 - Same day: `StripeClient` turned an `Error` wrapped by the HTTP client into a 502. It now throws it again, as `NotificationHttp` does, with the same `WrappedErrors.throwIfError`.
+- 2027-01-02: `WrappedErrors` and `NotificationHttp` stop following the causes of an exception when they meet one already seen, so that a cycle of causes cannot loop forever.
 - Proof: `HaltTimeoutTest` (reads the timeouts from the beans of the real application), `FatalErrorShutdownTest#aLogThatBlocksForeverIsHalted`, `StripeErrorShutdownTest`.
 
 ## 2026-12-31 — An Error shuts the application down
 
 - Question: once an `Error` is logged, should the application go on? A scheduled task that threw one no longer ran, while the rest went on: nothing expired the offers any more, and nobody was told.
 - Options: A / go on without that task. B / shut down, and let Railway restart the application.
-- Choice: B, decided by Arpan: reliability comes first. `FatalErrorShutdown` logs the `Error` without its message, closes the context (`SpringApplication.exit`), then ends the JVM with code 1. It covers a sending thread and any other thread (`UncaughtErrorConfig`), the submission of a notification, a scheduled task, and a request (`GlobalExceptionHandler`, which still answers 500). An exception never shuts anything down.
+- Choice: B, decided by Arpan: reliability comes first. Every `Error` shuts the application down, including `OutOfMemoryError`, `StackOverflowError` and `AssertionError`. `FatalErrorShutdown` logs the `Error` without its message, closes the context (`SpringApplication.exit`), then ends the JVM with code 1. It covers a sending thread and any other thread (`UncaughtErrorConfig`), the submission of a notification, a scheduled task, and a request (`GlobalExceptionHandler`, which still answers 500). An exception never shuts anything down.
 - Once only: an `AtomicBoolean`. The other `Error`s are logged, and start nothing.
 - No deadlock:
   - Closing the context waits for the running requests, tasks and notifications, possibly for the thread that failed. That one only starts a dedicated thread, which closes and exits. It is not a daemon, so that the JVM does not end before it.

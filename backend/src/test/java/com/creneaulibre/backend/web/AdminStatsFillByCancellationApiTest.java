@@ -97,22 +97,87 @@ class AdminStatsFillByCancellationApiTest extends ApiTestSupport {
 
     @Test
     void demoClinicsAreLeftOutAndNoClinicOrPatientIsNamed(CapturedOutput output) throws Exception {
-        Session clinic = register("Clinique Rosemont", "owner@rosemont.example");
-        cancelled(clinic, "2027-01-14T15:00:00Z", Duration.ofHours(5), "CLAIMED");
-        Session other = register("Salon Plateau", "plateau@example.com");
-        cancelled(other, "2027-01-14T15:00:00Z", Duration.ofHours(5), "EXPIRED");
-        long demo = clinic.clinicId();
-        jdbc.update("UPDATE clinics SET is_demo = TRUE WHERE id = ?", demo);
+        String unique = java.util.UUID.randomUUID().toString();
+        String demoName = "DemoClinique" + unique;
+        String realName = "RealClinique" + unique;
+        String demoEmail = "demo-" + unique + "@example.com";
+        String realEmail = "real-" + unique + "@example.com";
+        String patientName = "Patient" + unique;
+        java.util.List<Long> created = new java.util.ArrayList<>();
+        int logStart = output.getAll().length();
+        try {
+            java.util.Map<String, com.fasterxml.jackson.databind.JsonNode> before = new java.util.LinkedHashMap<>();
+            for (String window : java.util.List.of("7d", "30d")) {
+                before.put(window, fillStats(window));
+            }
 
-        String body = mockMvc.perform(get("/api/admin/stats").header("X-Admin-Token", ADMIN_TOKEN))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.fillByCancellation.totalCancelled").value(1))
-                .andExpect(jsonPath("$.fillByCancellation.filled").value(0))
-                .andReturn().getResponse().getContentAsString();
+            Session clinic = register(demoName, demoEmail);
+            created.add(clinic.clinicId());
+            long demoSlot = cancelled(clinic, "2027-01-14T15:00:00Z", Duration.ofHours(5), "CLAIMED");
+            offer(clinic, demoSlot, "CLAIMED");
 
-        String fill = body.substring(body.indexOf("fillByCancellation"));
-        assertThat(fill).doesNotContain("Rosemont", "Plateau", "clinic", "patient", "@");
-        assertThat(output).doesNotContain("Patient", "Rosemont");
+            Session other = register(realName, realEmail);
+            created.add(other.clinicId());
+            long realSlot = cancelled(other, "2027-01-14T15:00:00Z", Duration.ofHours(5), "EXPIRED");
+            offer(other, realSlot, "EXPIRED");
+            jdbc.update("UPDATE waitlist_entries SET patient_name = ? WHERE clinic_id IN (?, ?)",
+                    patientName, clinic.clinicId(), other.clinicId());
+            jdbc.update("UPDATE clinics SET is_demo = TRUE WHERE id = ?", clinic.clinicId());
+
+            // The demo clinic was filled; only the unfilled cancellation of the real clinic is added.
+            for (String window : java.util.List.of("7d", "30d")) {
+                var previous = before.get(window);
+                var after = fillStats(window);
+                assertThat(after.get("totalCancelled").asLong() - previous.get("totalCancelled").asLong())
+                        .as("cancelled in " + window).isEqualTo(1);
+                assertThat(after.get("filled").asLong() - previous.get("filled").asLong())
+                        .as("filled in " + window).isZero();
+                assertThat(after.get("unfilled").asLong() - previous.get("unfilled").asLong())
+                        .as("unfilled in " + window).isEqualTo(1);
+                assertThat(after.get("eligibleCancelled").asLong() - previous.get("eligibleCancelled").asLong())
+                        .as("eligible in " + window).isEqualTo(1);
+                for (String section : java.util.List.of("byHour", "byLeadTime")) {
+                    var previousBuckets = previous.get(section);
+                    var afterBuckets = after.get(section);
+                    assertThat(afterBuckets.size()).isEqualTo(previousBuckets.size());
+                    for (int i = 0; i < afterBuckets.size(); i++) {
+                        assertThat(afterBuckets.get(i).get("filled").asLong())
+                                .as(section + "[" + i + "] filled in " + window)
+                                .isEqualTo(previousBuckets.get(i).get("filled").asLong());
+                    }
+                }
+                long hourDelta = after.get("byHour").get(10).get("cancelled").asLong()
+                        - previous.get("byHour").get(10).get("cancelled").asLong();
+                assertThat(hourDelta).as("10 h in " + window).isEqualTo(1);
+
+                String fill = after.toString();
+                assertThat(fill).doesNotContain(demoName, realName, demoEmail, realEmail, patientName, unique,
+                        "Rosemont", "Plateau", "clinic", "patient", "@");
+                for (long id : created) {
+                    String slug = jdbc.queryForObject("SELECT slug FROM clinics WHERE id = ?", String.class, id);
+                    assertThat(fill).doesNotContain(slug);
+                }
+            }
+            String all = output.getAll();
+            String logs = all.substring(Math.min(logStart, all.length()));
+            assertThat(logs).doesNotContain("Patient", "Rosemont", demoName, realName, demoEmail, realEmail, patientName);
+        } finally {
+            for (long id : created) {
+                jdbc.update("DELETE FROM slot_offers WHERE slot_id IN (SELECT id FROM slots WHERE clinic_id = ?)", id);
+                jdbc.update("DELETE FROM slot_offers WHERE waitlist_entry_id IN"
+                        + " (SELECT id FROM waitlist_entries WHERE clinic_id = ?)", id);
+                jdbc.update("DELETE FROM slots WHERE clinic_id = ?", id);
+                jdbc.update("DELETE FROM waitlist_entries WHERE clinic_id = ?", id);
+                jdbc.update("DELETE FROM clinics WHERE id = ?", id);
+            }
+        }
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode fillStats(String window) throws Exception {
+        var fill = read(mockMvc.perform(get("/api/admin/stats").param("window", window)
+                .header("X-Admin-Token", ADMIN_TOKEN)).andExpect(status().isOk())).get("fillByCancellation");
+        assertThat(fill).isNotNull();
+        return fill;
     }
 
     @Test

@@ -198,6 +198,34 @@ class FatalErrorShutdownTest {
         assertThat(shutdowns).hasValue(rounds);
     }
 
+    /** The halt thread must not keep the JVM alive after a successful shutdown; the shutdown thread must. */
+    @Test
+    void theHaltThreadIsADaemonAndTheShutdownThreadIsNot() {
+        List<Thread> started = new ArrayList<>();
+        java.util.concurrent.atomic.AtomicReference<Thread> halting = new java.util.concurrent.atomic.AtomicReference<>();
+        RecordingExit exit = new RecordingExit(false) {
+            @Override
+            public void halt(int code) {
+                halting.set(Thread.currentThread());
+                super.halt(code);
+            }
+        };
+
+        new FatalErrorShutdown(mock(ApplicationContext.class), exit, Duration.ofMillis(100)) {
+            @Override
+            void start(Thread thread) {
+                started.add(thread);
+                super.start(thread);
+            }
+        }.shutDown("Test", new OutOfMemoryError("synthetic"));
+
+        exit.awaitCalls("close 1", "exit 1", "halt 1");
+        assertThat(started).extracting(Thread::getName).containsExactly("fatal-error-halt", FatalErrorShutdown.THREAD_NAME);
+        assertThat(started.get(0).isDaemon()).as("halt thread is a daemon").isTrue();
+        assertThat(started.get(1).isDaemon()).as("shutdown thread is a daemon").isFalse();
+        assertThat(halting.get().isDaemon()).as("the thread that halts is a daemon").isTrue();
+    }
+
     /** The thread that fails never waits for the shutdown, which may itself wait for that thread. */
     @Test
     void aShutdownThatHangsIsHaltedWithoutBlockingTheFailingThread() {
