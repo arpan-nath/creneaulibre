@@ -43,6 +43,7 @@ DB_PASSWORD=${{MySQL.MYSQLPASSWORD}}
 # Generate locally with: openssl rand -hex 32
 JWT_SECRET=<your-64-char-random-hex-secret>
 JWT_EXPIRATION=24h
+CONTACT_HASH_KEY=<your-base64-key-of-at-least-32-bytes>
 
 # Custom domain origins
 CORS_ALLOWED_ORIGINS=https://creneaulibre.ca

@@ -63,6 +63,12 @@ class RemovedEntryErasureTest extends ApiTestSupport {
     @Autowired
     private ContactHashProperties hashProperties;
 
+    @Autowired
+    private com.creneaulibre.backend.consent.ContactOptOuts optOuts;
+
+    @Autowired
+    private com.creneaulibre.backend.consent.ContactSuppressions suppressions;
+
     private Session clinic;
 
     @BeforeEach
@@ -328,6 +334,68 @@ class RemovedEntryErasureTest extends ApiTestSupport {
         JsonNode entry = find(clinic, joinedId);
         assertThat(entry.get("smsStatus").asText()).isEqualTo("UNAVAILABLE");
         assertThat(entry.get("emailStatus").asText()).isEqualTo("OPTED_OUT");
+    }
+
+
+    /** m-1: with no entry left, only the suppression itself tells that a late START is too old. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs = {-1, 0})
+    void anEarlierOrSimultaneousStartDoesNotLiftASuppressionRecordedAfterRemoval(long offsetMicros) throws Exception {
+        long id = add(clinic, "Marie", email(1), phone(1), "SMS");
+        postAs(clinic.token(), clinic.path("/waitlist/" + id + "/cancel"), null).andExpect(status().isOk());
+        stop(phone(1));
+        Instant suppressedAt = suppressions.findSmsCreatedAt(phone(1)).orElseThrow();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries WHERE patient_phone = ? "
+                + "OR sms_opted_out_at IS NOT NULL", Integer.class, phone(1))).isZero();
+
+        sendSmsWebhook(phone(1), "START");
+        int updated = jdbc.update("UPDATE inbound_opt_outs SET received_at = ? WHERE type = 'START'",
+                java.time.LocalDateTime.ofInstant(
+                        suppressedAt.plus(offsetMicros, java.time.temporal.ChronoUnit.MICROS),
+                        java.time.ZoneOffset.UTC));
+        assertThat(updated).isEqualTo(1);
+        applyOptOuts();
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM inbound_opt_outs", Integer.class)).isZero();
+        assertThat(suppressions.findSmsCreatedAt(phone(1))).contains(suppressedAt);
+        long again = add(clinic, "Marie", email(1), phone(1), "SMS");
+        assertThat(find(clinic, again).get("smsStatus").asText()).isEqualTo("UNAVAILABLE");
+        assertThat(gate.send(smsNotification(again, phone(1)), Optional::empty).outcome().name()).isEqualTo("REFUSED");
+    }
+
+    /** m-3: the entry itself is OK; only contact_suppressions blocks its contact. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(ContactChannel.class)
+    void aSuppressionAloneBlocksAnEntryThatIsOtherwiseOk(ContactChannel channel) throws Exception {
+        Session laurier = register("Clinique Laurier", "admin@laurier.ca");
+        long id = add(clinic, "Marie", email(1), phone(1), channel.name());
+        boolean sms = channel == ContactChannel.SMS;
+        String contact = sms ? phone(1) : email(1);
+        assertThat(optOuts.isOptedOut(channel, clinic.clinicId(), contact)).isFalse();
+
+        suppressions.record(channel, sms ? null : clinic.clinicId(), contact,
+                sms ? "TWILIO_WEBHOOK" : "PUBLIC_UNSUBSCRIBE", Instant.parse("2027-01-15T12:00:00Z"));
+
+        assertThat(entries.findById(id).orElseThrow().consentStatus(channel))
+                .isEqualTo(com.creneaulibre.backend.domain.ChannelConsentStatus.OK);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM waitlist_entries WHERE sms_opted_out_at IS NOT NULL "
+                + "OR email_unsubscribed_at IS NOT NULL", Integer.class)).isZero();
+
+        assertThat(optOuts.isOptedOut(channel, clinic.clinicId(), contact)).isTrue();
+        assertThat(optOuts.isOptedOut(channel, laurier.clinicId(), contact)).isEqualTo(sms);
+
+        OfferNotification notification = sms ? smsNotification(id, phone(1))
+                : new OfferNotification(Channel.EMAIL, email(1), "http://localhost:3000/claim/abc", "Marie",
+                        "Clinique Rosemont", "Nettoyage", Instant.parse("2027-01-15T14:30:00Z"),
+                        Instant.parse("2027-01-15T14:00:00Z"), id,
+                        "http://localhost:3000/unsubscribe/def",
+                        "http://localhost:8080/api/public/unsubscribe/def");
+        var result = gate.send(notification, Optional::empty);
+        assertThat(result.outcome().name()).isEqualTo("REFUSED");
+        assertThat(result.errorCode()).isEqualTo(sms ? "SMS_UNAVAILABLE" : "OPTED_OUT");
+
+        jdbc.update("DELETE FROM contact_suppressions");
+        assertThat(optOuts.isOptedOut(channel, clinic.clinicId(), contact)).isFalse();
     }
 
     private static void await(CountDownLatch latch) {

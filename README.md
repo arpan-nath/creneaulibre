@@ -83,6 +83,8 @@ creneaulibre/
 
 ## Quick Start
 
+Local Flyway migration V11: `CONTACT_HASH_KEY` must be set in the shell before starting the backend, including with the `dev` profile, because the migration reads this environment variable directly to backfill existing opt-outs.
+
 ### 1. With Docker Compose (recommended)
 
 ```bash
