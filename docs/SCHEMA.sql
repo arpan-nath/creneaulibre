@@ -232,3 +232,21 @@ CREATE TABLE inbound_opt_outs (
   INDEX idx_inbound_contact (contact_key, received_at, id),
   INDEX idx_inbound_due (processed_at, received_at, id)
 );
+
+-- Keyed hashes (HMAC-SHA256 with CONTACT_HASH_KEY) of opted-out contacts (V11): survives the erasure of removed
+-- waitlist entries and opt-outs received for contacts with no active entry. No foreign key, on purpose: see V9/V10.
+-- scope_clinic_id enforces uniqueness for global SMS rows (clinic_id IS NULL -> 0) on MySQL 8, MySQL 9.7.4 and H2.
+CREATE TABLE contact_suppressions (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  -- NULL for SMS (all clinics); clinic id for EMAIL (that clinic only).
+  clinic_id BIGINT NULL,
+  scope_clinic_id BIGINT GENERATED ALWAYS AS (COALESCE(clinic_id, 0)) STORED NOT NULL,
+  -- SMS or EMAIL.
+  channel VARCHAR(16) NOT NULL,
+  -- 64-char lowercase hex HMAC-SHA256 of the normalized contact (E.164 phone or lowercased trimmed email). Never logged.
+  contact_hash CHAR(64) NOT NULL,
+  -- TWILIO_WEBHOOK, TWILIO_21610, PUBLIC_UNSUBSCRIBE or MIGRATION_BACKFILL.
+  source VARCHAR(32) NOT NULL,
+  created_at DATETIME(6) NOT NULL,
+  CONSTRAINT uk_contact_suppressions_scope UNIQUE (channel, scope_clinic_id, contact_hash)
+);
