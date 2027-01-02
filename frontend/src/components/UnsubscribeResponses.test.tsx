@@ -22,7 +22,7 @@ const RECORDED = {
 const TEXTS = {
   fr: {
     recorded:
-      "Votre demande est enregistrée. Vous ne recevrez plus de courriels de cette clinique.",
+      "Votre demande est enregistrée. Vous ne recevrez plus de courriels de cet établissement.",
     title: "Se désinscrire des courriels de Clinique Test ?",
     submit: "Confirmer la désinscription",
     done: "Vous êtes désinscrit des courriels de Clinique Test.",
@@ -34,7 +34,7 @@ const TEXTS = {
   },
   en: {
     recorded:
-      "Your request has been recorded. You will no longer receive emails from this clinic.",
+      "Your request has been recorded. You will no longer receive emails from this business.",
     title: "Unsubscribe from emails from Clinique Test?",
     submit: "Confirm unsubscription",
     done: "You are unsubscribed from emails from Clinique Test.",

@@ -25,7 +25,7 @@ export const BUSY_ACTION_TEXTS = {
     patient:
       "Service momentanément occupé. Vérifiez le statut du patient, puis réessayez dans quelques secondes.",
     contact:
-      "Service momentanément occupé. Vérifiez les coordonnées enregistrées de la clinique, puis réessayez dans quelques secondes.",
+      "Service momentanément occupé. Vérifiez les coordonnées enregistrées de l'établissement, puis réessayez dans quelques secondes.",
   },
   en: {
     create:
@@ -35,6 +35,6 @@ export const BUSY_ACTION_TEXTS = {
     patient:
       "The service is busy right now. Check the patient's status, then try again in a few seconds.",
     contact:
-      "The service is busy right now. Check the clinic's saved contact details, then try again in a few seconds.",
+      "The service is busy right now. Check the business's saved contact details, then try again in a few seconds.",
   },
 } as const;

@@ -23,7 +23,7 @@ vi.mock("@/lib/session", async (importOriginal) => ({
 
 const TEXT = {
   fr: {
-    sidebar: "Pages de la clinique",
+    sidebar: "Pages de l'établissement",
     bar: "Navigation rapide",
     daily: "Au quotidien",
     management: "Gestion",
@@ -35,7 +35,7 @@ const TEXT = {
     logout: "Déconnexion",
   },
   en: {
-    sidebar: "Clinic pages",
+    sidebar: "Business pages",
     bar: "Quick navigation",
     daily: "Daily",
     management: "Management",

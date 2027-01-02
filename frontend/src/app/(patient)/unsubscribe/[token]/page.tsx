@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   title: "Désinscription",
   // An email unsubscription is about one clinic.
   description:
-    "Ne plus recevoir de courriels de votre clinique au sujet des places libérées.",
+    "Ne plus recevoir de courriels de votre établissement au sujet des places libérées.",
   // Personal link: it must not be indexed.
   robots: { index: false, follow: false },
 };

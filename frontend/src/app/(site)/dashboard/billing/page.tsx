@@ -4,7 +4,7 @@ import { Billing, BillingLoading } from "@/components/billing/Billing";
 
 export const metadata: Metadata = {
   title: "Facturation",
-  description: "Consultez et gérez l'abonnement de votre clinique.",
+  description: "Consultez et gérez l'abonnement de votre établissement.",
   robots: { index: false, follow: false },
 };
 

@@ -38,7 +38,7 @@ const TEXTS = {
     name: "Nom complet",
     phone: "Téléphone",
     submit: "M'inscrire à la liste d'attente",
-    required: "Cochez cette case pour que la clinique puisse vous prévenir.",
+    required: "Cochez cette case pour que l'établissement puisse vous prévenir.",
     joined: "Vous êtes sur la liste d'attente",
     phoneInvalid:
       "Entrez un numéro valide, par exemple 514 555-0199, ou avec l'indicatif du pays, comme +33 1 23 45 67 89. Au Canada et aux États-Unis, l'indicatif régional et les trois chiffres suivants ne peuvent pas commencer par 0 ou 1.",
@@ -59,7 +59,7 @@ const TEXTS = {
     name: "Full name",
     phone: "Phone",
     submit: "Join the waitlist",
-    required: "Check this box so the clinic can notify you.",
+    required: "Check this box so the business can notify you.",
     joined: "You are on the waitlist",
     phoneInvalid:
       "Enter a valid number, for example 514-555-0199, or include the country code, such as +33 1 23 45 67 89. In Canada and the US, the area code and the next three digits cannot start with 0 or 1.",

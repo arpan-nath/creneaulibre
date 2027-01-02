@@ -85,10 +85,10 @@ describe("titles", () => {
   it("follow the language, even when Next writes the title afterwards", async () => {
     renderInLanguage("en", <RouteEffects />);
     go("/login");
-    expect(document.title).toBe("Clinic sign-in | CréneauLibre");
-    document.title = "Espace clinique | CréneauLibre";
+    expect(document.title).toBe("Business sign-in | CréneauLibre");
+    document.title = "Espace professionnel | CréneauLibre";
     await waitFor(() =>
-      expect(document.title).toBe("Clinic sign-in | CréneauLibre"),
+      expect(document.title).toBe("Business sign-in | CréneauLibre"),
     );
   });
 });
@@ -98,7 +98,7 @@ describe("focus", () => {
     renderInLanguage("fr", <RouteEffects />);
     const main = screen.getByRole("main");
     expect(main).not.toHaveFocus();
-    screen.getByRole("link", { name: "Espace clinique" }).focus();
+    screen.getByRole("link", { name: "Espace professionnel" }).focus();
     go("/login");
     expect(main).toHaveFocus();
   });

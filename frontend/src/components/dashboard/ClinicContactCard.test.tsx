@@ -49,7 +49,7 @@ function renderCard(contact: Partial<Session>, lang: Lang = "fr") {
 
 const address = () => screen.getByLabelText<HTMLInputElement>(/^Adresse/);
 const phone = () =>
-  screen.getByLabelText<HTMLInputElement>(/^Téléphone de la clinique/);
+  screen.getByLabelText<HTMLInputElement>(/^Téléphone de l'établissement/);
 const save = () =>
   userEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
@@ -135,8 +135,8 @@ it.each([
 });
 
 it.each([
-  ["fr", "Coordonnées de la clinique", "Non renseigné", "Enregistrer"],
-  ["en", "Clinic contact details", "Not set", "Save"],
+  ["fr", "Coordonnées de l'établissement", "Non renseigné", "Enregistrer"],
+  ["en", "Business contact details", "Not set", "Save"],
 ] as const)("is read-only for the staff (%s)", (lang, title, none, button) => {
   renderCard({ role: "STAFF" }, lang);
   const card = screen.getByRole("region", { name: title });

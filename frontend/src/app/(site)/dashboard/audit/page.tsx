@@ -3,7 +3,7 @@ import { AuditLog } from "@/components/audit/AuditLog";
 
 export const metadata: Metadata = {
   title: "Journal d'audit",
-  description: "Consultez l'historique des actions faites dans votre clinique.",
+  description: "Consultez l'historique des actions faites dans votre établissement.",
   robots: { index: false, follow: false },
 };
 

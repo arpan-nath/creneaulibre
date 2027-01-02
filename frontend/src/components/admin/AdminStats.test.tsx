@@ -188,7 +188,7 @@ it.each([
   [
     "fr",
     "Statistiques",
-    ["Cliniques réelles", "Cliniques internes / tests", "Démos actives"],
+    ["Établissements réels", "Établissements internes / tests", "Démos actives"],
     ["7 derniers jours", "30 derniers jours"],
     /^Données générées le mercredi 30 décembre 2026.* 10\sh\s00 HNE$/,
     ["Clinique Réelle", "1 déc. 2026", "SoloEssai gratuit", "1", "2", "5", "3", "1 234", "6", "29 déc. 2026"],
@@ -196,7 +196,7 @@ it.each([
   [
     "en",
     "Statistics",
-    ["Real clinics", "Internal / test clinics", "Active demos"],
+    ["Real businesses", "Internal / test businesses", "Active demos"],
     ["Last 7 days", "Last 30 days"],
     /^Generated on Wednesday, December 30, 2026.* 10:00 a\.m\. EST$/,
     ["Clinique Réelle", "Dec 1, 2026", "SoloFree trial", "1", "2", "5", "3", "1,234", "6", "Dec 29, 2026"],
@@ -249,7 +249,7 @@ it("shows the 30 days in the chart, with 0 for those without a session", async (
 it("keeps the internal clinics collapsed, with a dash without a subscription", async () => {
   renderPage();
   await loaded();
-  const summary = screen.getByText("Cliniques internes / tests", {
+  const summary = screen.getByText("Établissements internes / tests", {
     selector: "summary *",
   });
   const details = summary.closest("details");
@@ -274,14 +274,14 @@ it.each([
   renderPage();
   await loaded();
   await userEvent.click(
-    screen.getByText("Cliniques internes / tests", { selector: "summary *" }),
+    screen.getByText("Établissements internes / tests", { selector: "summary *" }),
   );
   const names = (table: string) =>
     within(screen.getByRole("table", { name: table }))
       .getAllByRole("rowheader")
       .map((cell) => cell.textContent);
-  expect(names("Cliniques réelles")).toEqual(realClinics.map((c) => c.name));
-  expect(names("Cliniques internes / tests")).toEqual(
+  expect(names("Établissements réels")).toEqual(realClinics.map((c) => c.name));
+  expect(names("Établissements internes / tests")).toEqual(
     internalClinics.map((c) => c.name),
   );
 });
@@ -314,8 +314,8 @@ it("never sends the X-Admin-Token header, reserved for servers", async () => {
 });
 
 it.each([
-  ["fr", "Statistiques", "Aucune clinique réelle pour l'instant", "Aucune clinique interne ou de test."],
-  ["en", "Statistics", "No real clinics yet", "No internal or test clinics."],
+  ["fr", "Statistiques", "Aucun établissement réel pour l'instant", "Aucun établissement interne ou de test."],
+  ["en", "Statistics", "No real businesses yet", "No internal or test businesses."],
 ] as const)("says that there are no clinics (%s)", async (lang, title, real, internal) => {
   getStats.mockResolvedValue({
     ...STATS,
