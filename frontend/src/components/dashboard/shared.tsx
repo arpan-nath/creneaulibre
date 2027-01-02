@@ -1,7 +1,8 @@
 "use client";
 
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { Dictionary } from "@/i18n/dictionaries";
+import { dictionaries, type Dictionary, type Lang } from "@/i18n/dictionaries";
+import { replaceWithFrenchClinic } from "@/i18n/frenchClinic";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { ApiError, isRateLimited, isServiceBusy } from "@/lib/api";
 import { formatCadCents } from "@/lib/currency";
@@ -69,14 +70,45 @@ export function toLoadErrorKey(error: unknown): MessageKey {
   return isServiceBusy(error) ? "errorBusy" : toMessageKey(error);
 }
 
+let translationSets: { fr: Set<string>; en: Set<string> } | null = null;
+
+function collect(value: unknown, into: Set<string>): void {
+  if (typeof value === "string") {
+    if (value.includes("{clinic}")) into.add(value);
+  } else if (value && typeof value === "object") {
+    for (const child of Object.values(value)) collect(child, into);
+  }
+}
+
+function isFrenchTemplate(template: string): boolean {
+  if (!translationSets) {
+    translationSets = { fr: new Set(), en: new Set() };
+    collect(dictionaries.fr, translationSets.fr);
+    collect(dictionaries.en, translationSets.en);
+  }
+  return translationSets.fr.has(template) && !translationSets.en.has(template);
+}
+
 /** Remplace les repères {nom} d'un texte du dictionnaire. */
 export function fill(
   template: string,
   values: Record<string, string | number>,
+  lang?: Lang,
 ): string {
-  return template.replace(/\{(\w+)\}/g, (_, key: string) =>
-    String(values[key] ?? ""),
-  );
+  const french =
+    typeof values.clinic === "string" &&
+    (lang ? lang === "fr" : isFrenchTemplate(template));
+  return replaceWithFrenchClinic(template, values, french);
+}
+
+/** Inserts the real business name as plain text, or uses the generic wording. */
+export function withClinicName(
+  named: string,
+  fallback: string,
+  clinicName: string | null | undefined,
+): string {
+  const name = typeof clinicName === "string" ? clinicName.trim() : "";
+  return name ? fill(named, { clinic: name }) : fallback;
 }
 
 export function useServiceName(services: ServiceDto[]) {
@@ -110,8 +142,7 @@ export type FieldErrors<F extends string> = Partial<Record<F, MessageKey>>;
 
 /** Soit les erreurs par champ, soit le corps à envoyer. */
 export type Parsed<F extends string, B> =
-  | { errors: FieldErrors<F> }
-  | { body: B };
+  { errors: FieldErrors<F> } | { body: B };
 
 interface AddFormOptions<F extends string, B> {
   /** Préfixe des identifiants. L'ordre des champs est celui de l'écran. */
