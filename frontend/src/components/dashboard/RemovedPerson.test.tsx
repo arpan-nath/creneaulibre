@@ -26,6 +26,7 @@ const SESSION: Session = {
   clinicName: "Clinique Test",
   email: "test@example.com",
   role: "OWNER",
+  adminAccount: false,
   subscriptionPlan: "SOLO",
   subscriptionStatus: "ACTIVE",
   trialEndsAt: null,
