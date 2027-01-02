@@ -99,7 +99,9 @@ public class DeliveryReconciliationJob {
     private enum Step { CONTINUE, APPLIED, STOP }
 
     private Duration remaining(long started) {
-        Duration left = passBudget.minusNanos(System.nanoTime() - started);
+        // Leave a little time to return from an interrupted GET and release the lease.
+        Duration margin = passBudget.dividedBy(100);
+        Duration left = passBudget.minus(margin).minusNanos(System.nanoTime() - started);
         return left.isNegative() ? Duration.ZERO : left;
     }
 
