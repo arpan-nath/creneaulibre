@@ -21,7 +21,6 @@ export const PRIVACY_HOSTING_REGION: Record<Lang, string> = {
   en: "CréneauLibre's data (application and database) is hosted by Railway in Amsterdam, the Netherlands. Our providers Twilio (text messages), Resend (email) and Stripe (payments) may process information in the United States.",
 };
 
-// PENDING ARPAN CONFIRMATION: keeping the most recent backup until a newer one replaces it.
 export const PRIVACY_LATEST_BACKUP_RETENTION: Record<Lang, string> = {
   fr: "la plus récente est conservée jusqu'à ce qu'une nouvelle la remplace",
   en: "the most recent one is kept until a newer one replaces it",
