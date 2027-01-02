@@ -54,6 +54,8 @@ export interface MeResponse {
   /** Contact details of the clinic, null when not provided (section 13). */
   address: string | null;
   phone: string | null;
+  /** The clinic is exempt from trial and subscription. Same for OWNER and STAFF. */
+  adminAccount: boolean;
 }
 
 // 3. Services
@@ -305,6 +307,8 @@ export interface BillingStatusDto {
   filledSlotsThisMonth: number;
   /** CAD cents. Absent from an API older than Phase 4. */
   savedRevenueCentsThisMonth?: number | null;
+  /** The clinic is exempt from trial and subscription. Same for OWNER and STAFF. */
+  adminAccount: boolean;
 }
 
 export interface CheckoutSessionRequest {
@@ -578,6 +582,7 @@ export type KnownApiErrorCode =
   | "CHANNEL_UNAVAILABLE"
   | "SLOT_NOT_BOOKED"
   | "SUBSCRIPTION_ALREADY_ACTIVE"
+  | "ADMIN_ACCOUNT"
   | "INVITATION_ALREADY_PENDING"
   | "INVITATION_ALREADY_USED"
   // 410

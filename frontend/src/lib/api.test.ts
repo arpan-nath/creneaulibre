@@ -164,7 +164,7 @@ it("updates the contact details with PATCH", async () => {
 });
 
 it("fills the contact details missing from an older API", async () => {
-  stubFetch({ clinicId: 1, role: "STAFF" });
+  stubFetch({ clinicId: 1, role: "STAFF", adminAccount: false });
   await expect(getMe()).resolves.toMatchObject({
     role: "STAFF",
     address: null,

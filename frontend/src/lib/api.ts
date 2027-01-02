@@ -271,11 +271,24 @@ export function loginDemo(signal?: AbortSignal): Promise<AuthResponse> {
   return request("/auth/demo", { method: "POST", signal });
 }
 
+function checkAdminAccount<T extends MeResponse | BillingStatusDto>(value: T): T {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    typeof value.adminAccount !== "boolean"
+  ) {
+    throw new ApiError(200, null, "Invalid adminAccount in API response");
+  }
+  return value;
+}
+
 export async function getMe(signal?: AbortSignal): Promise<MeResponse> {
-  const me = await request<MeResponse>("/auth/me", {
-    cache: "no-store",
-    signal,
-  });
+  const me = checkAdminAccount(
+    await request<MeResponse>("/auth/me", {
+      cache: "no-store",
+      signal,
+    }),
+  );
   // An API older than v1.5 sends no role: its only users are owners. The role
   // only adapts the interface, the API enforces the permissions.
   return {
@@ -578,11 +591,11 @@ export function channelConsent(
 }
 
 // Billing (session cookie)
-export function getBilling(
+export async function getBilling(
   clinicId: number,
   signal?: AbortSignal,
 ): Promise<BillingStatusDto> {
-  return request(`/clinics/${clinicId}/billing`, { cache: "no-store", signal });
+  return checkAdminAccount(await request<BillingStatusDto>(`/clinics/${clinicId}/billing`, { cache: "no-store", signal }));
 }
 
 export function createCheckoutSession(

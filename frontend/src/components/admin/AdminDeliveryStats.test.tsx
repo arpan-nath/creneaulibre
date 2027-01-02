@@ -64,6 +64,7 @@ beforeEach(async () => {
     subscriptionPlan: "SOLO",
     subscriptionStatus: "ACTIVE",
     trialEndsAt: null,
+    adminAccount: false,
     address: null,
     phone: null,
   });

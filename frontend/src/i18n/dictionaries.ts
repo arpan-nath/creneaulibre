@@ -911,6 +911,8 @@ const fr = {
     ownerOnly:
       "Seul le propriétaire de la clinique peut gérer l'abonnement et la facturation. Vous consultez cette page en lecture seule.",
     statusTitle: "Votre abonnement",
+    adminAccountTitle: "Compte administrateur — aucun abonnement requis",
+    adminAccountText: "Toutes les fonctionnalités restent actives, sans essai ni facturation.",
     statusTrialing: "Essai gratuit",
     statusTrialOver: "Essai terminé",
     statusActive: "Actif",
@@ -1983,6 +1985,8 @@ const en: Dictionary = {
     ownerOnly:
       "Only the clinic owner can manage billing and the subscription. You are viewing this page in read-only mode.",
     statusTitle: "Your subscription",
+    adminAccountTitle: "Administrator account — no subscription required",
+    adminAccountText: "All features stay on, with no trial or billing.",
     statusTrialing: "Free trial",
     statusTrialOver: "Trial ended",
     statusActive: "Active",
