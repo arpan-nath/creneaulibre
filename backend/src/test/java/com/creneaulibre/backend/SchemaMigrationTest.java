@@ -42,7 +42,7 @@ class SchemaMigrationTest {
         assertThat(flyway.info().applied())
                 .allSatisfy(migration -> assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS))
                 .extracting(migration -> migration.getVersion().getVersion()).containsExactly(
-                        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
+                        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
     }
 
     @Test
@@ -179,7 +179,7 @@ class SchemaMigrationTest {
         String url = "jdbc:h2:mem:migration-demo-sessions;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
                 + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
         JdbcTemplate fresh = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
-        assertThat(Flyway.configure().dataSource(url, "sa", "").load().migrate().migrationsExecuted).isEqualTo(10);
+        assertThat(Flyway.configure().dataSource(url, "sa", "").load().migrate().migrationsExecuted).isEqualTo(11);
         String insert = "INSERT INTO demo_session_daily (`day`) VALUES ('2026-12-30')";
 
         fresh.update(insert);
@@ -530,6 +530,135 @@ class SchemaMigrationTest {
                 String.class))
                 .contains("clinics", "users", "services", "waitlist_entries", "slots", "slot_offers",
                         "staff_invitations", "audit_logs", "demo_session_daily", "sms_dispatches",
-                        "notification_outbox", "contact_send_locks", "inbound_opt_outs");
+                        "notification_outbox", "contact_send_locks", "inbound_opt_outs", "contact_suppressions");
+    }
+
+    @Test
+    void v11CreatesContactSuppressionsWithUniqueGlobalSms() {
+        assertThat(columnsOf("contact_suppressions")).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "id", "NO",
+                "clinic_id", "YES",
+                "scope_clinic_id", "NO",
+                "channel", "NO",
+                "contact_hash", "NO",
+                "source", "NO",
+                "created_at", "NO"));
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.table_constraints
+                WHERE table_schema = SCHEMA() AND table_name = 'contact_suppressions'
+                    AND constraint_type = 'FOREIGN KEY'""", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT datetime_precision FROM information_schema.columns WHERE table_schema = SCHEMA()
+                    AND table_name = 'contact_suppressions' AND column_name = 'created_at'
+                """, Integer.class)).isEqualTo(6);
+
+        jdbc.update("DELETE FROM contact_suppressions");
+        String hash = "a".repeat(64);
+        String now = "2027-01-15 12:00:00.000000";
+        jdbc.update("""
+                INSERT INTO contact_suppressions (clinic_id, channel, contact_hash, source, created_at)
+                VALUES (NULL, 'SMS', ?, 'TWILIO_WEBHOOK', ?)""", hash, now);
+        // Global SMS uniqueness must reject a second NULL-clinic row with the same hash on H2, MySQL 8 and 9.7.4.
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO contact_suppressions (clinic_id, channel, contact_hash, source, created_at)
+                VALUES (NULL, 'SMS', ?, 'TWILIO_WEBHOOK', ?)""", hash, now))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        // Email suppressions are per clinic: two clinics can store the same hash, one clinic cannot store it twice.
+        jdbc.update("""
+                INSERT INTO contact_suppressions (clinic_id, channel, contact_hash, source, created_at)
+                VALUES (101, 'EMAIL', ?, 'PUBLIC_UNSUBSCRIBE', ?)""", hash, now);
+        jdbc.update("""
+                INSERT INTO contact_suppressions (clinic_id, channel, contact_hash, source, created_at)
+                VALUES (102, 'EMAIL', ?, 'PUBLIC_UNSUBSCRIBE', ?)""", hash, now);
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO contact_suppressions (clinic_id, channel, contact_hash, source, created_at)
+                VALUES (101, 'EMAIL', ?, 'PUBLIC_UNSUBSCRIBE', ?)""", hash, now))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        jdbc.update("DELETE FROM contact_suppressions");
+    }
+
+    @Test
+    void v11BackfillsExistingOptOutsAndIsIdempotent() {
+        String url = "jdbc:h2:mem:migration-v11-backfill;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
+                + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
+        JdbcTemplate db = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
+        Flyway.configure().dataSource(url, "sa", "").target("10").load().migrate();
+
+        db.update("INSERT INTO clinics (name, slug, contact_email) VALUES ('A', 'a', 'a@b.ca')");
+        long clinicId = db.queryForObject("SELECT id FROM clinics WHERE slug = 'a'", Long.class);
+        db.update("INSERT INTO services (clinic_id, name, duration_minutes) VALUES (?, 'S', 30)", clinicId);
+        long serviceId = db.queryForObject("SELECT id FROM services WHERE clinic_id = ?", Long.class, clinicId);
+        db.update("""
+                INSERT INTO waitlist_entries (clinic_id, service_id, patient_name, patient_email, patient_phone,
+                    notify_channel, status, sms_opted_out_at, sms_last_opt_out_at, email_unsubscribed_at,
+                    unsubscribe_token)
+                VALUES (?, ?, 'Marie', '  Marie@Example.CA ', '(514) 555-0199', 'BOTH', 'WAITING',
+                    '2027-01-10 10:00:00', '2027-01-10 10:00:00.123456', '2027-01-11 09:00:00', 'tok-1')""",
+                clinicId, serviceId);
+        // Active entry with no opt-out must not be backfilled.
+        db.update("""
+                INSERT INTO waitlist_entries (clinic_id, service_id, patient_name, patient_email, patient_phone,
+                    notify_channel, status, unsubscribe_token)
+                VALUES (?, ?, 'Paul', 'paul@example.ca', '+15145550188', 'BOTH', 'WAITING', 'tok-2')""",
+                clinicId, serviceId);
+
+        byte[] key = "012345678901234567890123456789012345678901234567".getBytes();
+        runV11(db, new db.migration.V11__contact_suppressions(key));
+        // Second run must be idempotent: no duplicate error, same 2 rows.
+        runV11(db, new db.migration.V11__contact_suppressions(key));
+
+        List<Map<String, Object>> rows = db.queryForList(
+                "SELECT clinic_id, scope_clinic_id, channel, contact_hash, source FROM contact_suppressions ORDER BY channel");
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0)).containsEntry("clinic_id", clinicId)
+                .containsEntry("scope_clinic_id", clinicId)
+                .containsEntry("channel", "EMAIL")
+                .containsEntry("contact_hash", com.creneaulibre.backend.consent.ContactHasher.hmacHex(key, "marie@example.ca"))
+                .containsEntry("source", "MIGRATION_BACKFILL");
+        assertThat(rows.get(1)).containsEntry("clinic_id", null)
+                .containsEntry("scope_clinic_id", 0L)
+                .containsEntry("channel", "SMS")
+                .containsEntry("contact_hash", com.creneaulibre.backend.consent.ContactHasher.hmacHex(key, "+15145550199"))
+                .containsEntry("source", "MIGRATION_BACKFILL");
+    }
+
+    @Test
+    void v11RefusesToBackfillWithoutAValidKey() {
+        String url = "jdbc:h2:mem:migration-v11-nokey;MODE=MySQL;DATABASE_TO_LOWER=TRUE;"
+                + "CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;TIME ZONE=UTC";
+        JdbcTemplate db = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
+        Flyway.configure().dataSource(url, "sa", "").target("10").load().migrate();
+
+        db.update("INSERT INTO clinics (name, slug, contact_email) VALUES ('A', 'a', 'a@b.ca')");
+        long clinicId = db.queryForObject("SELECT id FROM clinics WHERE slug = 'a'", Long.class);
+        db.update("INSERT INTO services (clinic_id, name, duration_minutes) VALUES (?, 'S', 30)", clinicId);
+        long serviceId = db.queryForObject("SELECT id FROM services WHERE clinic_id = ?", Long.class, clinicId);
+        db.update("""
+                INSERT INTO waitlist_entries (clinic_id, service_id, patient_name, patient_phone,
+                    notify_channel, status, sms_opted_out_at, unsubscribe_token)
+                VALUES (?, ?, 'Marie', '+15145550199', 'SMS', 'WAITING', '2027-01-10 10:00:00', 'tok-1')""",
+                clinicId, serviceId);
+
+        assertThatThrownBy(() -> runV11(db, new db.migration.V11__contact_suppressions(new byte[16])))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("CONTACT_HASH_KEY");
+    }
+
+    private static void runV11(JdbcTemplate db, db.migration.V11__contact_suppressions migration) {
+        db.execute((ConnectionCallback<Void>) connection -> {
+            migration.migrate(new org.flywaydb.core.api.migration.Context() {
+                @Override
+                public org.flywaydb.core.api.configuration.Configuration getConfiguration() {
+                    return null;
+                }
+
+                @Override
+                public java.sql.Connection getConnection() {
+                    return connection;
+                }
+            });
+            return null;
+        });
     }
 }

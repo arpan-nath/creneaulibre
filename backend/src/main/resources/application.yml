@@ -43,6 +43,12 @@ app:
     secret: ${JWT_SECRET:}
     # JWT_EXPIRATION : durée de validité des jetons (ex. 30m, 12h, 1d).
     expiration: ${JWT_EXPIRATION:12h}
+  contact-hash:
+    # CONTACT_HASH_KEY: base64-encoded HMAC-SHA256 key of at least 32 decoded bytes (256 bits),
+    # e.g. "openssl rand -base64 48". No default here: the application refuses to start if missing,
+    # invalid base64, or shorter than 32 decoded bytes. Never derive from another secret and never
+    # rotate automatically: contact_suppressions depends on it.
+    key: ${CONTACT_HASH_KEY:}
   cors:
     # CORS_ALLOWED_ORIGINS: allowed origins, separated by commas. "*" is refused, since credentials are allowed.
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}

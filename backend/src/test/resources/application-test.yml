@@ -22,6 +22,9 @@ spring:
 app:
   jwt:
     secret: test-only-secret-0123456789-0123456789
+  contact-hash:
+    # Pinned test-only key (48 bytes in base64): tests never depend on the host environment.
+    key: dGVzdC1vbmx5LWNvbnRhY3QtaGFzaC1rZXktMDEyMzQ1Njc4OS0wMTIzNDU2Nzg5
   expiration:
     # Les tests appellent OfferExpirationService directement.
     enabled: false
