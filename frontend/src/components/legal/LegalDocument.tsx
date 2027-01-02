@@ -39,7 +39,7 @@ export function LegalDocument({ content }: { content: LegalContent }) {
                         <strong className="font-semibold text-stone-900">
                           {term}
                         </strong>
-                        {" – "}
+                        {content.termSeparator ?? " – "}
                       </>
                     )}
                     <LegalText text={text} />
