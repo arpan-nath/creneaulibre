@@ -919,6 +919,9 @@ const fr = {
     ownerOnly:
       "Seul le propriétaire de l'établissement peut gérer l'abonnement et la facturation. Vous consultez cette page en lecture seule.",
     statusTitle: "Votre abonnement",
+    adminAccountTitle: "Compte administrateur — aucun abonnement requis",
+    adminAccountText: "Toutes les fonctionnalités restent actives, sans essai ni facturation.",
+    errorAdminAccount: "Ce compte administrateur n'a pas besoin d'abonnement.",
     statusTrialing: "Essai gratuit",
     statusTrialOver: "Essai terminé",
     statusActive: "Actif",
@@ -1999,6 +2002,9 @@ const en: Dictionary = {
     ownerOnly:
       "Only the business owner can manage billing and the subscription. You are viewing this page in read-only mode.",
     statusTitle: "Your subscription",
+    adminAccountTitle: "Administrator account — no subscription required",
+    adminAccountText: "All features stay on, with no trial or billing.",
+    errorAdminAccount: "This administrator account doesn't need a subscription.",
     statusTrialing: "Free trial",
     statusTrialOver: "Trial ended",
     statusActive: "Active",

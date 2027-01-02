@@ -17,7 +17,7 @@ Standard codes:
 - `403`: `FORBIDDEN`, `INVALID_SIGNATURE` (Twilio webhook)
 - `404`: `NOT_FOUND`, `OFFER_NOT_FOUND`, `SERVICE_NOT_FOUND`
 - `405`: `METHOD_NOT_ALLOWED`
-- `409`: `CONFLICT`, `EMAIL_ALREADY_EXISTS`, `CLINIC_SLUG_EXISTS`, `SLOT_ALREADY_CLAIMED`, `OFFER_NOT_CLAIMED`, `WAITLIST_ENTRY_INELIGIBLE`, `WAITLIST_ALREADY_JOINED`, `CHANNEL_OPTED_OUT`, `CHANNEL_UNAVAILABLE`, `CONTACT_NOT_PROVIDED`, `SLOT_NOT_BOOKED`, `SUBSCRIPTION_ALREADY_ACTIVE`, `INVITATION_ALREADY_PENDING`, `INVITATION_ALREADY_USED`
+- `409`: `CONFLICT`, `EMAIL_ALREADY_EXISTS`, `CLINIC_SLUG_EXISTS`, `SLOT_ALREADY_CLAIMED`, `OFFER_NOT_CLAIMED`, `WAITLIST_ENTRY_INELIGIBLE`, `WAITLIST_ALREADY_JOINED`, `CHANNEL_OPTED_OUT`, `CHANNEL_UNAVAILABLE`, `CONTACT_NOT_PROVIDED`, `SLOT_NOT_BOOKED`, `SUBSCRIPTION_ALREADY_ACTIVE`, `ADMIN_ACCOUNT`, `INVITATION_ALREADY_PENDING`, `INVITATION_ALREADY_USED`
 - `410`: `OFFER_EXPIRED`, `INVITATION_EXPIRED`
 - `429`: `TOO_MANY_REQUESTS` (with `Retry-After` header in seconds)
 - `502`: `BILLING_PROVIDER_ERROR`
@@ -52,8 +52,9 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
   - `200 OK` -> `{ "token": "<jwt>", "clinicId": 1, "clinicSlug": "clinique-rosemont", "clinicName": "Clinique Rosemont", "email": "admin@rosemont.ca", "role": "OWNER" | "STAFF" }`
   - `401 Unauthorized` -> `{ "code": "INVALID_CREDENTIALS", "message": "..." }`
 - `GET /api/auth/me` (protected)
-  - `200 OK` -> `{ "clinicId": 1, "clinicSlug": "clinique-rosemont", "clinicName": "Clinique Rosemont", "email": "admin@rosemont.ca", "role": "OWNER" | "STAFF", "subscriptionPlan": "TRIAL", "subscriptionStatus": "TRIALING", "trialEndsAt": "2027-01-07T00:00:00Z", "address": "12, rue Masson, Montréal (QC)", "phone": "514-555-0123" }`
+  - `200 OK` -> `{ "clinicId": 1, "clinicSlug": "clinique-rosemont", "clinicName": "Clinique Rosemont", "email": "admin@rosemont.ca", "role": "OWNER" | "STAFF", "subscriptionPlan": "TRIAL", "subscriptionStatus": "TRIALING", "trialEndsAt": "2027-01-07T00:00:00Z", "address": "12, rue Masson, Montréal (QC)", "phone": "514-555-0123", "adminAccount": false }`
   - `address` and `phone` are those of the clinic, `null` when not provided (see section 13).
+  - `adminAccount` (boolean, always present): whether the user's clinic is an admin account (see section 9).
   - `401 Unauthorized` if no valid session cookie or Bearer token.
 - `POST /api/auth/logout` (unauthenticated-safe)
   - Clears `creneaulibre_session` cookie (`Max-Age=0`).
@@ -83,7 +84,7 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
   - Body: `{ "serviceId": 1, "practitionerName": "Dr. Tremblay", "startsAt": "...", "endsAt": "..." }`
   - `201 Created` -> `SlotDto`
 - `POST /api/clinics/{clinicId}/slots/{slotId}/cancel`
-  - **Subscription check**: requires `ACTIVE` subscription or `TRIALING` with `trialEndsAt > now`; otherwise returns `402 SUBSCRIPTION_REQUIRED`.
+  - **Subscription check**: requires `ACTIVE` subscription or `TRIALING` with `trialEndsAt > now`, unless the clinic is an admin account (`adminAccount: true`, see section 9); otherwise returns `402 SUBSCRIPTION_REQUIRED`.
   - Transitions the slot from `BOOKED` to `OPEN`, creates `PENDING` `slot_offers` (default 30 min TTL) for matching `WAITING` waitlist entries (`clinic_id` + `service_id`), and transitions those entries to `NOTIFIED`.
   - Patients who already received an offer for this slot, whatever the status of that offer, are excluded: same behaviour as `cancel-preview` below.
   - Only entries with at least one chosen channel whose consent status is `OK` are matched (see section 5); each is notified on those channels only.
@@ -210,9 +211,14 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
   - The body is ignored: none, JSON, or the `List-Unsubscribe=One-Click` form of RFC 8058. The emails carry the headers `List-Unsubscribe: <{APP_API_PUBLIC_BASE_URL}/api/public/unsubscribe/{token}>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
 
 ## 9. Billing & Stripe Subscriptions
-- `GET /api/clinics/{clinicId}/billing` (protected, `OWNER` & `STAFF`) -> `200 OK` `{ "plan", "status", "trialEndsAt", "currentPeriodEnd", "stripeConfigured", "hasCustomer", "activeWaitlistCount", "filledSlotsThisMonth" }` (`stripeConfigured` requires `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID_SOLO`, `STRIPE_PRICE_ID_CLINIC`).
-- `POST /api/clinics/{clinicId}/billing/checkout` (protected, **`OWNER` only** — `403 FORBIDDEN` for `STAFF`) -> Body `{ "plan": "SOLO" | "CLINIC" }` -> `200 OK` `{ "checkoutUrl" }`, `400 VALIDATION_ERROR`, `409 SUBSCRIPTION_ALREADY_ACTIVE`, `502 BILLING_PROVIDER_ERROR`, `503 BILLING_NOT_CONFIGURED`.
+- `GET /api/clinics/{clinicId}/billing` (protected, `OWNER` & `STAFF`) -> `200 OK` `{ "plan", "status", "trialEndsAt", "currentPeriodEnd", "stripeConfigured", "hasCustomer", "activeWaitlistCount", "filledSlotsThisMonth", "adminAccount" }` (`stripeConfigured` requires `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID_SOLO`, `STRIPE_PRICE_ID_CLINIC`).
+- `POST /api/clinics/{clinicId}/billing/checkout` (protected, **`OWNER` only** — `403 FORBIDDEN` for `STAFF`) -> Body `{ "plan": "SOLO" | "CLINIC" }` -> `200 OK` `{ "checkoutUrl" }`, `400 VALIDATION_ERROR`, `409 ADMIN_ACCOUNT`, `409 SUBSCRIPTION_ALREADY_ACTIVE`, `502 BILLING_PROVIDER_ERROR`, `503 BILLING_NOT_CONFIGURED`.
 - `POST /api/clinics/{clinicId}/billing/portal` (protected, **`OWNER` only** — `403 FORBIDDEN` for `STAFF`) -> `200 OK` `{ "portalUrl" }`, `400 BAD_REQUEST`, `502 BILLING_PROVIDER_ERROR`, `503 BILLING_NOT_CONFIGURED`.
+- **Admin accounts**: a non-demo clinic with an `OWNER` whose current email is listed in `ADMIN_EMAILS` (case-insensitive), the same rule as for the admin routes. A listed `STAFF` member, the contact email of the clinic and a demo clinic never make an admin account. `adminAccount` describes the clinic: it is the same for its `OWNER` and its `STAFF`. An admin account is exempt from the subscription check, whatever its subscription status; its stored plan, status and trial dates do not change. Removing the owner's email from `ADMIN_EMAILS` ends the exemption.
+  - Checkout by an admin account returns `409 ADMIN_ACCOUNT` without any call to Stripe, after the checks for an invalid plan (`400`) and a demo clinic (`403`), and whether or not Stripe is configured.
+    - FR: `Ce compte administrateur n'a pas besoin d'abonnement.`
+    - EN: `This administrator account doesn't need a subscription.`
+  - The billing portal is unchanged, so an admin account that already has a Stripe customer can still manage it.
 - `POST /api/webhooks/stripe` (unauthenticated, raw body HMAC-SHA256 verification).
 
 ## 10. Staff Accounts & Team Invitations (v1.5)

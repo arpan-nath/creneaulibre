@@ -32,6 +32,7 @@ function renderCard(contact: Partial<Session>, lang: Lang = "fr") {
     subscriptionPlan: "SOLO",
     subscriptionStatus: "ACTIVE",
     trialEndsAt: null,
+    adminAccount: false,
     address: "12, rue Masson",
     phone: null,
     ...contact,

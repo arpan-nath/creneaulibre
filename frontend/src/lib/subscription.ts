@@ -42,3 +42,18 @@ export function useTrialDaysLeft(trialEndsAt: IsoDateString | null): number {
   if (Number.isNaN(end)) return 0;
   return Math.max(0, Math.ceil((end - current) / DAY_MS));
 }
+
+/** Single rule for every subscription display. Never derive it from the email or the role. */
+export function isAdminAccount(account: { adminAccount: boolean }): boolean {
+  return account.adminAccount === true;
+}
+
+/** Days left in the trial for display, or null when the admin account has no trial. */
+export function useVisibleTrialDaysLeft(
+  trialEndsAt: IsoDateString | null,
+  account: { adminAccount: boolean },
+): number | null {
+  const admin = isAdminAccount(account);
+  const days = useTrialDaysLeft(admin ? null : trialEndsAt);
+  return admin ? null : days;
+}
