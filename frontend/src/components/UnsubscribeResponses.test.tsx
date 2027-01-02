@@ -153,17 +153,24 @@ describe.each(["fr", "en"] as const)(
       "%s 202 shows only the approved recorded message",
       async (method) => {
         await open(method, { status: 202, body: RECORDED });
+        // The POST keeps the name returned by the earlier GET.
+        const recorded =
+          method === "GET"
+            ? text.recorded
+            : lang === "fr"
+              ? "Votre demande est enregistrée. Vous ne recevrez plus de courriels de Clinique Test."
+              : "Your request has been recorded. You will no longer receive emails from Clinique Test.";
         // Wait for the precise recorded state, then check every character.
         const heading = await screen.findByRole("heading", {
           level: 1,
-          name: text.recorded,
+          name: recorded,
         });
-        expect(heading.textContent).toBe(text.recorded);
+        expect(heading.textContent).toBe(recorded);
         const live = heading.closest('[role="status"]');
         expect(live).toHaveAttribute("aria-live", "polite");
         await waitFor(() => expect(heading).toHaveFocus());
         const main = screen.getByRole("main");
-        expect(main.textContent).toBe(text.recorded);
+        expect(main.textContent).toBe(recorded);
         expect(main.textContent).not.toMatch(/désinscrit|unsubscribed/i);
         expect(main.querySelector("form, button, input")).toBeNull();
         expect(requests).toEqual(

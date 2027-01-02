@@ -79,6 +79,16 @@ export function fill(
   );
 }
 
+/** Inserts the real business name as plain text, or uses the generic wording. */
+export function withClinicName(
+  named: string,
+  fallback: string,
+  clinicName: string | null | undefined,
+): string {
+  const name = typeof clinicName === "string" ? clinicName.trim() : "";
+  return name ? fill(named, { clinic: name }) : fallback;
+}
+
 export function useServiceName(services: ServiceDto[]) {
   const { t } = useLanguage();
   return (id: number) =>

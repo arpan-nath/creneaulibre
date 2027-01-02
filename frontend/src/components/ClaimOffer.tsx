@@ -22,7 +22,7 @@ import {
 } from "@/lib/datetime";
 import { useRemainingSeconds } from "@/lib/useRemainingSeconds";
 import type { ClaimOfferResponse, PublicOfferResponse } from "@/types/api";
-import { fill } from "./dashboard/shared";
+import { fill, withClinicName } from "./dashboard/shared";
 import { usePublishClinicName } from "./PatientClinicProvider";
 import { StatusPanel } from "./StatusPanel";
 import {
@@ -123,7 +123,7 @@ export function ClaimOffer({ token }: { token: string }) {
   const { t, lang } = useLanguage();
   const [state, setState] = useState<ClaimState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
-  /** For the header only: kept in the states that do not carry the offer. */
+  /** Kept in the states that do not carry the offer. */
   const [clinicName, setClinicName] = useState<string | null>(null);
   /** Verrou synchrone : deux clics peuvent précéder le rendu suivant. */
   const claimStartedRef = useRef(false);
@@ -329,7 +329,13 @@ export function ClaimOffer({ token }: { token: string }) {
           <ResultTitle>{t.claim.ineligibleTitle}</ResultTitle>
           <div className="mt-7 rounded-2xl bg-stone-100 p-5 text-stone-800">
             <p>{t.claim.ineligibleText}</p>
-            <p className="mt-3 font-semibold">{t.claim.ineligibleContact}</p>
+            <p className="mt-3 font-semibold break-words">
+              {withClinicName(
+                t.claim.ineligibleContactNamed,
+                t.claim.ineligibleContact,
+                clinicName,
+              )}
+            </p>
           </div>
         </ClaimShell>
       );
