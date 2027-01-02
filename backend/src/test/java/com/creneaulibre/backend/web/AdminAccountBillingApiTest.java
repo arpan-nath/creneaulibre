@@ -221,7 +221,7 @@ class AdminAccountBillingApiTest extends StripeApiTestSupport {
 
         checkout(owner, plan).andExpect(error(409, "ADMIN_ACCOUNT"))
                 .andExpect(jsonPath("$.message").value(
-                        "Ce compte administrateur est exempté d'abonnement : aucun abonnement n'est nécessaire."));
+                        "Ce compte administrateur n'a pas besoin d'abonnement."));
 
         verifyNoInteractions(stripeSpy);
         assertThat(CALLS).isEmpty();

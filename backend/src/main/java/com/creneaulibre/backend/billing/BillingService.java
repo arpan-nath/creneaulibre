@@ -84,7 +84,7 @@ public class BillingService {
         Clinic clinic = findBillable(clinicId);
         if (adminAccounts.isAdminAccount(clinic)) {
             throw new ApiException(HttpStatus.CONFLICT, "ADMIN_ACCOUNT",
-                    "Ce compte administrateur est exempté d'abonnement : aucun abonnement n'est nécessaire.");
+                    "Ce compte administrateur n'a pas besoin d'abonnement.");
         }
         String priceId = stripe.priceIdOf(plan);
         if (!stripe.isComplete() || priceId.isEmpty()) {
