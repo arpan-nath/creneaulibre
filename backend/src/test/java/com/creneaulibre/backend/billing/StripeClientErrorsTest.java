@@ -29,10 +29,10 @@ public class StripeClientErrorsTest {
                 Duration.ofSeconds(20));
     }
 
-    /** An Error thrown directly by the HTTP client is thrown again, never turned into a 502. */
+    /** An Error wrapped in a RuntimeException by the HTTP client is thrown again, never turned into a 502. */
     @ParameterizedTest
     @ValueSource(strings = {"out-of-memory", "assertion", "linkage"})
-    void aDirectErrorOfTheHttpClientIsNotSwallowed(String kind) {
+    void aWrappedErrorOfTheHttpClientIsNotSwallowed(String kind) {
         for (boolean portal : List.of(false, true)) {
             Error error = switch (kind) {
                 case "out-of-memory" -> new OutOfMemoryError("synthetic");
@@ -42,7 +42,7 @@ public class StripeClientErrorsTest {
             AtomicInteger calls = new AtomicInteger();
             StripeClient client = client(RestClient.builder().requestInterceptor((request, body, execution) -> {
                 calls.incrementAndGet();
-                throw error;
+                throw new RuntimeException("synthetic wrapper", error);
             }), 1);
 
             Throwable thrown = catchThrowable(() -> {
