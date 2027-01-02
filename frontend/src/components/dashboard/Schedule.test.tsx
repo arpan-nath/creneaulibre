@@ -11,6 +11,7 @@ import {
   getBilling,
   getCancelPreview,
   getServices,
+  getSlotDeliveries,
   listSlotOffers,
   listSlots,
   listWaitlist,
@@ -42,6 +43,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   getBilling: vi.fn(),
   getCancelPreview: vi.fn(),
   getServices: vi.fn(),
+  getSlotDeliveries: vi.fn(),
   listSlotOffers: vi.fn(),
   listSlots: vi.fn(),
   listWaitlist: vi.fn(),
@@ -119,6 +121,10 @@ beforeEach(() => {
     },
   });
   vi.mocked(getBilling).mockReturnValue(new Promise(() => {}));
+  vi.mocked(getSlotDeliveries).mockResolvedValue({
+    summary: { pending: 0, sent: 0, delivered: 0, failed: 0 },
+    items: [],
+  });
   vi.mocked(getServices).mockResolvedValue([
     { id: 1, clinicId: 1, name: "Nettoyage", durationMinutes: 45 },
     { id: 2, clinicId: 1, name: "Urgence", durationMinutes: 30 },

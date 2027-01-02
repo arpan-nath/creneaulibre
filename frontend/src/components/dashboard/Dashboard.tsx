@@ -11,6 +11,7 @@ import { useLanguage } from "@/i18n/LanguageProvider";
 import {
   busyDelayMs,
   getServices,
+  isRateLimited,
   isServiceBusy,
   listSlots,
   listWaitlist,
@@ -182,7 +183,7 @@ function ClinicDashboard({
           const key = toLoadErrorKey(error);
           setLoadError(LOAD_ERRORS.includes(key) ? key : null);
           setStatus("failed");
-          if (isServiceBusy(error)) {
+          if (isServiceBusy(error) || isRateLimited(error)) {
             const delay = holdReads(error);
             if (retryIfBusy) scheduleRefresh(delay);
           }
@@ -224,7 +225,7 @@ function ClinicDashboard({
       } catch (error) {
         // Otherwise silent: the next poll is a new attempt.
         if (signal.aborted) return;
-        if (isServiceBusy(error)) holdReads(error);
+        if (isServiceBusy(error) || isRateLimited(error)) holdReads(error);
         if (!isAccessDenied(error)) return;
         // A full read started since then decides by itself.
         if (read === controllerRef.current) setAccessDenied(true);
@@ -287,7 +288,7 @@ function ClinicDashboard({
     else if (isSubscriptionRequired(error)) {
       setPaymentRequired(true);
       void refreshSession();
-    } else if (isServiceBusy(error)) {
+    } else if (isServiceBusy(error) || isRateLimited(error)) {
       // The action may have been processed: the lists will tell. They are read
       // again, but not at once. The action itself is never repeated.
       scheduleRefresh(holdReads(error));

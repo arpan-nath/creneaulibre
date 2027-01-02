@@ -7,8 +7,10 @@ import {
   ApiError,
   createService,
   DEFAULT_BUSY_DELAY_MS,
+  DEFAULT_RATE_LIMIT_DELAY_MS,
   getBilling,
   getServices,
+  getSlotDeliveries,
   listSlotOffers,
   listSlots,
   listWaitlist,
@@ -38,6 +40,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   createService: vi.fn(),
   getBilling: vi.fn(),
   getServices: vi.fn(),
+  getSlotDeliveries: vi.fn(),
   listSlotOffers: vi.fn(),
   listSlots: vi.fn(),
   listWaitlist: vi.fn(),
@@ -109,6 +112,10 @@ beforeEach(() => {
     },
   });
   vi.mocked(getBilling).mockReturnValue(new Promise(() => {}));
+  vi.mocked(getSlotDeliveries).mockResolvedValue({
+    summary: { pending: 0, sent: 0, delivered: 0, failed: 0 },
+    items: [],
+  });
   vi.mocked(createService).mockReset();
   vi.mocked(getServices).mockReset().mockResolvedValue([]);
   vi.mocked(listSlots).mockReset().mockResolvedValue([]);
@@ -128,7 +135,7 @@ const setVisibility = (next: DocumentVisibilityState) =>
     visibility = next;
     document.dispatchEvent(new Event("visibilitychange"));
   });
-const click = (name: string) =>
+const click = (name: string | RegExp) =>
   act(async () => fireEvent.click(screen.getByRole("button", { name })));
 /** Each full read of the lists reads the services once; a poll does not. */
 const expectReads = (times: number) =>
@@ -611,4 +618,105 @@ it("polls again no earlier than a busy poll allows", async () => {
   await advance(OFFER_POLL_MS);
   expect(listSlots).toHaveBeenCalledTimes(2);
   expect(screen.queryByText(BUSY_TEXTS.fr)).toBeNull();
+});
+
+const limited = (retryAfterSeconds: number | null = null) =>
+  new ApiError(429, "RATE_LIMITED", "Slow down", { retryAfterSeconds });
+
+describe("a rate-limited read", () => {
+  it("is done again once, after 30 seconds without Retry-After", async () => {
+    vi.mocked(listSlots).mockRejectedValueOnce(limited());
+    await open();
+    await advance(DEFAULT_RATE_LIMIT_DELAY_MS - 1);
+    expectReads(1);
+    await advance(1);
+    expectReads(2);
+    await advance(120_000);
+    expectReads(2);
+  });
+
+  it("waits for the Retry-After it gives", async () => {
+    vi.mocked(listSlots).mockRejectedValueOnce(limited(5));
+    await open();
+    await advance(4_999);
+    expectReads(1);
+    await advance(1);
+    expectReads(2);
+  });
+
+  it("holds the polling of the lists until then", async () => {
+    vi.mocked(listSlots).mockResolvedValue([OPEN_SLOT]);
+    await open();
+    const reads = vi.mocked(listSlots).mock.calls.length;
+    vi.mocked(listSlots).mockRejectedValueOnce(limited());
+    await advance(OFFER_POLL_MS);
+    expect(listSlots).toHaveBeenCalledTimes(reads + 1);
+    await advance(OFFER_POLL_MS);
+    // Still inside the 30 seconds: no new poll.
+    expect(listSlots).toHaveBeenCalledTimes(reads + 1);
+    await advance(DEFAULT_RATE_LIMIT_DELAY_MS);
+    expect(vi.mocked(listSlots).mock.calls.length).toBeGreaterThan(reads + 1);
+  });
+
+  it("holds the polling of the offers after its first read was rate limited", async () => {
+    vi.mocked(listSlots).mockResolvedValue([OPEN_SLOT]);
+    vi.mocked(listSlotOffers).mockRejectedValue(limited());
+    vi.stubGlobal(
+      "matchMedia",
+      () => Object.assign(new EventTarget(), { matches: true }),
+    );
+    try {
+      await open("fr", "/dashboard");
+      await click(/^Voir les offres/);
+      const offers = () => vi.mocked(listSlotOffers).mock.calls.length;
+      const first = offers();
+      expect(first).toBeGreaterThan(0);
+      // Still inside the 30 seconds: no new read.
+      await advance(DEFAULT_RATE_LIMIT_DELAY_MS - 1);
+      expect(offers()).toBe(first);
+      await advance(OFFER_POLL_MS + 1);
+      expect(offers()).toBeGreaterThan(first);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("holds the polling of the offers until then", async () => {
+    vi.mocked(listSlots).mockResolvedValue([OPEN_SLOT]);
+    vi.stubGlobal(
+      "matchMedia",
+      () => Object.assign(new EventTarget(), { matches: true }),
+    );
+    try {
+      await open("fr", "/dashboard");
+      await click(/^Voir les offres/);
+      const offers = () => vi.mocked(listSlotOffers).mock.calls.length;
+      expect(offers()).toBeGreaterThan(0);
+      vi.mocked(listSlotOffers).mockRejectedValueOnce(limited());
+      await advance(OFFER_POLL_MS);
+      const held = offers();
+      await advance(OFFER_POLL_MS);
+      expect(offers()).toBe(held);
+      await advance(DEFAULT_RATE_LIMIT_DELAY_MS);
+      expect(offers()).toBeGreaterThan(held);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("a rate-limited action", () => {
+  it("is never repeated, and the lists are read again after 30 seconds", async () => {
+    vi.mocked(createService).mockRejectedValue(limited());
+    await open();
+    await addService();
+    expect(createService).toHaveBeenCalledTimes(1);
+    await advance(DEFAULT_RATE_LIMIT_DELAY_MS - 1);
+    expectReads(1);
+    await advance(1);
+    expectReads(2);
+    expect(createService).toHaveBeenCalledTimes(1);
+    await advance(120_000);
+    expect(createService).toHaveBeenCalledTimes(1);
+  });
 });

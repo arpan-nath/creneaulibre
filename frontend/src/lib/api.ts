@@ -36,6 +36,7 @@ import type {
   PublicWaitlistJoinResponse,
   RegisterRequest,
   ServiceDto,
+  SlotDeliveriesResponse,
   SlotDto,
   SlotOfferDto,
   SlotStatus,
@@ -57,6 +58,9 @@ const MAX_RETRY_AFTER_SECONDS = 30;
 
 /** Wait before reading again when a busy API gives no delay. */
 export const DEFAULT_BUSY_DELAY_MS = 2_500;
+
+/** Same after a rate limit, which takes longer to end. */
+export const DEFAULT_RATE_LIMIT_DELAY_MS = 30_000;
 
 interface ApiErrorOptions extends ErrorOptions {
   retryAfterSeconds?: number | null;
@@ -97,10 +101,13 @@ export function isServiceBusy(error: unknown): boolean {
   return error instanceof ApiError && error.code === "SERVICE_BUSY";
 }
 
-/** How long to leave a busy API alone before reading from it again. */
+/** How long to leave the API alone after a SERVICE_BUSY or a rate limit. */
 export function busyDelayMs(error: unknown): number {
   const seconds = error instanceof ApiError ? error.retryAfterSeconds : null;
-  return seconds === null ? DEFAULT_BUSY_DELAY_MS : seconds * 1000;
+  if (seconds !== null) return seconds * 1000;
+  return isRateLimited(error)
+    ? DEFAULT_RATE_LIMIT_DELAY_MS
+    : DEFAULT_BUSY_DELAY_MS;
 }
 
 /**
@@ -482,6 +489,17 @@ export function listSlotOffers(
   signal?: AbortSignal,
 ): Promise<SlotOfferDto[]> {
   return request(`/clinics/${clinicId}/slots/${slotId}/offers`, {
+    signal,
+  });
+}
+
+/** The session gives the clinic: 404 for a slot of another one. */
+export function getSlotDeliveries(
+  slotId: number,
+  signal?: AbortSignal,
+): Promise<SlotDeliveriesResponse> {
+  return request(`/slots/${encodeURIComponent(slotId)}/deliveries`, {
+    cache: "no-store",
     signal,
   });
 }

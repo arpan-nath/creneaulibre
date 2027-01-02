@@ -18,6 +18,12 @@ const fr = {
     patient:
       "Vous veniez d'un SMS ou d'un courriel de votre clinique ? Rouvrez le lien au complet depuis le message.",
   },
+  /** Any page that crashed, including those of the patients. */
+  pageError: {
+    title: "Une erreur est survenue",
+    text: "Cette page n'a pas pu s'afficher. Réessayez. Si le problème continue, revenez un peu plus tard.",
+    retry: "Réessayer",
+  },
   theme: {
     label: "Apparence",
     system: "Auto",
@@ -599,6 +605,42 @@ const fr = {
     offerTimeLeft: "temps restant",
     offerExpiring: "Offre expirée, mise à jour en cours…",
     offerRecipients: "Personnes prévenues",
+    deliveriesTitle: "Suivi des envois",
+    deliveriesLoading: "Chargement du suivi des envois…",
+    deliveriesEmpty:
+      "Aucune notification envoyée pour ce créneau pour l'instant.",
+    deliveriesUnavailable:
+      "Le suivi des envois n'est pas disponible pour ce créneau.",
+    deliveriesFailed:
+      "Impossible de charger le suivi des envois. Vérifiez votre connexion et réessayez.",
+    deliveriesInvalid:
+      "Le suivi des envois a reçu une réponse inattendue. Réessayez.",
+    deliveriesPaused: "Suivi mis en pause",
+    deliveriesShow: "Voir le détail",
+    deliveriesHide: "Masquer le détail",
+    deliveriesEmailNote:
+      "La réception des courriels ne peut pas être confirmée : ils restent affichés comme envoyés.",
+    deliveryDelivered: "Livré",
+    deliverySent: "Envoyé",
+    deliveryPending: "En attente",
+    deliveryFailed: "Échec",
+    deliveryCancelled: "Annulé",
+    deliveryUnknown: "Statut inconnu",
+    countDeliveredOne: "{count} livré",
+    countDeliveredMany: "{count} livrés",
+    countSentOne: "{count} envoyé",
+    countSentMany: "{count} envoyés",
+    countPendingOne: "{count} en attente",
+    countPendingMany: "{count} en attente",
+    countFailedOne: "{count} échec",
+    countFailedMany: "{count} échecs",
+    countCancelledOne: "{count} annulé",
+    countCancelledMany: "{count} annulés",
+    countUnknownOne: "{count} statut inconnu",
+    countUnknownMany: "{count} statuts inconnus",
+    deliveryFailedHint:
+      "Envoi non confirmé. Contactez cette personne par un autre moyen.",
+    deliveryJustNow: "à l'instant",
     badgeEmail: "Courriel",
     badgeSms: "SMS",
     badgeBoth: "SMS + Courriel",
@@ -1072,6 +1114,11 @@ const en: Dictionary = {
     home: "Go to the home page",
     patient:
       "Did you come from a text or an email from your clinic? Open the full link again from the message.",
+  },
+  pageError: {
+    title: "Something went wrong",
+    text: "This page could not be displayed. Try again. If the problem continues, come back a little later.",
+    retry: "Try again",
   },
   theme: {
     label: "Appearance",
@@ -1643,6 +1690,40 @@ const en: Dictionary = {
     offerTimeLeft: "time left",
     offerExpiring: "Offer expired, updating…",
     offerRecipients: "People notified",
+    deliveriesTitle: "Delivery tracking",
+    deliveriesLoading: "Loading delivery tracking…",
+    deliveriesEmpty: "No notification sent for this slot yet.",
+    deliveriesUnavailable: "Delivery tracking is not available for this slot.",
+    deliveriesFailed:
+      "Could not load delivery tracking. Check your connection and try again.",
+    deliveriesInvalid:
+      "Delivery tracking received an unexpected response. Try again.",
+    deliveriesPaused: "Tracking paused",
+    deliveriesShow: "Show details",
+    deliveriesHide: "Hide details",
+    deliveriesEmailNote:
+      "Email delivery cannot be confirmed: emails stay shown as sent.",
+    deliveryDelivered: "Delivered",
+    deliverySent: "Sent",
+    deliveryPending: "Pending",
+    deliveryFailed: "Failed",
+    deliveryCancelled: "Cancelled",
+    deliveryUnknown: "Unknown status",
+    countDeliveredOne: "{count} delivered",
+    countDeliveredMany: "{count} delivered",
+    countSentOne: "{count} sent",
+    countSentMany: "{count} sent",
+    countPendingOne: "{count} pending",
+    countPendingMany: "{count} pending",
+    countFailedOne: "{count} failed",
+    countFailedMany: "{count} failed",
+    countCancelledOne: "{count} cancelled",
+    countCancelledMany: "{count} cancelled",
+    countUnknownOne: "{count} unknown status",
+    countUnknownMany: "{count} unknown statuses",
+    deliveryFailedHint:
+      "Delivery not confirmed. Contact this person another way.",
+    deliveryJustNow: "just now",
     badgeEmail: "Email",
     badgeSms: "SMS",
     badgeBoth: "SMS + Email",

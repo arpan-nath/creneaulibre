@@ -15,6 +15,7 @@ import { useRemainingSeconds } from "@/lib/useRemainingSeconds";
 import type { OfferStatus, SlotDto, SlotOfferDto } from "@/types/api";
 import { FormAlert } from "../fields";
 import { secondaryButton } from "../styles";
+import { DeliveryStatus } from "./DeliveryStatus";
 import { ShareLink } from "./ShareLink";
 import {
   Badge,
@@ -41,6 +42,38 @@ interface Result {
   request: string;
   offers: SlotOfferDto[];
   error: MessageKey | null;
+  /** The offers received last, or null until a read succeeds. */
+  offersKey: string | null;
+  /** How many times the offers received have changed. */
+  changes: number;
+}
+
+/** Changes with the offers and their statuses, whatever their order. */
+function toOffersKey(offers: SlotOfferDto[]): string {
+  return offers
+    .map(({ id, status }) => `${id}-${status}`)
+    .sort()
+    .join();
+}
+
+/**
+ * Result of a successful read. The very first offers are not a change: their
+ * deliveries are read at the same time.
+ */
+function toResult(
+  known: Result | null,
+  request: string,
+  offers: SlotOfferDto[],
+): Result {
+  const offersKey = toOffersKey(offers);
+  const changed = known !== null && known.offersKey !== offersKey;
+  return {
+    request,
+    offers,
+    error: null,
+    offersKey,
+    changes: (known?.changes ?? 0) + (changed ? 1 : 0),
+  };
 }
 
 interface SlotOffersProps extends Pick<PanelProps, "session" | "onError"> {
@@ -91,21 +124,27 @@ export function SlotOffers({
       : "offersFailed";
   });
 
+  /** Last attempt, to tell a click on Réessayer from a version change. */
+  const lastAttemptRef = useRef(attempt);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const byUser = lastAttemptRef.current !== attempt;
+    lastAttemptRef.current = attempt;
+    const begin = () => {
     const order = ++startedRef.current;
     listSlotOffers(clinicId, slot.id, signal).then(
       (next) => {
         if (signal.aborted || order < appliedRef.current) return;
         appliedRef.current = order;
-        setResult({ request, offers: next, error: null });
+        setResult((known) => toResult(known, request, next));
       },
       (error: unknown) => {
         if (signal.aborted || order < appliedRef.current) return;
         const message = toMessage(error);
         if (isAccessDenied(error)) setDeniedRequest(request);
-        if (isServiceBusy(error)) {
+        if (isServiceBusy(error) || isRateLimited(error)) {
           busyUntilRef.current = Date.now() + busyDelayMs(error);
         }
         // Une relecture ratée n'efface pas les offres déjà affichées.
@@ -113,11 +152,21 @@ export function SlotOffers({
           request,
           offers: current?.offers ?? [],
           error: message,
+          offersKey: current?.offersKey ?? null,
+          changes: current?.changes ?? 0,
         }));
       },
     );
-    return () => controller.abort();
-  }, [clinicId, slot.id, request]);
+    };
+    // A version change waits for a Retry-After still pending; the user does not.
+    const wait = byUser ? 0 : busyUntilRef.current - Date.now();
+    if (wait > 0) timer = setTimeout(begin, wait);
+    else begin();
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [clinicId, slot.id, request, attempt]);
 
   useOfferPolling(
     deniedRequest !== request &&
@@ -129,11 +178,11 @@ export function SlotOffers({
         const next = await listSlotOffers(clinicId, slot.id, signal);
         if (signal.aborted || order < appliedRef.current) return;
         appliedRef.current = order;
-        setResult({ request, offers: next, error: null });
+        setResult((known) => toResult(known, request, next));
       } catch (error) {
         // Otherwise silent: the next poll is a new attempt.
         if (signal.aborted) return;
-        if (isServiceBusy(error)) {
+        if (isServiceBusy(error) || isRateLimited(error)) {
           busyUntilRef.current = Date.now() + busyDelayMs(error);
         }
         if (!isAccessDenied(error)) return;
@@ -189,6 +238,15 @@ export function SlotOffers({
           </ul>
         </section>
       )}
+      <DeliveryStatus
+        key={slot.id}
+        slotId={slot.id}
+        // A new version reads the deliveries again, even while paused: a new
+        // wave is known by its new ids, and starts a new window.
+        version={`${slot.status}-${version}-${result?.changes ?? 0}`}
+        paused={paused}
+        onError={onError}
+      />
     </div>
   );
 }

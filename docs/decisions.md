@@ -17,6 +17,31 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 
 ## Entries
 
+## 2027-01-01 — Delivery tracking on screen: 30 minutes, started again by each wave
+
+- Question: QA found that the tracking shown to the clinic froze after 2 minutes, whereas the API keeps trying a message again. How long, and how often, should the page read the deliveries of a slot?
+- Source: the backend measurements in PR #23, entry "Maximum notification delivery duration (with retries)" of its `docs/decisions.md`. The numbers are repeated here: a send takes at most about 11 minutes (10 min 58 s) without `Retry-After`, about 22 minutes (21 min 35 s) with `Retry-After`, and never goes past the offer deadline, 30 minutes by default.
+- Options:
+  - A / every 5 seconds for 30 minutes: 360 reads for each slot left open.
+  - B / every 5 seconds for 2 minutes, then every 30 seconds until 10 minutes, then every 60 seconds until 30 minutes: about 59 reads.
+- Measurement: reads counted from the schedule, not measured in production.
+- Choice: B.
+- Why: what is final quickly shows at once, and a later retry within 30 or 60 seconds, for a sixth of the reads. 30 minutes cover the longest send, up to the offer deadline.
+- **The schedule** (`useSlotDeliveries`):
+  - The window is counted from its first successful read, hidden time included. Reads go on only while something is in progress: a `PENDING` message, or an SMS that is `SENT`. An email that is `SENT` is final, and so is an unknown status.
+  - Every 5 seconds during the first 2 minutes, every 30 seconds until 10 minutes, then every 60 seconds until 30 minutes.
+  - No read while the tab is hidden, nor while a delayed read of the dashboard is coming.
+  - If something is still in progress after 30 minutes, the page says that the tracking is paused, with « Actualiser » to start it again. If everything is final, it just stops. Neither « Suivi mis en pause » nor « Actualiser » is shown once every item is final, or after a 404.
+- **The restart rule** (product decision after the QA GO at 56806ae):
+  - The start of the window is kept across a new version and across failed reads. A new version still reads the deliveries at once, even while paused: when the status of the slot changes, when the whole dashboard is read again, or when the offers received change. After the pause, this one read is how a new wave is discovered. Offers that could not be read change nothing.
+  - A new window of 30 minutes opens only in two cases: a successful read brings at least one notification id not seen before in this open panel (a new wave), or the user clicks « Actualiser » after the pause. The ids seen are kept in a ref. If the first answers were empty, the first ids that arrive later also open a window; when no window is active, the first non-empty set of ids is new. A version change without new ids, a failure, and « Réessayer » never open a new window.
+  - Why: an offer lasts 30 minutes, so the next wave often arrives after the window has closed. Without this, the view stayed on « 1 en attente » and « Suivi mis en pause », and never showed the failure of the first wave nor the new sends.
+  - At most 10 windows per open panel, the first one included. Manual « Actualiser » clicks count toward these 10 windows: each one uses one window, which a new wave can then no longer use. One manual refresh counts once, even if its answer brings new ids. If every read after a manual refresh fails until the end of that window, a later new wave still opens a new window. After 10 windows, a new wave no longer opens a window: the normal pause, with « Actualiser », stays. The user can still start another window with « Actualiser ».
+  - Until a read succeeds, the window starts at its first read, so failed reads always have an end. No automatic read (poll, retry, or read caused by a version change during the window) is scheduled after the end of the window, even during a Retry-After wait: the pause is said on time, without that read. The user's own « Actualiser » or « Réessayer » still reads once.
+  - Before the pause, « Réessayer » reads at once, even during a Retry-After wait, and the window goes on.
+- **A busy API** (`503 SERVICE_BUSY` or `429`) is read again once, after its `Retry-After`, or 30 seconds after a `429` without one. The reads of the dashboard and of the offers hold for the same delay after a `429`. An action is never repeated. A restart does not shorten that wait, unless the user asks for it.
+- Proof: `DeliveryStatus.test.tsx`.
+
 ## 2027-01-01 — An unsubscription that waits is answered 202, "recorded", not 503
 
 - Question: behind a row of an unknown type, the unsubscribe link answered `503 SERVICE_BUSY`, "try again in a few seconds". But the unsubscription is recorded, the emails are already refused, and only an administrator can unblock the row: trying again is useless. What should the patient see?

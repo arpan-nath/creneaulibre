@@ -117,6 +117,26 @@ export function formatDuration(totalSeconds: number): string {
 }
 
 /**
+ * Time since an instant, in whole minutes, hours or days, ex. "il y a 2 minutes"
+ * or "2 minutes ago". Null under a minute, or if the clocks disagree.
+ */
+export function formatTimeAgo(
+  iso: IsoDateString,
+  now: number,
+  lang: Lang,
+): string | null {
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return iso;
+  const minutes = Math.floor((now - then) / 60_000);
+  if (minutes < 1) return null;
+  const ago = new Intl.RelativeTimeFormat(LOCALES[lang]);
+  if (minutes < 60) return ago.format(-minutes, "minute");
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return ago.format(-hours, "hour");
+  return ago.format(-Math.floor(hours / 24), "day");
+}
+
+/**
  * Length of an appointment, ex. "45 min", "1 h" or "1 h 30 min", written the
  * same way in both languages. Null when the dates give no sensible length.
  */

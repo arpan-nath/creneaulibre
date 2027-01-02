@@ -129,6 +129,46 @@ export interface SlotOfferDto {
   claimedAt: IsoDateString | null;
 }
 
+// Delivery tracking of the notifications of a slot
+export type DeliveryChannel = "SMS" | "EMAIL";
+
+export type DeliveryStatus =
+  | "PENDING"
+  | "SENT"
+  | "DELIVERED"
+  | "FAILED"
+  | "CANCELLED";
+
+export interface DeliveryItem {
+  id: number;
+  channel: DeliveryChannel;
+  recipient: {
+    displayName: string;
+    /** Already masked by the API. */
+    maskedContact: string;
+  };
+  status: DeliveryStatus;
+  updatedAt: IsoDateString;
+  /**
+   * Numeric code of the carrier, sent as a string of 1 to 8 digits (e.g. "30003"):
+   * never shown. Only present for a FAILED SMS when the carrier gave a code.
+   */
+  errorCode?: string;
+}
+
+/** Has no count of the cancelled notifications, which are only listed in items. */
+export interface DeliverySummary {
+  pending: number;
+  sent: number;
+  delivered: number;
+  failed: number;
+}
+
+export interface SlotDeliveriesResponse {
+  summary?: DeliverySummary;
+  items: DeliveryItem[];
+}
+
 // 5. Liste d'attente
 export type NotifyChannel = "EMAIL" | "SMS" | "BOTH";
 

@@ -11,6 +11,7 @@ import {
   getAuditLogs,
   getCancelPreview,
   getMe,
+  getSlotDeliveries,
   getUnsubscribe,
   isServiceBusy,
   rejectedContact,
@@ -96,6 +97,10 @@ describe("errors", () => {
     expect(await delay({ "Retry-After": "600" })).toBe(30_000);
     expect(await delay({ "Retry-After": "soon" })).toBe(DEFAULT_BUSY_DELAY_MS);
     expect(await delay()).toBe(DEFAULT_BUSY_DELAY_MS);
+    const limited = async (headers?: Record<string, string>) =>
+      busyDelayMs(await failure(429, "", headers));
+    expect(await limited({ "Retry-After": "7" })).toBe(7_000);
+    expect(await limited()).toBe(30_000);
   });
 
   it("has no delay without the header, nor by default", async () => {
@@ -126,6 +131,23 @@ it("reads the preview of a cancellation", async () => {
   expect(fetchMock).toHaveBeenCalledWith(
     expect.stringMatching(/\/api\/clinics\/1\/slots\/42\/cancel-preview$/),
     expect.objectContaining({ method: "GET", credentials: "include" }),
+  );
+});
+
+it("reads the deliveries of a slot, without doubling /api nor caching", async () => {
+  const deliveries = {
+    summary: { pending: 0, sent: 0, delivered: 0, failed: 0 },
+    items: [],
+  };
+  const fetchMock = stubFetch(deliveries);
+  await expect(getSlotDeliveries(42)).resolves.toEqual(deliveries);
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+    expect.stringMatching(/^https?:\/\/[^/]+\/api\/slots\/42\/deliveries$/),
+    expect.objectContaining({
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+    }),
   );
 });
 
