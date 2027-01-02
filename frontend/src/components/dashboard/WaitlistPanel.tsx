@@ -401,9 +401,15 @@ export function WaitlistPanel({
     return (
       <li key={entry.id} className={listItem}>
         <div className="flex items-start justify-between gap-3">
-          <p className="min-w-0 font-semibold break-words">
-            {entry.patientName}
-          </p>
+          {entry.patientName ? (
+            <p className="min-w-0 font-semibold break-words">
+              {entry.patientName}
+            </p>
+          ) : (
+            <p className="min-w-0 text-stone-600 break-words">
+              {d.removedPerson}
+            </p>
+          )}
           <Badge tone={status.tone} label={d[status.label]} />
         </div>
         <p className="mt-1 break-words text-stone-700">
@@ -419,11 +425,16 @@ export function WaitlistPanel({
             {entry.patientPhone}
           </p>
         )}
-        <p className="mt-1 text-sm text-stone-600">
-          {fill(d.channelSummary, {
-            channel: d[CHANNELS[entry.notifyChannel]],
-          })}
-        </p>
+        {entry.smsStatus === "NOT_PROVIDED" &&
+        entry.emailStatus === "NOT_PROVIDED" &&
+        entry.patientEmail === null &&
+        entry.patientPhone === null ? null : (
+          <p className="mt-1 text-sm text-stone-600">
+            {fill(d.channelSummary, {
+              channel: d[CHANNELS[entry.notifyChannel]],
+            })}
+          </p>
+        )}
         {consents.length > 0 && (
           <ul
             aria-label={d.consentList}

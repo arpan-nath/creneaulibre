@@ -308,7 +308,13 @@ function OfferItem({ offer }: { offer: SlotOfferDto }) {
   return (
     <li className="py-3">
       <div className="flex items-start justify-between gap-3">
-        <p className="min-w-0 font-semibold break-words">{offer.patientName}</p>
+        {offer.patientName ? (
+          <p className="min-w-0 font-semibold break-words">{offer.patientName}</p>
+        ) : (
+          <p className="min-w-0 text-stone-600 break-words">
+            {d.removedPerson}
+          </p>
+        )}
         <Badge tone={status.tone} label={d[status.label]} />
       </div>
       <p className="mt-1.5">

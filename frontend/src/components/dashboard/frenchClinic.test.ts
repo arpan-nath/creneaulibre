@@ -184,6 +184,18 @@ describe("French clinic helper", () => {
     expect(fill(template, { clinic, service: "Wrong" }, "fr")).toBe(expected);
   });
 
+  it("does not contract Lesly because Les is not a separate article", () => {
+    expect(insertFrenchClinic("de {clinic}", "de", " ", "Lesly")).toBe(
+      "de Lesly",
+    );
+    expect(fill(fr.unsubscribe.title, { clinic: "Lesly" })).toBe(
+      "Se désinscrire des courriels de Lesly ?",
+    );
+    expect(fill(fr.unsubscribe.title, { clinic: "Les Ongles" })).toBe(
+      "Se désinscrire des courriels des Ongles ?",
+    );
+  });
+
   it("keeps other interpolated values from being interpreted again", () => {
     expect(
       fill(

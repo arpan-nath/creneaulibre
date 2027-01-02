@@ -274,7 +274,13 @@ function DeliveryLine({ item, now }: { item: DeliveryItem; now: number }) {
             {knownChannel && (
               <span className="sr-only">{d[CHANNEL_BADGES[channel]]} </span>
             )}
-            <span>{recipient.displayName}</span>
+            {recipient.displayName ? (
+              <span>{recipient.displayName}</span>
+            ) : (
+              <span className="font-normal text-stone-600">
+                {d.removedPerson}
+              </span>
+            )}
           </p>
           <Badge tone={tone} label={d[label]} />
         </div>
