@@ -25,7 +25,7 @@ import type {
   PublicWaitlistJoinRequest,
   PublicWaitlistJoinResponse,
 } from "@/types/api";
-import { fill, isUncertain, useAction } from "./dashboard/shared";
+import { fill, isUncertain, useAction, withClinicName } from "./dashboard/shared";
 import { CheckboxField, FormAlert, SelectField, TextField } from "./fields";
 import { usePublishClinicName } from "./PatientClinicProvider";
 import { StatusPanel } from "./StatusPanel";
@@ -249,7 +249,11 @@ export function PublicWaitlistForm({ clinicSlug }: { clinicSlug: string }) {
             <StatusPanel
               tone="expired"
               title={p.closedTitle}
-              text={fill(p.closedText, { clinic: state.clinic.clinicName })}
+              text={withClinicName(
+                p.closedText,
+                p.closedTextFallback,
+                state.clinic.clinicName,
+              )}
             />
           ) : (
             <JoinForm
@@ -299,7 +303,7 @@ export function PublicWaitlistForm({ clinicSlug }: { clinicSlug: string }) {
           <StatusPanel
             tone="success"
             title={p.alreadyTitle}
-            text={p.alreadyText}
+            text={withClinicName(p.alreadyTextNamed, p.alreadyText, state.clinicName)}
           >
             <Details
               rows={[
@@ -429,7 +433,10 @@ function JoinForm({
       label: fill(p[label], { clinic: clinicName }),
       checked: values[name],
       disabled: pending,
-      error: errorKey && p[errorKey],
+      error:
+        errorKey === "consentRequired"
+          ? withClinicName(p.consentRequiredNamed, p.consentRequired, clinicName)
+          : errorKey && p[errorKey],
       onChange: (checked: boolean) => change({ [name]: checked }, [name]),
     };
   }
@@ -550,7 +557,13 @@ function JoinForm({
             </Link>
           </p>
         </div>
-        <FormAlert message={formError && p[formError]} />
+        <FormAlert
+          message={
+            formError === "errorNotFound"
+              ? withClinicName(p.errorNotFoundNamed, p.errorNotFound, clinicName)
+              : formError && p[formError]
+          }
+        />
         {formError === "errorNotFound" && (
           <button
             type="button"

@@ -231,6 +231,7 @@ const fr = {
     ineligibleText:
       "Votre inscription sur la liste d’attente a été annulée ou a déjà obtenu un créneau. Ce lien ne permet plus de prendre cette place.",
     ineligibleContact: "Contactez l'établissement si vous avez des questions.",
+    ineligibleContactNamed: "Contactez {clinic} si vous avez des questions.",
     notFoundTitle: "Offre introuvable",
     notFoundText:
       "Vérifiez que le lien du SMS ou du courriel est complet, puis ouvrez-le de nouveau.",
@@ -282,10 +283,12 @@ const fr = {
       "Ce numéro de téléphone n'a pas été accepté. Vérifiez-le, par exemple 514 555-0199.",
     consentRequired:
       "Cochez cette case pour que l'établissement puisse vous prévenir.",
+    consentRequiredNamed: "Cochez cette case pour que {clinic} puisse vous prévenir.",
     errorInvalid:
       "Certaines informations ont été refusées. Vérifiez les champs et réessayez.",
     errorNotFound:
       "Cet établissement ou ce service est introuvable. Rechargez la page pour voir les services offerts.",
+    errorNotFoundNamed: "Impossible de trouver {clinic} ou ce service. Rechargez la page pour voir les services offerts.",
     errorUncertain:
       "Nous n'avons pas pu confirmer votre inscription. Vérifiez votre connexion et réessayez : si elle est déjà enregistrée, nous vous le dirons.",
     errorRateLimited: "Trop de tentatives. Veuillez réessayer dans un instant.",
@@ -305,9 +308,11 @@ const fr = {
     alreadyTitle: "Vous êtes déjà sur la liste d'attente pour ce service",
     alreadyText:
       "Tout est en ordre : votre inscription est bien enregistrée. L'établissement vous préviendra si un créneau se libère.",
+    alreadyTextNamed: "Tout est en ordre : votre inscription est bien enregistrée. {clinic} vous préviendra si un créneau se libère.",
     closedTitle: "La liste d'attente n'est pas encore ouverte",
     closedText:
-      "{clinic} n'offre aucun service en ligne pour l'instant. Revenez plus tard ou contactez l'établissement.",
+      "{clinic} n'offre aucun service en ligne pour l'instant. Revenez plus tard ou contactez {clinic}.",
+    closedTextFallback: "L'établissement n'offre aucun service en ligne pour l'instant. Revenez plus tard ou contactez l'établissement.",
     notFoundTitle: "Établissement introuvable",
     notFoundText:
       "Vérifiez que le lien est complet, ou demandez à votre établissement de vous l'envoyer de nouveau.",
@@ -328,6 +333,8 @@ const fr = {
     doneText: "Vous n'avez rien d'autre à faire. Vous pouvez fermer cette page.",
     /** Approved text: do not change without a green light. */
     recorded: "Votre demande est enregistrée. Vous ne recevrez plus de courriels de cet établissement.",
+    /** Same approved wording with the business name; requires a green light. */
+    recordedNamed: "Votre demande est enregistrée. Vous ne recevrez plus de courriels de {clinic}.",
     notFoundTitle: "Lien non valide",
     notFoundText: "Ce lien de désinscription n'est pas valide ou a expiré.",
     errorTitle: "Une erreur est survenue",
@@ -1326,6 +1333,7 @@ const en: Dictionary = {
     ineligibleText:
       "Your waitlist registration was cancelled or has already been used to get a slot. This link can no longer be used to claim this slot.",
     ineligibleContact: "Contact the business if you have any questions.",
+    ineligibleContactNamed: "Contact {clinic} if you have any questions.",
     notFoundTitle: "Offer not found",
     notFoundText:
       "Check that the link from the text or email is complete, then open it again.",
@@ -1376,10 +1384,12 @@ const en: Dictionary = {
     phoneRejected:
       "This phone number was not accepted. Check it, for example 514-555-0199.",
     consentRequired: "Check this box so the business can notify you.",
+    consentRequiredNamed: "Check this box so {clinic} can notify you.",
     errorInvalid:
       "Some of the information was rejected. Check the fields and try again.",
     errorNotFound:
       "This business or service could not be found. Reload the page to see the services it offers.",
+    errorNotFoundNamed: "Could not find {clinic} or this service. Reload the page to see the services it offers.",
     errorUncertain:
       "We could not confirm that you joined. Check your connection and try again: if you are already on the list, we will let you know.",
     errorRateLimited: "Too many attempts. Please try again in a moment.",
@@ -1399,9 +1409,11 @@ const en: Dictionary = {
     alreadyTitle: "You are already on the waitlist for this service",
     alreadyText:
       "Everything is in order: your registration is on file. You will be notified if a slot opens up.",
+    alreadyTextNamed: "Everything is in order: your registration is on file. {clinic} will notify you if a slot opens up.",
     closedTitle: "The waitlist is not open yet",
     closedText:
-      "{clinic} has no services available online right now. Check back later or contact the business.",
+      "{clinic} has no services available online right now. Check back later or contact {clinic}.",
+    closedTextFallback: "The business has no services available online right now. Check back later or contact the business.",
     notFoundTitle: "Business not found",
     notFoundText:
       "Check that the link is complete, or ask your business to send it to you again.",
@@ -1421,6 +1433,8 @@ const en: Dictionary = {
     doneText: "There is nothing else you need to do. You can close this page.",
     /** Approved text: do not change without a green light. */
     recorded: "Your request has been recorded. You will no longer receive emails from this business.",
+    /** Same approved wording with the business name; requires a green light. */
+    recordedNamed: "Your request has been recorded. You will no longer receive emails from {clinic}.",
     notFoundTitle: "Invalid link",
     notFoundText: "This unsubscribe link is not valid or has expired.",
     errorTitle: "Something went wrong",
