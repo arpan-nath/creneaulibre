@@ -4,3 +4,6 @@ app:
   jwt:
     # Clé publique dans le dépôt : ne JAMAIS activer ce profil en production.
     secret: ${JWT_SECRET:dev-only-secret-ne-pas-utiliser-en-production}
+  contact-hash:
+    # Clé publique de développement (48 octets en base64) : ne JAMAIS utiliser en production.
+    key: ${CONTACT_HASH_KEY:ZGV2LW9ubHktY29udGFjdC1oYXNoLWtleS1uZS1wYXMtdXRpbGlzZXItZW4tcHJv}

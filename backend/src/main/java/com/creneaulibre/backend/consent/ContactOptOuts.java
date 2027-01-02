@@ -88,12 +88,15 @@ public class ContactOptOuts {
     private final DispatchConnections dispatchConnections;
     private final ContactSendLocks locks;
     private final InboundOptOuts inbox;
+    private final ContactSuppressions suppressions;
+    private final ContactHasher hasher;
     private final JdbcTemplate jdbc;
     private final NamedParameterJdbcTemplate namedJdbc;
 
     public ContactOptOuts(WaitlistEntryRepository entries, AuditService audit, Clock clock,
             PlatformTransactionManager transactionManager, JdbcTemplate jdbc,
-            DispatchConnections dispatchConnections, ContactSendLocks locks, InboundOptOuts inbox) {
+            DispatchConnections dispatchConnections, ContactSendLocks locks, InboundOptOuts inbox,
+            ContactSuppressions suppressions, ContactHasher hasher) {
         this.jdbc = jdbc;
         this.namedJdbc = new NamedParameterJdbcTemplate(jdbc);
         this.entries = entries;
@@ -108,6 +111,8 @@ public class ContactOptOuts {
         this.dispatchConnections = dispatchConnections;
         this.locks = locks;
         this.inbox = inbox;
+        this.suppressions = suppressions;
+        this.hasher = hasher;
     }
 
     /**
@@ -158,7 +163,12 @@ public class ContactOptOuts {
      * @return false if the contact is missing or invalid; the caller must refuse such a contact by itself
      */
     public boolean isOptedOut(ContactChannel channel, Long clinicId, String contact) {
-        return optedOutEntries(channel, clinicId, contact).findAny().isPresent();
+        String normalized = ContactNormalizer.normalize(channel, contact);
+        if (normalized == null) {
+            return false;
+        }
+        return optedOutEntries(channel, clinicId, normalized).findAny().isPresent()
+                || suppressions.isSuppressed(channel, clinicId, normalized);
     }
 
     /** Same as {@link #isOptedOut}, but only from the entries of this clinic, which may know the result. */
@@ -172,7 +182,8 @@ public class ContactOptOuts {
                     .anyMatch(found -> found.clinicId().equals(clinicId) && !found.hidden()
                             && normalized.equals(ContactNormalizer.phone(found.phone())));
         }
-        return optedOutEntries(channel, clinicId, contact).anyMatch(found -> found.clinicId().equals(clinicId));
+        return optedOutEntries(channel, clinicId, normalized).anyMatch(found -> found.clinicId().equals(clinicId))
+                || suppressions.isSuppressed(channel, clinicId, normalized);
     }
 
     /**
@@ -210,7 +221,8 @@ public class ContactOptOuts {
         if (normalized == null) {
             return own;
         }
-        return combine(entry, own, entries.findSmsOptOuts(digitsOf(normalized)));
+        return combine(entry, own, entries.findSmsOptOuts(digitsOf(normalized)),
+                suppressions.isSuppressed(ContactChannel.SMS, null, normalized));
     }
 
     /** The same for a list of entries, with a single query. */
@@ -225,10 +237,12 @@ public class ContactOptOuts {
 
     public Map<Long, ChannelConsentStatus> smsStatuses(Collection<WaitlistEntry> list) {
         Set<String> digits = new HashSet<>();
+        Map<String, String> hashesByPhone = new HashMap<>();
         for (WaitlistEntry entry : list) {
             String normalized = ContactNormalizer.phone(entry.getPatientPhone());
             if (normalized != null) {
                 digits.addAll(digitsOf(normalized));
+                hashesByPhone.computeIfAbsent(normalized, hasher::hashNormalized);
             }
         }
         Map<String, List<SmsOptOut>> byPhone = new HashMap<>();
@@ -240,17 +254,20 @@ public class ContactOptOuts {
                 }
             }
         }
+        Set<String> suppressedHashes = suppressions.findSuppressedSmsHashes(hashesByPhone.values());
         Map<Long, ChannelConsentStatus> statuses = new HashMap<>();
         for (WaitlistEntry entry : list) {
             ChannelConsentStatus own = entry.consentStatus(ContactChannel.SMS);
             String normalized = ContactNormalizer.phone(entry.getPatientPhone());
             statuses.put(entry.getId(), own == ChannelConsentStatus.NOT_PROVIDED || normalized == null
-                    ? own : combine(entry, own, byPhone.getOrDefault(normalized, List.of())));
+                    ? own : combine(entry, own, byPhone.getOrDefault(normalized, List.of()),
+                            suppressedHashes.contains(hashesByPhone.get(normalized))));
         }
         return statuses;
     }
 
-    private static ChannelConsentStatus combine(WaitlistEntry entry, ChannelConsentStatus own, List<SmsOptOut> found) {
+    private static ChannelConsentStatus combine(WaitlistEntry entry, ChannelConsentStatus own, List<SmsOptOut> found,
+            boolean suppressed) {
         if (own == ChannelConsentStatus.OPTED_OUT) {
             return own;
         }
@@ -260,7 +277,7 @@ public class ContactOptOuts {
         if (same.stream().anyMatch(f -> !f.hidden() && f.clinicId().equals(entry.getClinic().getId()))) {
             return ChannelConsentStatus.OPTED_OUT;
         }
-        return same.isEmpty() ? own : ChannelConsentStatus.UNAVAILABLE;
+        return same.isEmpty() && !suppressed ? own : ChannelConsentStatus.UNAVAILABLE;
     }
 
     /** Copies the earlier opt-outs of its contacts to a new entry, hidden where the clinic does not know them. */
@@ -275,10 +292,20 @@ public class ContactOptOuts {
         }
         List<SmsOptOut> same = entries.findSmsOptOuts(digitsOf(phone)).stream()
                 .filter(found -> phone.equals(ContactNormalizer.phone(found.phone()))).toList();
+        Optional<Instant> suppressedAt = suppressions.findSmsCreatedAt(phone);
         boolean known = same.stream().anyMatch(found -> !found.hidden() && found.clinicId().equals(clinicId));
         // With the dates of the opt-out, not of the entry: a START received in between is later than the STOP.
-        same.stream().max(Comparator.comparing(found -> found.lastAt() == null ? found.optedOutAt() : found.lastAt()))
-                .ifPresent(last -> entry.inheritSmsOptOut(last.optedOutAt(), last.lastAt(), last.lastId(), !known));
+        Optional<SmsOptOut> latest = same.stream()
+                .max(Comparator.comparing(found -> found.lastAt() == null ? found.optedOutAt() : found.lastAt()));
+        if (latest.isPresent()) {
+            SmsOptOut last = latest.get();
+            Instant lastAt = last.lastAt() == null ? last.optedOutAt() : last.lastAt();
+            Instant effectiveLastAt = suppressedAt.filter(at -> at.isAfter(lastAt)).orElse(last.lastAt());
+            entry.inheritSmsOptOut(last.optedOutAt(), effectiveLastAt, last.lastId(), !known);
+        } else if (suppressedAt.isPresent()) {
+            Instant at = suppressedAt.get();
+            entry.inheritSmsOptOut(at, at, null, true);
+        }
     }
 
     /**
@@ -398,8 +425,12 @@ public class ContactOptOuts {
         return ids;
     }
 
-    /** All the entries of the phone number, in all the clinics. */
+    /** All the entries of the phone number, in all the clinics, plus a persistent suppression even if none exist. */
     private int optOutSms(InboundOptOut request, List<WaitlistEntry> locked) {
+        if (request.contactKey() != null) {
+            suppressions.record(ContactChannel.SMS, null, request.contactKey(),
+                    request.type().source().name(), request.receivedAt());
+        }
         AuditAction action = request.type() == Type.CARRIER_21610
                 ? AuditAction.WAITLIST_SMS_CARRIER_OPT_OUT_21610 : AuditAction.WAITLIST_SMS_OPTED_OUT;
         List<WaitlistEntry> known = locked.stream().filter(e -> e.getSmsOptedOutAt() != null).toList();
@@ -457,11 +488,20 @@ public class ContactOptOuts {
      * applied and deleted. All the entries or none: a single one that is opted out blocks the number.
      */
     private int optInSms(InboundOptOut request, List<WaitlistEntry> locked) {
-        if (!locked.stream().allMatch(entry -> entry.isSmsOptOutBefore(request.receivedAt(), request.id()))) {
+        boolean afterEntries = locked.stream()
+                .allMatch(entry -> entry.isSmsOptOutBefore(request.receivedAt(), request.id()));
+        boolean afterSuppression = request.contactKey() == null
+                || suppressions.findSmsCreatedAt(request.contactKey())
+                        .map(at -> request.receivedAt().isAfter(at))
+                        .orElse(true);
+        if (!afterEntries || !afterSuppression) {
             // No audit event: nothing changes for the clinics.
             log.warn("OPT_IN_IGNORED id={}: received before the last SMS opt-out of its number, or in the same second",
                     request.id());
             return 0;
+        }
+        if (request.contactKey() != null) {
+            suppressions.deleteSms(request.contactKey());
         }
         int changed = 0;
         for (WaitlistEntry entry : locked) {
@@ -477,8 +517,12 @@ public class ContactOptOuts {
         return changed;
     }
 
-    /** The email in its clinic only. */
+    /** The email in its clinic only, plus a persistent suppression even if no entry matches. */
     private int unsubscribe(InboundOptOut request, List<WaitlistEntry> locked) {
+        if (request.contactKey() != null && request.clinicId() != null) {
+            suppressions.record(ContactChannel.EMAIL, request.clinicId(), request.contactKey(),
+                    request.type().source().name(), request.receivedAt());
+        }
         int changed = 0;
         for (WaitlistEntry entry : locked) {
             if (entry.optOut(ContactChannel.EMAIL, request.receivedAt())) {

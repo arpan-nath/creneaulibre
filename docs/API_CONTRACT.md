@@ -170,6 +170,7 @@ Every protected request validates the JWT's `(userId, clinicId)` pair against th
   - The attestation never replaces the consent given by the patient in the public form: the source `PATIENT_FORM`, its text version and the existing dates are kept, and only a channel without consent gets a date. The audit log records the attestation and its author.
 - `POST /api/clinics/{clinicId}/waitlist/{entryId}/cancel`
   - Transitions a `WAITING` or `NOTIFIED` entry to `CANCELLED` and marks any of its `PENDING` offers as `EXPIRED`.
+  - Always erases the contact details of the entry in the same transaction: `patientName` becomes `""`, `patientEmail` and `patientPhone` become `null` (even after an opt-out, which is kept as an HMAC-SHA256 suppression in `contact_suppressions`), and the unsubscribe link of the entry stops working. The same erased values are returned by the clinic waitlist list.
   - `200 OK` -> `WaitlistEntryDto`
   - `403 FORBIDDEN` on foreign `{clinicId}`; `404 NOT_FOUND` if `{entryId}` does not exist or belongs to another clinic; `409 WAITLIST_ENTRY_INELIGIBLE` if already `CLAIMED` or `CANCELLED`.
 

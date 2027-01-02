@@ -293,6 +293,17 @@ public class WaitlistEntry {
         this.status = WaitlistStatus.NOTIFIED;
     }
 
+    /**
+     * Always erases the contact details of a removed entry (issue #27), even when the entry carried an opt-out:
+     * opt-outs are kept as keyed HMAC-SHA256 hashes in {@code contact_suppressions} (V11). The unsubscribe token is
+     * replaced apart, because it is not updatable.
+     */
+    public void eraseContactDetails() {
+        this.patientName = "";
+        this.patientPhone = null;
+        this.patientEmail = null;
+    }
+
     /** De nouveau éligible aux prochains créneaux ; sans effet sur une inscription close ou déjà en attente. */
     public void requeue() {
         if (status == WaitlistStatus.NOTIFIED) {

@@ -35,6 +35,8 @@ public class DemoClinicCleanupService {
             "DELETE FROM staff_invitations WHERE clinic_id = ?",
             "DELETE FROM audit_logs WHERE clinic_id = ?",
             "DELETE FROM users WHERE clinic_id = ?",
+            // No foreign key: the email suppressions of the clinic go with it. Global SMS suppressions stay until START.
+            "DELETE FROM contact_suppressions WHERE channel = 'EMAIL' AND clinic_id = ?",
             "DELETE FROM clinics WHERE id = ?");
 
     private final ClinicRepository clinics;

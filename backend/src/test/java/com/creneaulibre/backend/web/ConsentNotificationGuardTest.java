@@ -558,8 +558,10 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         }
         assertThat(RECIPIENTS).doesNotContain(phone(1));
 
+        // Issue #27: cancelling an entry always erases its phone (even after an opt-out), so smsStatus is NOT_PROVIDED.
         bodies.add(postAs(b.token(), b.path("/waitlist/" + bBefore + "/cancel"), null)
-                .andExpect(status().isOk()).andExpect(jsonPath("$.smsStatus").value("UNAVAILABLE"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.smsStatus").value("NOT_PROVIDED"))
+                .andExpect(jsonPath("$.patientPhone").isEmpty())
                 .andReturn().getResponse().getContentAsString());
         bodies.add(getAs(b.token(), b.path("/slots/" + slot)).andReturn().getResponse().getContentAsString());
 
@@ -573,12 +575,13 @@ class ConsentNotificationGuardTest extends ApiTestSupport {
         reply(phone(1), "START");
         getAs(a.token(), a.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OK"))
                 .andExpect(jsonPath("$[1].smsStatus").value("OK"));
-        getAs(b.token(), b.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("OK"))
+        // bBefore ($[0]) was cancelled and erased (NOT_PROVIDED); only bAfter ($[1]) becomes OK and can receive SMS.
+        getAs(b.token(), b.path("/waitlist")).andExpect(jsonPath("$[0].smsStatus").value("NOT_PROVIDED"))
                 .andExpect(jsonPath("$[1].smsStatus").value("OK"));
         for (long id : idsIn(b)) {
             gate.send(notification(Channel.SMS, id, phone(1)), Optional::empty);
         }
-        assertThat(RECIPIENTS).containsExactly(phone(1), phone(1));
+        assertThat(RECIPIENTS).containsExactly(phone(1));
     }
 
     @Test

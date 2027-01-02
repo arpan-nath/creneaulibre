@@ -188,6 +188,9 @@ public class WaitlistService {
         pending.forEach(SlotOffer::expire);
         WaitlistStatus previousStatus = entry.getStatus();
         entry.cancel();
+        entry.eraseContactDetails();
+        entries.flush();
+        entries.replaceUnsubscribeToken(entryId, RandomTokens.next());
         // Offre créée avant l'obtention du verrou sur l'entrée : son créneau n'est pas verrouillé, il faut reprendre.
         if (!offers.findEntryIdsWithPendingOffer(List.of(entryId)).isEmpty()) {
             throw new ConcurrencyFailureException("Offre créée pendant l'annulation de l'inscription " + entryId);

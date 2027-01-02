@@ -43,6 +43,7 @@ DB_PASSWORD=${{MySQL.MYSQLPASSWORD}}
 # Generate locally with: openssl rand -hex 32
 JWT_SECRET=<your-64-char-random-hex-secret>
 JWT_EXPIRATION=24h
+CONTACT_HASH_KEY=<your-base64-key-of-at-least-32-bytes>
 
 # Custom domain origins
 CORS_ALLOWED_ORIGINS=https://creneaulibre.ca
@@ -436,4 +437,4 @@ These writes add nothing to the audit log of the clinics: note the ids, the time
 SET @id = NULL, @type = 'STOP', @key = '+1514XXXXXXX', @at = '2027-01-31 15:04:05'; -- date_sent, in UTC
 ```
 
-> **Deleting a clinic by hand**: delete its offers, slots and waitlist entries first, in the order of `DemoClinicCleanupService`. Production is MySQL 9.7.4. `V9` no longer adds a cascading foreign key from `notification_outbox` to `slot_offers`, which made `DELETE FROM clinics` leave offers behind on 9.7.4 (see `docs/decisions.md`).
+> **Deleting a clinic by hand**: delete its offers, slots and waitlist entries first, in the order of `DemoClinicCleanupService`, and delete its `EMAIL` rows from `contact_suppressions` in the same transaction, keeping the global `SMS` suppressions. Production is MySQL 9.7.4. `V9` no longer adds a cascading foreign key from `notification_outbox` to `slot_offers`, which made `DELETE FROM clinics` leave offers behind on 9.7.4 (see `docs/decisions.md`).
