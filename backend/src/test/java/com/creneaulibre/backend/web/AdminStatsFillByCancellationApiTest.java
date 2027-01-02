@@ -1,0 +1,147 @@
+package com.creneaulibre.backend.web;
+
+import static com.creneaulibre.backend.FixedClockConfig.NOW;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
+
+@ExtendWith(OutputCaptureExtension.class)
+@TestPropertySource(properties = {
+        "app.admin.stats-token=" + AdminStatsFillByCancellationApiTest.ADMIN_TOKEN,
+        "app.rate-limit.enabled=false"
+})
+class AdminStatsFillByCancellationApiTest extends ApiTestSupport {
+
+    static final String ADMIN_TOKEN = "0123456789abcdef0123456789abcdef";
+    private static final DateTimeFormatter SQL = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Test
+    void countsFilledAndUnfilledCancellationsByHourAndLeadTime() throws Exception {
+        Session clinic = register("Clinique Rosemont", "owner@rosemont.example");
+        // 2027-01-14 15:00 UTC = 10:00 in Toronto. Lead 5 h, claimed by a waitlist offer.
+        cancelled(clinic, "2027-01-14T15:00:00Z", Duration.ofHours(5), "CLAIMED");
+        // Same hour, lead 3 h, not filled.
+        cancelled(clinic, "2027-01-14T15:30:00Z", Duration.ofHours(3), "EXPIRED");
+        // 2027-01-13 02:30 UTC = 21:30 the day before in Toronto. Lead 30 h, filled.
+        cancelled(clinic, "2027-01-13T02:30:00Z", Duration.ofHours(30), "CLAIMED");
+        // Lead 1 h, still open: not filled.
+        cancelled(clinic, "2027-01-14T16:00:00Z", Duration.ofHours(1), "OPEN");
+        // Cancelled after the start: not counted.
+        cancelled(clinic, "2027-01-14T18:00:00Z", Duration.ofMinutes(-5), "EXPIRED");
+        // Older than 7 days, inside 30 days.
+        cancelled(clinic, "2027-01-01T15:00:00Z", Duration.ofHours(4), "CLAIMED");
+
+        mockMvc.perform(get("/api/admin/stats").header("X-Admin-Token", ADMIN_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fillByCancellation.window").value("7d"))
+                .andExpect(jsonPath("$.fillByCancellation.totalCancelled").value(4))
+                .andExpect(jsonPath("$.fillByCancellation.filled").value(2))
+                .andExpect(jsonPath("$.fillByCancellation.unfilled").value(2))
+                .andExpect(jsonPath("$.fillByCancellation.fillRatePct").value(50.0))
+                .andExpect(jsonPath("$.fillByCancellation.fillRateGe2hPct").value(66.7))
+                .andExpect(jsonPath("$.fillByCancellation.byHour.length()").value(24))
+                .andExpect(jsonPath("$.fillByCancellation.byHour[10].cancelled").value(2))
+                .andExpect(jsonPath("$.fillByCancellation.byHour[10].filled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byHour[21].cancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byHour[11].cancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byHour[3].cancelled").value(0))
+                .andExpect(jsonPath("$.fillByCancellation.byHour[3].fillRatePct").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[0].bucket").value("LT_2H"))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[0].cancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[1].bucket").value("H2_6"))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[1].cancelled").value(2))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[1].filled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[3].bucket").value("GE_24H"))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[3].filled").value(1));
+
+        mockMvc.perform(get("/api/admin/stats").param("window", "30d").header("X-Admin-Token", ADMIN_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fillByCancellation.window").value("30d"))
+                .andExpect(jsonPath("$.fillByCancellation.totalCancelled").value(5))
+                .andExpect(jsonPath("$.fillByCancellation.filled").value(3));
+    }
+
+    @Test
+    void theHourIsThatOfTheTimeZoneOfEachClinic() throws Exception {
+        Session toronto = register("Clinique Toronto", "toronto@example.com");
+        Session vancouver = register("Clinique Vancouver", "vancouver@example.com");
+        jdbc.update("UPDATE clinics SET timezone = 'America/Vancouver' WHERE id = ?", vancouver.clinicId());
+        // 05:30 UTC: 00:30 in Toronto, 22:30 the day before in Vancouver (UTC-7 since November 2026).
+        cancelled(toronto, "2027-01-11T05:30:00Z", Duration.ofHours(5), "EXPIRED");
+        cancelled(vancouver, "2027-01-11T05:30:00Z", Duration.ofHours(5), "CLAIMED");
+
+        mockMvc.perform(get("/api/admin/stats").header("X-Admin-Token", ADMIN_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fillByCancellation.byHour[0].cancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byHour[0].filled").value(0))
+                .andExpect(jsonPath("$.fillByCancellation.byHour[22].cancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byHour[22].filled").value(1));
+    }
+
+    @Test
+    void demoClinicsAreLeftOutAndNoClinicOrPatientIsNamed(CapturedOutput output) throws Exception {
+        Session clinic = register("Clinique Rosemont", "owner@rosemont.example");
+        cancelled(clinic, "2027-01-14T15:00:00Z", Duration.ofHours(5), "CLAIMED");
+        Session other = register("Salon Plateau", "plateau@example.com");
+        cancelled(other, "2027-01-14T15:00:00Z", Duration.ofHours(5), "EXPIRED");
+        long demo = clinic.clinicId();
+        jdbc.update("UPDATE clinics SET is_demo = TRUE WHERE id = ?", demo);
+
+        String body = mockMvc.perform(get("/api/admin/stats").header("X-Admin-Token", ADMIN_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fillByCancellation.totalCancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.filled").value(0))
+                .andReturn().getResponse().getContentAsString();
+
+        String fill = body.substring(body.indexOf("fillByCancellation"));
+        assertThat(fill).doesNotContain("Rosemont", "Plateau", "clinic", "patient", "@");
+        assertThat(output).doesNotContain("Patient", "Rosemont");
+    }
+
+    @Test
+    void anInvalidWindowIsRefused() throws Exception {
+        mockMvc.perform(get("/api/admin/stats").param("window", "14d").header("X-Admin-Token", ADMIN_TOKEN))
+                .andExpect(error(400, "INVALID_PARAMETER"));
+    }
+
+    @Test
+    void withoutAdminCredentialsNothingIsReturned() throws Exception {
+        mockMvc.perform(get("/api/admin/stats"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    private void cancelled(Session clinic, String cancelledAt, Duration lead, String slotStatus) {
+        Instant cancelled = Instant.parse(cancelledAt);
+        Instant starts = cancelled.plus(lead);
+        jdbc.update("""
+                INSERT INTO slots (clinic_id, service_id, practitioner_name, starts_at, ends_at, status)
+                VALUES (?, ?, 'Dre Test', ?, ?, ?)""",
+                clinic.clinicId(), clinic.serviceId(), sql(starts), sql(starts.plus(Duration.ofMinutes(30))), slotStatus);
+        Long slotId = jdbc.queryForObject("SELECT MAX(id) FROM slots WHERE clinic_id = ?", Long.class, clinic.clinicId());
+        jdbc.update("""
+                INSERT INTO audit_logs (clinic_id, action, entity_type, entity_id, created_at)
+                VALUES (?, 'SLOT_CANCELLED', 'SLOT', ?, ?)""",
+                clinic.clinicId(), slotId, sql(cancelled));
+    }
+
+    private static String sql(Instant instant) {
+        return LocalDateTime.ofInstant(instant, ZoneOffset.UTC).format(SQL);
+    }
+}

@@ -8,6 +8,7 @@ import com.creneaulibre.backend.dto.AdminStatsResponse.DemoSessions;
 import com.creneaulibre.backend.dto.AdminStatsResponse.SmsLatency;
 import com.creneaulibre.backend.dto.AdminStatsResponse.Totals;
 import com.creneaulibre.backend.repository.AdminStatsRepository;
+import com.creneaulibre.backend.repository.FillByCancellationRepository;
 import com.creneaulibre.backend.repository.SmsLatencyRepository;
 import com.creneaulibre.backend.repository.AdminStatsRepository.AuditLogs;
 import com.creneaulibre.backend.repository.AdminStatsRepository.ClinicEmail;
@@ -44,14 +45,17 @@ public class AdminStatsService {
 
     private final AdminStatsRepository repository;
     private final SmsLatencyRepository smsLatency;
+    private final FillByCancellationRepository fillByCancellation;
     private final DemoSessionCounter demoSessions;
     private final AdminProperties admin;
     private final Clock clock;
 
     public AdminStatsService(AdminStatsRepository repository, SmsLatencyRepository smsLatency,
-            DemoSessionCounter demoSessions, AdminProperties admin, Clock clock) {
+            FillByCancellationRepository fillByCancellation, DemoSessionCounter demoSessions, AdminProperties admin,
+            Clock clock) {
         this.repository = repository;
         this.smsLatency = smsLatency;
+        this.fillByCancellation = fillByCancellation;
         this.demoSessions = demoSessions;
         this.admin = admin;
         this.clock = clock;
@@ -91,7 +95,9 @@ public class AdminStatsService {
                 demoSessions(LocalDate.ofInstant(now, DemoSessionCounter.ZONE)),
                 real,
                 internal,
-                latency);
+                latency,
+                FillByCancellationCalculator.compute(
+                        window, fillByCancellation.findCancellationsSince(now.minus(Duration.ofDays(latencyDays)))));
     }
 
     /** Clinics owned by an administrator; a listed STAFF member does not make a clinic internal. */
