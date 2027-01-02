@@ -7,6 +7,7 @@ import { renderInLanguage } from "@/test/renderInLanguage";
 import type { SlotOfferDto, WaitlistEntryDto } from "@/types/api";
 import { PrivacyContent } from "../legal/PrivacyContent";
 import { toMessageKey } from "./shared";
+import { DeliveryStatus } from "./DeliveryStatus";
 import { SlotOffers } from "./SlotOffers";
 import { WaitlistPanel } from "./WaitlistPanel";
 
@@ -143,6 +144,48 @@ describe.each([
     expect(removed).toHaveClass("text-stone-600");
     expect(removed).not.toHaveClass("font-semibold");
     expect(screen.getByText("Marie Roy")).toHaveClass("font-semibold");
+    expect(screen.getAllByText(label)).toHaveLength(1);
+  });
+
+  it("labels a removed delivery recipient and keeps other names", async () => {
+    vi.mocked(getSlotDeliveries).mockResolvedValue({
+      summary: { pending: 0, sent: 0, delivered: 1, failed: 0 },
+      items: [
+        {
+          id: 1,
+          channel: "SMS",
+          recipient: { displayName: "", maskedContact: "" },
+          status: "CANCELLED",
+          updatedAt: "2026-12-29T15:00:00Z",
+        },
+        {
+          id: 2,
+          channel: "EMAIL",
+          recipient: {
+            displayName: "Marie Roy",
+            maskedContact: "m•••@exemple.test",
+          },
+          status: "DELIVERED",
+          updatedAt: "2026-12-29T15:00:00Z",
+        },
+      ],
+    });
+    renderInLanguage(
+      lang,
+      <DeliveryStatus slotId={7} version="1" paused onError={toMessageKey} />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: lang === "fr" ? "Voir le détail" : "Show details",
+      }),
+    );
+    const removed = await screen.findByText(label);
+    expect(removed).toBeVisible();
+    expect(removed).toHaveClass("font-normal", "text-stone-600");
+    expect(removed.closest("li")).not.toHaveTextContent("m•••@exemple.test");
+    const named = screen.getByText("Marie Roy");
+    expect(named).toBeVisible();
+    expect(named.parentElement).toHaveClass("font-semibold");
     expect(screen.getAllByText(label)).toHaveLength(1);
   });
 
