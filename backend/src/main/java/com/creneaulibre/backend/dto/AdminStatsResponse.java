@@ -17,7 +17,8 @@ public record AdminStatsResponse(
         DemoSessions demoSessions,
         List<ClinicStats> realClinics,
         List<ClinicStats> internalClinics,
-        SmsLatency smsLatency) {
+        SmsLatency smsLatency,
+        FillByCancellation fillByCancellation) {
 
     /** @param activeDemoClinics demo clinics not deleted yet */
     public record Totals(int realClinics, int internalClinics, long activeDemoClinics) {
@@ -77,5 +78,33 @@ public record AdminStatsResponse(
                     clinic.getSubscriptionStatus() == null ? null : clinic.getSubscriptionStatus().name(),
                     users, services, slots, waitlistEntries, offersSent, offersClaimed, lastActivityAt);
         }
+    }
+
+    /**
+     * Cancelled slots of the non-demo clinics, by the hour of the cancellation in the time zone of the clinic and by
+     * the lead time until the appointment. Aggregates only. A rate is null when its count is 0.
+     * {@code fillRateGe2hPct}: filled slots among those cancelled at least 2 hours ahead. Target: 40%.
+     */
+    public record FillByCancellation(
+            String window,
+            long totalCancelled,
+            long filled,
+            long unfilled,
+            Double fillRatePct,
+            List<FillByHour> byHour,
+            List<FillByLeadTime> byLeadTime,
+            Double fillRateGe2hPct,
+            long eligibleCancelled,
+            Double fillRateGe2hEligiblePct) {
+    }
+
+    /** {@code hour} from 0 to 23, in the time zone of the clinic. All 24 hours are always present. */
+    public record FillByHour(int hour, long cancelled, long filled, Double fillRatePct) {
+    }
+
+    /** {@code bucket}: LT_2H, H2_6, H6_24 or GE_24H. All four are always present, in this order. */
+    /** {@code eligibleCancelled}: slots of this lead time with at least one offer, each slot counted once. */
+    public record FillByLeadTime(String bucket, long cancelled, long filled, Double fillRatePct,
+            long eligibleCancelled) {
     }
 }

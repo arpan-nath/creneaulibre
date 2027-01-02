@@ -10,6 +10,7 @@ import com.creneaulibre.backend.TestData;
 import com.creneaulibre.backend.dto.AdminStatsResponse.DailySessions;
 import com.creneaulibre.backend.dto.AdminStatsResponse.DemoSessions;
 import com.creneaulibre.backend.repository.AdminStatsRepository;
+import com.creneaulibre.backend.repository.FillByCancellationRepository;
 import com.creneaulibre.backend.repository.SmsLatencyRepository;
 import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.security.AdminProperties;
@@ -193,7 +194,7 @@ class DemoSessionDailyTest {
     }
 
     private DemoSessions statsAt(Instant now) {
-        return new AdminStatsService(statsRepository, new SmsLatencyRepository(jdbc), counterAt(now), admin, Clock.fixed(now, ZoneOffset.UTC))
+        return new AdminStatsService(statsRepository, new SmsLatencyRepository(jdbc), new FillByCancellationRepository(jdbc), counterAt(now), admin, Clock.fixed(now, ZoneOffset.UTC))
                 .stats().demoSessions();
     }
 
