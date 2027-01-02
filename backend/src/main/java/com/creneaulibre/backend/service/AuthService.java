@@ -10,6 +10,7 @@ import com.creneaulibre.backend.dto.RegisterRequest;
 import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.ServiceRepository;
 import com.creneaulibre.backend.repository.UserRepository;
+import com.creneaulibre.backend.security.AdminAccounts;
 import com.creneaulibre.backend.security.TokenService;
 import java.time.Clock;
 import java.time.Duration;
@@ -36,10 +37,13 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final TokenService tokens;
     private final Clock clock;
+    private final AdminAccounts adminAccounts;
     private final String unknownUserHash;
 
     public AuthService(ClinicRepository clinics, UserRepository users, ServiceRepository services,
-            DemoClinicSeeder demoClinics, PasswordEncoder passwordEncoder, TokenService tokens, Clock clock) {
+            DemoClinicSeeder demoClinics, PasswordEncoder passwordEncoder, TokenService tokens, Clock clock,
+            AdminAccounts adminAccounts) {
+        this.adminAccounts = adminAccounts;
         this.clinics = clinics;
         this.users = users;
         this.services = services;
@@ -112,7 +116,7 @@ public class AuthService {
 
     /** @throws ApiException 401 if the account was deleted just after the token was checked */
     public MeResponse me(Long userId) {
-        return users.findWithClinicById(userId).map(MeResponse::from).orElseThrow(() -> new ApiException(
+        return users.findWithClinicById(userId).map(user -> MeResponse.from(user, adminAccounts.isAdminAccount(user.getClinic()))).orElseThrow(() -> new ApiException(
                 HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Ce compte n'existe plus."));
     }
 

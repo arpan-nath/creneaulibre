@@ -8,6 +8,7 @@ import com.creneaulibre.backend.dto.PortalResponse;
 import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.repository.WaitlistEntryRepository;
+import com.creneaulibre.backend.security.AdminAccounts;
 import com.creneaulibre.backend.service.ApiException;
 import java.time.Clock;
 import java.time.Instant;
@@ -30,10 +31,11 @@ public class BillingService {
     private final StripeProperties stripe;
     private final StripeClient client;
     private final Clock clock;
+    private final AdminAccounts adminAccounts;
     private final String billingPageUrl;
 
     public BillingService(ClinicRepository clinics, WaitlistEntryRepository entries, SlotOfferRepository offers,
-            StripeProperties stripe, StripeClient client, Clock clock,
+            StripeProperties stripe, StripeClient client, Clock clock, AdminAccounts adminAccounts,
             @Value("${app.public-base-url}") String publicBaseUrl) {
         this.clinics = clinics;
         this.entries = entries;
@@ -41,6 +43,7 @@ public class BillingService {
         this.stripe = stripe;
         this.client = client;
         this.clock = clock;
+        this.adminAccounts = adminAccounts;
         this.billingPageUrl = publicBaseUrl.strip().replaceAll("/+$", "") + "/dashboard/billing";
     }
 
@@ -63,7 +66,8 @@ public class BillingService {
                 clinic.hasStripeCustomer(),
                 entries.countActive(clinicId),
                 offers.countSlotsClaimedBetween(clinicId, start, end),
-                offers.sumPriceCentsOfSlotsClaimedBetween(clinicId, start, end));
+                offers.sumPriceCentsOfSlotsClaimedBetween(clinicId, start, end),
+                adminAccounts.isAdminAccount(clinic));
     }
 
     /**
@@ -71,11 +75,17 @@ public class BillingService {
      * subscription is recorded by {@link StripeWebhookService} once paid.
      *
      * <p>Errors, in order: 400 for an invalid plan (checked by the controller), 403 for a demo clinic, 503 if
-     * Stripe is not completely configured, then 409 if the clinic is already subscribed. The 409 refers to the Portal,
-     * so it only makes sense once Stripe is known to be configured; and it comes before any call to Stripe.
+     * Stripe is not completely configured, then 409 if the clinic is already subscribed. An admin account gets
+     * 409 ADMIN_ACCOUNT right after the check of the demo clinics, whatever the configuration of Stripe.
+     * SUBSCRIPTION_ALREADY_ACTIVE refers to the Portal, so it only makes sense once Stripe is known to be configured;
+     * and every 409 comes before any call to Stripe.
      */
     public CheckoutResponse checkout(Long clinicId, SubscriptionPlan plan) {
         Clinic clinic = findBillable(clinicId);
+        if (adminAccounts.isAdminAccount(clinic)) {
+            throw new ApiException(HttpStatus.CONFLICT, "ADMIN_ACCOUNT",
+                    "Ce compte administrateur est exempté d'abonnement : aucun abonnement n'est nécessaire.");
+        }
         String priceId = stripe.priceIdOf(plan);
         if (!stripe.isComplete() || priceId.isEmpty()) {
             throw notConfigured();

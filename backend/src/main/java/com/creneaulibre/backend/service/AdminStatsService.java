@@ -1,6 +1,7 @@
 package com.creneaulibre.backend.service;
 
 import com.creneaulibre.backend.domain.Clinic;
+import com.creneaulibre.backend.domain.UserRole;
 import com.creneaulibre.backend.dto.AdminStatsResponse;
 import com.creneaulibre.backend.dto.AdminStatsResponse.ClinicStats;
 import com.creneaulibre.backend.dto.AdminStatsResponse.DailySessions;
@@ -107,7 +108,7 @@ public class AdminStatsService {
             return Set.of();
         }
         return repository.findOwnersByEmails(emails).stream()
-                .filter(user -> admin.isAdminEmail(user.email()))
+                .filter(user -> admin.isAdminAccount(UserRole.OWNER, false, user.email()))
                 .map(ClinicEmail::clinicId)
                 .collect(Collectors.toSet());
     }

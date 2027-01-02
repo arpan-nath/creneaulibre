@@ -1,6 +1,7 @@
 package com.creneaulibre.backend.security;
 
 import com.creneaulibre.backend.domain.ContactNormalizer;
+import com.creneaulibre.backend.domain.UserRole;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
@@ -44,6 +45,11 @@ public record AdminProperties(String emails, String statsToken) {
     public boolean isAdminEmail(String email) {
         String normalized = ContactNormalizer.lowerCaseEmail(email);
         return normalized != null && normalizedEmails().contains(normalized);
+    }
+
+    /** The administrator rule: an OWNER of a clinic that is not a demo, whose email is listed in ADMIN_EMAILS. */
+    public boolean isAdminAccount(UserRole role, boolean demo, String email) {
+        return role == UserRole.OWNER && !demo && isAdminEmail(email);
     }
 
     /** Whether a token is configured, but ignored because it would be too easy to guess. */

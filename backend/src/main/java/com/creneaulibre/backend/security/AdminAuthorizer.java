@@ -1,6 +1,5 @@
 package com.creneaulibre.backend.security;
 
-import com.creneaulibre.backend.domain.UserRole;
 import com.creneaulibre.backend.repository.UserRepository;
 import com.creneaulibre.backend.repository.UserRepository.Account;
 import jakarta.servlet.http.HttpServletRequest;
@@ -52,7 +51,7 @@ class AdminAuthorizer {
     }
 
     private boolean isAdmin(Account account) {
-        return account.role() == UserRole.OWNER && !account.demo() && admin.isAdminEmail(account.email());
+        return admin.isAdminAccount(account.role(), account.demo(), account.email());
     }
 
     private static Decision allowIf(boolean isAdmin) {

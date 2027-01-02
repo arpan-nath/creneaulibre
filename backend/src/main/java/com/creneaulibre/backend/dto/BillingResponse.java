@@ -13,5 +13,6 @@ public record BillingResponse(
         boolean hasCustomer,
         long activeWaitlistCount,
         long filledSlotsThisMonth,
-        long savedRevenueCentsThisMonth) {
+        long savedRevenueCentsThisMonth,
+        boolean adminAccount) {
 }
