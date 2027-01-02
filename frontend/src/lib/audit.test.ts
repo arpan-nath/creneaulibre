@@ -332,8 +332,8 @@ describe("labels", () => {
       "Consent recorded when added",
     ],
     WAITLIST_CONSENT_ATTESTED: [
-      "Consentement confirmé par la clinique",
-      "Consent confirmed by the clinic",
+      "Consentement confirmé par l'établissement",
+      "Consent confirmed by the business",
     ],
     WAITLIST_SMS_OPTED_OUT: [
       "Désinscription des SMS (STOP)",
@@ -352,8 +352,8 @@ describe("labels", () => {
       "Unsubscribed from emails",
     ],
     CLINIC_CONTACT_UPDATED: [
-      "Coordonnées de la clinique modifiées",
-      "Clinic contact details updated",
+      "Coordonnées de l'établissement modifiées",
+      "Business contact details updated",
     ],
   };
 
@@ -411,8 +411,8 @@ describe("labels", () => {
     expect(formatAuditEntity(slot, "fr")).toBe("Créneau #12");
     expect(formatAuditEntity({ ...slot, entityId: null }, "en")).toBe("Slot");
     const clinic = { ...slot, entityType: "CLINIC" };
-    expect(formatAuditEntity(clinic, "fr")).toBe("Clinique #12");
-    expect(formatAuditEntity(clinic, "en")).toBe("Clinic #12");
+    expect(formatAuditEntity(clinic, "fr")).toBe("Établissement #12");
+    expect(formatAuditEntity(clinic, "en")).toBe("Business #12");
     expect(formatAuditEntity({ ...slot, entityType: "INVOICE" }, "fr")).toBe(
       "INVOICE #12",
     );

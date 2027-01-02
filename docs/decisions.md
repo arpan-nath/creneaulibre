@@ -17,6 +17,22 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 
 ## Entries
 
+## 2027-01-02 — Backend healthcheck 180 s, and watch paths per service
+
+- Question: on 2027-01-02 the backend deployment `e395233d` (commit `3877d62`, PR #32, frontend only) failed the Railway healthcheck by about 1 second. Spring was ready after 60.2 s of process time; `healthcheckTimeout` was 60 in `backend/railway.json`. A frontend-only commit also redeployed the backend.
+- Measurement: 2027-01-02, Eastern Time. Flyway stayed under 1 s. The slowdown was JVM start, Hibernate and bean initialization. Resources were not saturated.
+
+  | Deploy | Time | Spring | Process |
+  | --- | --- | --- | --- |
+  | `611547ba` | 00:31 | 14.2 s | 15.7 s |
+  | #26 | 09:30 | 18.3 s | 19.5 s |
+  | #29 | 09:51 | 42.3 s | 49.0 s |
+  | #32 (`e395233d`) | 10:18 | 47.9 s | 60.2 s, failed |
+
+- Choice: `healthcheckTimeout` 180 on the backend only. Watch paths `/backend/**` and `/frontend/**`.
+- Why: 180 s covers the measured 60.2 s start with margin. Watch paths are gitignore-style and stay relative to the repository root when Root Directory is set ([build configuration](https://docs.railway.com/builds/build-configuration), [monorepo](https://docs.railway.com/deployments/monorepo)). `/backend/**` and `/frontend/**` include each service's `railway.json`. A PR that touches both folders redeploys both services.
+- Proof: `backend/railway.json`, `frontend/railway.json`, `docs/DEPLOYMENT.md`.
+
 ## 2027-01-01 — Delivery tracking on screen: 30 minutes, started again by each wave
 
 - Question: QA found that the tracking shown to the clinic froze after 2 minutes, whereas the API keeps trying a message again. How long, and how often, should the page read the deliveries of a slot?

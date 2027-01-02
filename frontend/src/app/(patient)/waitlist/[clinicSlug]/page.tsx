@@ -8,7 +8,7 @@ import {
 export const metadata: Metadata = {
   title: "Liste d'attente",
   description:
-    "Inscrivez-vous à la liste d'attente de votre clinique et recevez une alerte dès qu'un rendez-vous se libère.",
+    "Inscrivez-vous à la liste d'attente de votre établissement et recevez une alerte dès qu'un rendez-vous se libère.",
 };
 
 export default function WaitlistPage({

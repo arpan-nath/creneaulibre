@@ -319,8 +319,8 @@ it("ends the session when a refresh gets a 401", async () => {
 });
 
 it.each([
-  ["fr", "Coordonnées de la clinique modifiées", "Clinique", "Type d'élément"],
-  ["en", "Clinic contact details updated", "Clinic", "Item type"],
+  ["fr", "Coordonnées de l'établissement modifiées", "Établissement", "Type d'élément"],
+  ["en", "Business contact details updated", "Business", "Item type"],
 ] as const)("shows and filters the contact updates (%s)", async (lang, action, entity, type) => {
   getLogs.mockResolvedValue(
     pageOf([

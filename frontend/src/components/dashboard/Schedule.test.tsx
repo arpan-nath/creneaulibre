@@ -436,7 +436,7 @@ describe("active offer", () => {
   it("does not poll offers whose first read got a 403", async () => {
     vi.mocked(listSlotOffers).mockRejectedValue(new ApiError(403, "FORBIDDEN", "No"));
     await renderSchedule();
-    expect(await screen.findByText(/pas accès à ces données/)).toBeVisible();
+    expect(await screen.findByText(/pas accès aux données de cet établissement\./)).toBeVisible();
     await advance(OFFER_POLL_MS * 3);
     expect(listSlotOffers).toHaveBeenCalledTimes(1);
   });
@@ -685,7 +685,7 @@ describe("new slot", () => {
     await renderSchedule();
     await click("Ajouter un créneau");
     const picks = within(
-      screen.getByRole("group", { name: "Praticiens de la clinique" }),
+      screen.getByRole("group", { name: "Praticiens de l'établissement" }),
     );
     const roy = picks.getByRole("button", { name: "Dr Roy" });
     await user.click(roy);

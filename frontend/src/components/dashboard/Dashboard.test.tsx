@@ -95,7 +95,7 @@ async function renderDashboard(url: string, lang: Lang = "fr") {
 }
 
 const sidebar = () =>
-  within(screen.getByRole("navigation", { name: "Pages de la clinique" }));
+  within(screen.getByRole("navigation", { name: "Pages de l'établissement" }));
 const title = () => screen.getByRole("heading", { level: 1 }).textContent;
 const QR_FR = { name: "Vos clients s'inscrivent eux-mêmes" };
 

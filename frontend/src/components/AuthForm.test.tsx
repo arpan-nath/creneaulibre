@@ -112,7 +112,7 @@ it("keeps the next page when switching between the tabs", async () => {
   expect(currentUrl()).toBe("/login?next=/admin/stats");
 
   await userEvent.click(tab("Inscription"));
-  await userEvent.type(screen.getByLabelText("Nom de la clinique"), "Test");
+  await userEvent.type(screen.getByLabelText("Nom de votre établissement"), "Test");
   await submit("Créer le compte");
   await waitFor(() => expect(currentUrl()).toBe("/admin/stats"));
   expect(registerClinic).toHaveBeenCalledTimes(1);

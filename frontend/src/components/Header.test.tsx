@@ -25,8 +25,8 @@ const ANONYMOUS: SessionState = { status: "anonymous" };
 const SIGNED_IN = { status: "authenticated" } as SessionState;
 
 const PORTAL = {
-  fr: { login: "Espace clinique", dashboard: "Tableau de bord" },
-  en: { login: "Clinic sign-in", dashboard: "Dashboard" },
+  fr: { login: "Espace professionnel", dashboard: "Tableau de bord" },
+  en: { login: "Business sign-in", dashboard: "Dashboard" },
 } as const;
 
 beforeEach(() => {

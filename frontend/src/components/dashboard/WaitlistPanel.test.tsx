@@ -113,13 +113,13 @@ const TEXTS = {
     ],
     optedOut: ["Courriel : Désinscrit", "SMS : Désinscrit (STOP)"],
     unavailable: ["Courriel indisponible", "SMS indisponible"],
-    stopScope: "S'applique à toutes les cliniques CréneauLibre",
+    stopScope: "S'applique à tous les établissements CréneauLibre",
     confirm: "Confirmer le consentement",
     confirmed: "Consentement confirmé (SMS) : Marie Roy.",
     conflict: /^Ce consentement ne peut pas être confirmé/,
     conflicts: {
       CHANNEL_OPTED_OUT:
-        "Ce patient s'est désinscrit de ce canal : la clinique ne peut pas le réactiver.",
+        "Ce patient s'est désinscrit de ce canal : l'établissement ne peut pas le réactiver.",
       CONTACT_NOT_PROVIDED: "Ce patient n'a pas de coordonnée pour ce canal.",
       WAITLIST_ENTRY_INELIGIBLE: "Cette inscription n'est plus active.",
     },
@@ -157,13 +157,13 @@ const TEXTS = {
     missing: ["Email: Consent missing", "SMS: Consent missing"],
     optedOut: ["Email: Unsubscribed", "SMS: Unsubscribed (STOP)"],
     unavailable: ["Email unavailable", "SMS unavailable"],
-    stopScope: "Applies to all CréneauLibre clinics",
+    stopScope: "Applies to all CréneauLibre businesses",
     confirm: "Confirm consent",
     confirmed: "Consent confirmed (SMS): Marie Roy.",
     conflict: /^This consent cannot be confirmed/,
     conflicts: {
       CHANNEL_OPTED_OUT:
-        "This patient unsubscribed from this channel: the clinic cannot reactivate it.",
+        "This patient unsubscribed from this channel: the business cannot reactivate it.",
       CONTACT_NOT_PROVIDED:
         "This patient has no contact details for this channel.",
       WAITLIST_ENTRY_INELIGIBLE: "This registration is no longer active.",
@@ -436,7 +436,7 @@ describe.each(["fr", "en"] as const)("consent of an entry (%s)", (lang) => {
       }
       // The attributes of the whole entry are read too.
       expect(item.parentElement!.closest("li")!.outerHTML).not.toMatch(
-        /STOP|21610|cliniques|clinics|autre clinique|another clinic/i,
+        /STOP|21610|cliniques|clinics|autre clinique|another clinic|établissements|businesses|autre établissement|another business/i,
       );
     },
   );
@@ -544,7 +544,7 @@ describe.each(["fr", "en"] as const)("consent of an entry (%s)", (lang) => {
     expect(remaining[0].closest("li")).toHaveTextContent(text.missing[0]);
     const entry = error.closest("li")!;
     expect(entry).not.toHaveTextContent(
-      /STOP|21610|désinscrit|unsubscribed|autre clinique|another clinic/i,
+      /STOP|21610|désinscrit|unsubscribed|autre clinique|another clinic|établissements|businesses|autre établissement|another business/i,
     );
     expect(screen.queryByText(text.stopScope)).toBeNull();
   });
