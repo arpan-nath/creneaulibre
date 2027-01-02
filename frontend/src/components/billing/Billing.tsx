@@ -17,7 +17,7 @@ import {
   refreshSession,
   type AuthenticatedState,
 } from "@/lib/session";
-import { useTrialDaysLeft } from "@/lib/subscription";
+import { isAdminAccount, useVisibleTrialDaysLeft } from "@/lib/subscription";
 import { toHttpUrl } from "@/lib/validation";
 import type {
   BillingStatusDto,
@@ -170,6 +170,7 @@ function ClinicBilling({
     load();
   }
 
+  const admin = billing !== null && isAdminAccount(billing);
   const loading = status === "loading";
   const failure =
     billing && loadError === "loadFailed" ? "refreshFailed" : loadError;
@@ -191,8 +192,8 @@ function ClinicBilling({
 
       <div className="space-y-6">
         {!canManage && <p className={noticeBox}>{b.ownerOnly}</p>}
-        {canManage && checkout === "success" && <FormStatus message={b.checkoutSuccess} />}
-        {canManage && checkout === "cancel" && (
+        {!admin && canManage && checkout === "success" && <FormStatus message={b.checkoutSuccess} />}
+        {!admin && canManage && checkout === "cancel" && (
           <p role="status" className={noticeBox}>
             {b.checkoutCancel}
           </p>
@@ -215,7 +216,7 @@ function ClinicBilling({
 
         {billing && (
           <>
-            {canManage && notConfigured && (
+            {!admin && canManage && notConfigured && (
               <p role="status" className={noticeBox}>
                 {b.notConfigured}
               </p>
@@ -236,11 +237,15 @@ function ClinicBilling({
               </h2>
               <KpiCards figures={billing} />
             </section>
-            {canManage && (
+            {!admin && canManage && (
               <Plans
                 billing={billing}
                 pending={stripe.pending}
-                disabled={notConfigured || stripe.pending !== null}
+                disabled={
+                  notConfigured ||
+                  stripe.pending !== null ||
+                  stripe.checkoutBlocked
+                }
                 onChoose={choosePlan}
                 viaPortal={plansUsePortal}
               />
@@ -267,6 +272,8 @@ function useStripeRedirect({
 }) {
   const [pending, setPending] = useState<Destination | null>(null);
   const [error, setError] = useState<MessageKey | null>(null);
+  const [checkoutBlocked, setCheckoutBlocked] = useState(false);
+  const checkoutBlockedRef = useRef(false);
   /** Synchronous lock: two clicks can precede the next render. */
   const requestRef = useRef<AbortController | null>(null);
 
@@ -294,11 +301,12 @@ function useStripeRedirect({
    */
   async function open(destination: Destination, origin: Destination = destination) {
     if (!enabled || requestRef.current) return;
+    if (destination !== "PORTAL" && checkoutBlockedRef.current) return;
     const controller = new AbortController();
     requestRef.current = controller;
     const { signal } = controller;
     setPending(origin);
-    setError(null);
+    setError(checkoutBlockedRef.current ? "errorAdminAccount" : null);
     try {
       const url = toHttpUrl(
         destination === "PORTAL"
@@ -321,13 +329,22 @@ function useStripeRedirect({
         cause.code === "BILLING_NOT_CONFIGURED"
       ) {
         onNotConfigured();
+      } else if (
+        cause instanceof ApiError &&
+        cause.status === 409 &&
+        cause.code === "ADMIN_ACCOUNT" &&
+        destination !== "PORTAL"
+      ) {
+        checkoutBlockedRef.current = true;
+        setCheckoutBlocked(true);
+        setError("errorAdminAccount");
       } else setError(toStripeError(cause, destination));
     }
     requestRef.current = null;
     setPending(null);
   }
 
-  return { pending, error, open };
+  return { pending, error, open, checkoutBlocked };
 }
 
 function toStripeError(error: unknown, destination: Destination): MessageKey {
@@ -343,14 +360,15 @@ function toStripeError(error: unknown, destination: Destination): MessageKey {
   return toMessageKey(error, "errorGeneric");
 }
 
-function useStatusText({ status, trialEndsAt }: BillingStatusDto): {
+function useStatusText(billing: BillingStatusDto): {
   tone: BadgeTone;
   label: string;
   text: string;
 } {
   const { t } = useLanguage();
   const b = t.billing;
-  const daysLeft = useTrialDaysLeft(trialEndsAt);
+  const { status, trialEndsAt } = billing;
+  const daysLeft = useVisibleTrialDaysLeft(trialEndsAt, billing) ?? 0;
 
   switch (status) {
     case "ACTIVE":
@@ -393,6 +411,32 @@ function StatusCard({
   const b = t.billing;
   const { tone, label, text } = useStatusText(billing);
   const { status, trialEndsAt, currentPeriodEnd } = billing;
+
+  if (isAdminAccount(billing)) {
+    return (
+      <section aria-labelledby="billing-status-title" className={card}>
+        <h2
+          id="billing-status-title"
+          className="text-xl font-semibold tracking-tight break-words"
+        >
+          {b.adminAccountTitle}
+        </h2>
+        <p className="mt-3 text-stone-700">{b.adminAccountText}</p>
+        {/* An existing subscription can still be managed in the billing portal. */}
+        {billing.hasCustomer && onManage && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onManage}
+            className={`${secondaryButton} mt-5 w-full sm:w-auto`}
+          >
+            {opening ? b.redirecting : b.manage}
+          </button>
+        )}
+      </section>
+    );
+  }
+
   const rows = [
     { label: b.currentPlan, value: b[PLAN_NAMES[billing.plan]] },
     {

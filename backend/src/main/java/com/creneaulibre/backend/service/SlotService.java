@@ -15,6 +15,7 @@ import com.creneaulibre.backend.repository.ClinicRepository;
 import com.creneaulibre.backend.repository.ServiceRepository;
 import com.creneaulibre.backend.repository.SlotOfferRepository;
 import com.creneaulibre.backend.repository.SlotRepository;
+import com.creneaulibre.backend.security.AdminAccounts;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -41,10 +42,13 @@ public class SlotService {
     private final OfferExpirationService waves;
     private final AuditService audit;
     private final Clock clock;
+    private final AdminAccounts adminAccounts;
 
     public SlotService(ClinicRepository clinics, SlotRepository slots, ServiceRepository services,
             SlotOfferRepository offers, OfferEligibility eligibility, PublicLinks links,
-            OfferCreator creator, OfferExpirationService waves, AuditService audit, Clock clock) {
+            OfferCreator creator, OfferExpirationService waves, AuditService audit, Clock clock,
+            AdminAccounts adminAccounts) {
+        this.adminAccounts = adminAccounts;
         this.clinics = clinics;
         this.slots = slots;
         this.services = services;
@@ -109,7 +113,7 @@ public class SlotService {
 
     /**
      * Frees a booked slot and creates one offer per patient waiting for the same service. Reserved to clinics with a
-     * subscription or a running trial, which is checked first, whatever the slot.
+     * subscription or a running trial, which is checked first, whatever the slot. Admin accounts are exempt.
      *
      * <p>Patients who already received an offer for this slot, whatever the status of that offer, are excluded: same
      * behaviour as {@link #previewCancel}.
@@ -122,7 +126,7 @@ public class SlotService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CancelSlotResponse cancel(Long clinicId, Long slotId) {
         Clinic clinic = clinics.findById(clinicId).orElseThrow(() -> ApiException.notFound("Clinique introuvable."));
-        if (!clinic.isSubscribedAt(clock.instant())) {
+        if (!clinic.isSubscribedAt(clock.instant()) && !adminAccounts.isAdminAccount(clinic)) {
             throw new ApiException(HttpStatus.PAYMENT_REQUIRED, "SUBSCRIPTION_REQUIRED",
                     "Un abonnement actif est requis pour proposer un créneau aux patients en attente.");
         }

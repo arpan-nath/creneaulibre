@@ -1454,6 +1454,7 @@ const offersView = (version = 0) => (
         subscriptionPlan: "SOLO",
         subscriptionStatus: "ACTIVE",
         trialEndsAt: null,
+        adminAccount: false,
         address: null,
         phone: null,
       }}

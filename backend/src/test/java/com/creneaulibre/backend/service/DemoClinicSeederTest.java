@@ -144,6 +144,8 @@ class DemoClinicSeederTest {
     }
 
     private AuthService authService(DemoClinicSeeder demoClinics) {
-        return new AuthService(clinics, users, services, demoClinics, passwordEncoder, tokens, Clock.systemUTC());
+        return new AuthService(clinics, users, services, demoClinics, passwordEncoder, tokens, Clock.systemUTC(),
+                new com.creneaulibre.backend.security.AdminAccounts(
+                        new com.creneaulibre.backend.security.AdminProperties("", ""), users));
     }
 }

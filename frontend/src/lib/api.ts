@@ -6,6 +6,7 @@ import type {
   AuditLogPageResponse,
   AuditLogParams,
   AuthResponse,
+  BillingApiResponse,
   BillingPortalResponse,
   BillingStatusDto,
   CalendarFeedDto,
@@ -26,6 +27,7 @@ import type {
   CreateWaitlistEntryRequest,
   HealthResponse,
   LoginRequest,
+  MeApiResponse,
   MeResponse,
   PaidPlan,
   PublicClinicDto,
@@ -271,11 +273,25 @@ export function loginDemo(signal?: AbortSignal): Promise<AuthResponse> {
   return request("/auth/demo", { method: "POST", signal });
 }
 
+function normalizeAdminAccountFlag(
+  raw: MeApiResponse | BillingApiResponse,
+): boolean {
+  if (typeof raw !== "object" || raw === null) {
+    throw new ApiError(200, null, "Invalid adminAccount in API response");
+  }
+  const flag: unknown = raw.adminAccount;
+  // The frontend can be deployed before the backend sends this field.
+  if (flag === undefined || flag === null) return false;
+  if (typeof flag === "boolean") return flag;
+  throw new ApiError(200, null, "Invalid adminAccount in API response");
+}
+
 export async function getMe(signal?: AbortSignal): Promise<MeResponse> {
-  const me = await request<MeResponse>("/auth/me", {
+  const me = await request<MeApiResponse>("/auth/me", {
     cache: "no-store",
     signal,
   });
+  const adminAccount = normalizeAdminAccountFlag(me);
   // An API older than v1.5 sends no role: its only users are owners. The role
   // only adapts the interface, the API enforces the permissions.
   return {
@@ -283,6 +299,7 @@ export async function getMe(signal?: AbortSignal): Promise<MeResponse> {
     role: me.role === "STAFF" ? "STAFF" : "OWNER",
     address: me.address ?? null,
     phone: me.phone ?? null,
+    adminAccount,
   };
 }
 
@@ -578,11 +595,15 @@ export function channelConsent(
 }
 
 // Billing (session cookie)
-export function getBilling(
+export async function getBilling(
   clinicId: number,
   signal?: AbortSignal,
 ): Promise<BillingStatusDto> {
-  return request(`/clinics/${clinicId}/billing`, { cache: "no-store", signal });
+  const billing = await request<BillingApiResponse>(`/clinics/${clinicId}/billing`, { cache: "no-store", signal });
+  return {
+    ...billing,
+    adminAccount: normalizeAdminAccountFlag(billing),
+  };
 }
 
 export function createCheckoutSession(
