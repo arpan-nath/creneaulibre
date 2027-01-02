@@ -225,6 +225,56 @@ describe.each([
     }
   });
 
+  const retainedEntries: { kind: string; entry: WaitlistEntryDto }[] = [
+    {
+      kind: "cancelled but not erased",
+      entry: { ...NAMED, status: "CANCELLED" },
+    },
+    {
+      kind: "NOT_PROVIDED with contact details",
+      entry: {
+        ...NAMED,
+        status: "WAITING",
+        smsStatus: "NOT_PROVIDED",
+        emailStatus: "NOT_PROVIDED",
+      },
+    },
+  ];
+
+  it.each(retainedEntries)(
+    "shows the notification channel when $kind",
+    ({ entry }) => {
+      renderInLanguage(
+        lang,
+        <WaitlistPanel
+          session={SESSION}
+          services={[
+            { id: 1, clinicId: 1, name: "Nettoyage", durationMinutes: 30 },
+          ]}
+          entries={[entry]}
+          onError={toMessageKey}
+          onSaved={vi.fn()}
+          onRefresh={vi.fn()}
+        />,
+      );
+      if (entry.status === "CANCELLED") {
+        fireEvent.click(document.querySelector("details > summary")!);
+      }
+      const name = screen.getByText(NAMED.patientName);
+      expect(name).toBeVisible();
+      const item = within(name.closest("li")!);
+      expect(item.getByText(NAMED.patientEmail!)).toBeVisible();
+      expect(item.getByText(NAMED.patientPhone!)).toBeVisible();
+      expect(
+        item.getByText(
+          lang === "fr"
+            ? /^Prévenir par : Courriel et SMS$/
+            : "Notify by: Email and text message",
+        ),
+      ).toBeVisible();
+    },
+  );
+
   it("explains on the privacy page that removed details are erased", () => {
     renderInLanguage(lang, <PrivacyContent />);
     const expected =
