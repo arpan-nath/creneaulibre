@@ -95,6 +95,23 @@ class AdminStatsSmsLatencyApiTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.smsLatency.failedPct").value(0.0));
     }
 
+
+    /** MAJ-3: unresolved SMS are counted from the database, over all windows. */
+    @Test
+    void countsUnresolvedDeliveriesFromTheDatabase() throws Exception {
+        Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
+        insertOutbox(clinic.clinicId(), 301L, "SMS", "ACCEPTED",
+                "2026-11-01 12:00:00", "2026-11-01 12:00:01.000000", null);
+        jdbc.update("UPDATE notification_outbox SET delivery_unresolved_at = '2026-11-01 13:00:00' WHERE offer_id = 301");
+
+        mockMvc.perform(get("/api/admin/stats").header("X-Admin-Token", ADMIN_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.smsLatency.unresolvedCount").value(1));
+        mockMvc.perform(get("/api/admin/stats").param("window", "30d").header("X-Admin-Token", ADMIN_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.smsLatency.unresolvedCount").value(1));
+    }
+
     private void insertOutbox(long clinicId, long offerId, String channel, String deliveryStatus,
             String createdAt, String acceptedAt, String deliveredAt) {
         jdbc.update("""

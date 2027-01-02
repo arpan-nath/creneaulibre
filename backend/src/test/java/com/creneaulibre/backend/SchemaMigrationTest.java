@@ -269,6 +269,7 @@ class SchemaMigrationTest {
         assertThat(indexColumnsOf("notification_outbox"))
                 .containsEntry("idx_outbox_due", List.of("status", "next_attempt_at", "claimed_until"))
                 .containsEntry("idx_outbox_sms_latency", List.of("channel", "delivery_status", "delivered_at"))
+                .containsEntry("idx_outbox_sms_created", List.of("channel", "created_at"))
                 .containsValue(List.of("offer_id", "channel"))
                 .containsValue(List.of("provider_message_id"));
     }

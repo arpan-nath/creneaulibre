@@ -340,6 +340,7 @@ class TwilioStatusWebhookApiTest extends ApiTestSupport {
         callback(Map.of("MessageSid", SID, "MessageStatus", "failed", "ErrorCode", "21610"))
                 .andExpect(status().isOk());
         assertThat(java.time.Duration.ofNanos(System.nanoTime() - start)).isLessThan(java.time.Duration.ofSeconds(10));
+        assertThat(jdbc.queryForList("SELECT type FROM inbound_opt_outs", String.class)).containsExactly("CARRIER_21610");
     }
 
     private ResultActions callback(Map<String, String> params) throws Exception {

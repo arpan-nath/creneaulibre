@@ -48,12 +48,17 @@ class DeliveryReconciliationApiTest extends ApiTestSupport {
     private static final List<String> requests = new CopyOnWriteArrayList<>();
     private static volatile int twilioStatus = 200;
     private static volatile String twilioBody = "{}";
+    private static volatile Runnable duringFetch;
 
     @DynamicPropertySource
     static void twilioProperties(DynamicPropertyRegistry registry) throws Exception {
         twilio = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         twilio.createContext("/", exchange -> {
             requests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath());
+            Runnable side = duringFetch;
+            if (side != null) {
+                side.run();
+            }
             byte[] body = twilioBody.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(twilioStatus, body.length);
             exchange.getResponseBody().write(body);
@@ -95,6 +100,9 @@ class DeliveryReconciliationApiTest extends ApiTestSupport {
     private OpsAlertService alerts;
 
     @MockitoSpyBean
+    private com.creneaulibre.backend.consent.InboundOptOuts optOuts;
+
+    @MockitoSpyBean
     private NotificationSender notificationSender;
 
     private long outboxId;
@@ -105,6 +113,7 @@ class DeliveryReconciliationApiTest extends ApiTestSupport {
         reset(alerts, notificationSender);
         requests.clear();
         twilioStatus = 200;
+        duringFetch = null;
         Session clinic = register("Clinique Rosemont", "admin@rosemont.ca");
         postAs(clinic.token(), clinic.path("/waitlist"), """
                 {"serviceId": %d, "patientName": "Alice Martin", "patientPhone": "+15145550199",
@@ -258,12 +267,14 @@ class DeliveryReconciliationApiTest extends ApiTestSupport {
     /** m-9: a status already written by a callback is not applied again, and does not alert again. */
     @Test
     void aStatusAlreadyAppliedByACallbackIsNotAppliedAgain() {
-        jdbc.update("UPDATE notification_outbox SET delivery_status = 'UNDELIVERED', delivery_error_code = '30003' WHERE id = ?",
+        duringFetch = () -> jdbc.update(
+                "UPDATE notification_outbox SET delivery_status = 'UNDELIVERED', delivery_error_code = '30003' WHERE id = ?",
                 outboxId);
         twilioBody = "{\"status\": \"undelivered\", \"error_code\": 30003}";
 
         reconciliation.reconcileDue();
 
+        assertThat(requests).hasSize(1);
         assertThat(deliveryStatus()).isEqualTo("UNDELIVERED");
         verify(alerts, org.mockito.Mockito.never()).recordFailure(Channel.SMS, "TWILIO_30003");
     }
@@ -271,9 +282,11 @@ class DeliveryReconciliationApiTest extends ApiTestSupport {
     /** m-9: the reconciliation does not downgrade a delivered row, even when Twilio answers an earlier status. */
     @Test
     void reconciliationDoesNotDowngradeADeliveredRow() {
-        jdbc.update("UPDATE notification_outbox SET delivery_status = 'DELIVERED' WHERE id = ?", outboxId);
+        duringFetch = () -> jdbc.update(
+                "UPDATE notification_outbox SET delivery_status = 'DELIVERED' WHERE id = ?", outboxId);
         twilioBody = "{\"status\": \"sent\"}";
         reconciliation.reconcileDue();
+        assertThat(requests).hasSize(1);
         assertThat(deliveryStatus()).isEqualTo("DELIVERED");
     }
 
@@ -298,6 +311,13 @@ class DeliveryReconciliationApiTest extends ApiTestSupport {
     /** m-2: a 429 stops the batch. */
     @Test
     void a429StopsTheBatch(CapturedOutput output) {
+        jdbc.update("""
+                INSERT INTO notification_outbox
+                    (offer_id, clinic_id, channel, status, attempt_count, next_attempt_at,
+                     provider_message_id, delivery_status, provider_accepted_at, created_at, updated_at)
+                SELECT offer_id + 100000, clinic_id, 'SMS', 'SENT', 1, next_attempt_at,
+                       'SM3333333333333333333333333333abcd', 'ACCEPTED', provider_accepted_at, created_at, updated_at
+                FROM notification_outbox WHERE id = ?""", outboxId);
         twilioStatus = 429;
         twilioBody = "{\"message\": \"slow down +15145550199\"}";
         reconciliation.reconcileDue();
@@ -348,6 +368,31 @@ class DeliveryReconciliationApiTest extends ApiTestSupport {
         twilioBody = "{\"status\": \"delivered\"}";
         reconciliation.reconcileDue();
         assertThat(deliveryStatus()).isEqualTo("DELIVERED");
+    }
+
+
+    /** MAJ-1: a 21610 read by the reconciliation is not committed if the carrier opt-out cannot be recorded. */
+    @Test
+    void a21610WhoseOptOutCannotBeRecordedLeavesTheRowOpenForTheNextPass() {
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("inbox unavailable"))
+                .when(optOuts).recordSms(any(), any(), any(), any());
+        twilioBody = "{\"status\": \"undelivered\", \"error_code\": 21610}";
+
+        reconciliation.reconcileDue();
+
+        assertThat(deliveryStatus()).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForList("SELECT type FROM inbound_opt_outs", String.class)).isEmpty();
+        verify(alerts).recordFailure(Channel.SMS, "CARRIER_OPT_OUT_NOT_RECORDED");
+    }
+
+    /** m-5 on the reconciliation path: a 21610 is recorded as an opt-out, without the delivery failure alert. */
+    @Test
+    void a21610ReadByTheReconciliationIsAnOptOutNotADeliveryFailure() {
+        twilioBody = "{\"status\": \"failed\", \"error_code\": 21610}";
+        reconciliation.reconcileDue();
+        assertThat(deliveryStatus()).isEqualTo("FAILED");
+        assertThat(jdbc.queryForList("SELECT type FROM inbound_opt_outs", String.class)).containsExactly("CARRIER_21610");
+        verify(alerts, org.mockito.Mockito.never()).recordFailure(Channel.SMS, "TWILIO_21610");
     }
 
     private long unresolvedInDatabase() {
