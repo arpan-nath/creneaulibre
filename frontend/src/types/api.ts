@@ -58,6 +58,14 @@ export interface MeResponse {
   adminAccount: boolean;
 }
 
+/** As received: an older backend may omit adminAccount or send null. */
+export type RawAdminAccountResponse<T extends { adminAccount: boolean }> = Omit<
+  T,
+  "adminAccount"
+> & { adminAccount?: boolean | null };
+
+export type MeApiResponse = RawAdminAccountResponse<MeResponse>;
+
 // 3. Services
 export interface ServiceDto {
   id: number;
@@ -310,6 +318,8 @@ export interface BillingStatusDto {
   /** The clinic is exempt from trial and subscription. Same for OWNER and STAFF. */
   adminAccount: boolean;
 }
+
+export type BillingApiResponse = RawAdminAccountResponse<BillingStatusDto>;
 
 export interface CheckoutSessionRequest {
   plan: PaidPlan;

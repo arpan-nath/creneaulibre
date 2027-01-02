@@ -7,10 +7,13 @@ import { signIn, signOut } from "@/lib/session";
 import { isAdminAccount, useVisibleTrialDaysLeft } from "@/lib/subscription";
 import { visit } from "@/test/navigation";
 import type {
+  BillingApiResponse,
   BillingStatusDto,
+  MeApiResponse,
   MeResponse,
   SubscriptionStatus,
 } from "@/types/api";
+import { Dashboard } from "../dashboard/Dashboard";
 import { RoiBanner } from "../dashboard/KpiCards";
 import { SubscriptionAlert } from "../dashboard/SubscriptionAlert";
 import { Billing } from "./Billing";
@@ -21,6 +24,29 @@ vi.mock("next/link", () => import("@/test/navigation"));
 const DAY = 24 * 60 * 60 * 1000;
 let me: MeResponse;
 let billing: BillingStatusDto;
+type Legacy = "current" | "missing" | "null";
+let legacyMe: Legacy = "current";
+let legacyBilling: Legacy = "current";
+
+function legacyMeBody(): MeApiResponse {
+  if (legacyMe === "null") return { ...me, adminAccount: null };
+  if (legacyMe === "missing") {
+    const { adminAccount, ...rest } = me;
+    void adminAccount;
+    return rest;
+  }
+  return me;
+}
+
+function legacyBillingBody(): BillingApiResponse {
+  if (legacyBilling === "null") return { ...billing, adminAccount: null };
+  if (legacyBilling === "missing") {
+    const { adminAccount, ...rest } = billing;
+    void adminAccount;
+    return rest;
+  }
+  return billing;
+}
 let checkoutAnswer: { status: number; body: unknown };
 let checkoutCalls: unknown[];
 
@@ -66,15 +92,17 @@ function json(body: unknown, status = 200): Response {
 
 beforeEach(() => {
   account(false);
+  legacyMe = "current";
+  legacyBilling = "current";
   checkoutAnswer = { status: 500, body: { code: "ERROR", message: "Failure" } };
   checkoutCalls = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(String(input)).pathname;
-      if (path.endsWith("/auth/me")) return json(me);
+      if (path.endsWith("/auth/me")) return json(legacyMeBody());
       if (path.endsWith("/auth/logout")) return new Response(null, { status: 204 });
-      if (path === "/api/clinics/1/billing") return json(billing);
+      if (path === "/api/clinics/1/billing") return json(legacyBillingBody());
       if (path === "/api/clinics/1/billing/checkout") {
         checkoutCalls.push(JSON.parse(String(init?.body)));
         return json(checkoutAnswer.body, checkoutAnswer.status);
@@ -378,7 +406,7 @@ describe.each([
     ["", ""],
     [0, 0],
     [1, 1],
-    ["null", null],
+    ["yes", "yes"],
     ["object", {}],
     ["array", []],
   ] as const)("rejects non-boolean adminAccount %s", async (_label, value) => {
@@ -392,10 +420,65 @@ describe.each([
     });
   });
 
-  it("rejects a missing adminAccount", async () => {
+  it("normalizes a missing adminAccount to false", async () => {
     const body: Record<string, unknown> = { ...fixture() };
     delete body.adminAccount;
     vi.stubGlobal("fetch", vi.fn(async () => json(body)));
-    await expect(read()).rejects.toThrow("Invalid adminAccount in API response");
+    await expect(read()).resolves.toMatchObject({ adminAccount: false });
   });
+
+  it("normalizes a null adminAccount to false", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => json({ ...fixture(), adminAccount: null })),
+    );
+    await expect(read()).resolves.toMatchObject({ adminAccount: false });
+  });
+});
+
+describe.each(["fr", "en"] as const)("older backend (%s)", (lang) => {
+  const t = dictionaries[lang];
+  const b = t.billing;
+
+  it.each(["missing", "null"] as const)(
+    "shows the normal dashboard alerts when /me has adminAccount %s",
+    async (legacy) => {
+      legacyMe = legacy;
+      account(false, "TRIALING", -5);
+      visit("/dashboard");
+      await signIn();
+      show(lang, <Dashboard />);
+      expect(
+        await screen.findByText(t.dashboard.subscriptionTrialOver),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("link", { name: t.dashboard.subscriptionLink }),
+      ).toHaveAttribute("href", "/dashboard/billing");
+      expect(
+        (await screen.findAllByText("Clinique Fictive")).length,
+      ).toBeGreaterThan(0);
+    },
+  );
+
+  it.each(["missing", "null"] as const)(
+    "shows the normal billing page and plans when billing has adminAccount %s",
+    async (legacy) => {
+      legacyBilling = legacy;
+      account(false, "TRIALING", 5);
+      await showBilling(lang);
+      const status = screen.getByRole("region", { name: b.statusTitle });
+      expect(within(status).getByText(expected[lang].days)).toBeVisible();
+      expect(screen.getByRole("heading", { name: b.plansTitle })).toBeVisible();
+      expect(screen.queryByText(expected[lang].title)).toBeNull();
+      const solo = screen.getByRole("button", {
+        name: b.subscribe + ", " + b.planSolo,
+      });
+      expect(solo).toBeEnabled();
+      expect(
+        screen.getByRole("button", { name: b.subscribe + ", " + b.planClinic }),
+      ).toBeEnabled();
+      fireEvent.click(solo);
+      await waitFor(() => expect(checkoutCalls).toEqual([{ plan: "SOLO" }]));
+    },
+  );
 });
