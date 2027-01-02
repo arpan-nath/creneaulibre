@@ -176,7 +176,7 @@ it("reads the admin statistics with the session cookie alone", async () => {
   const fetchMock = stubFetch({});
   await getAdminStats();
   expect(fetchMock).toHaveBeenCalledWith(
-    expect.stringMatching(/^https?:\/\/[^/]+\/api\/admin\/stats$/),
+    expect.stringMatching(/^https?:\/\/[^/]+\/api\/admin\/stats\?window=7d$/),
     expect.objectContaining({ method: "GET", credentials: "include" }),
   );
   // A credential for servers only. Headers ignores the case of the names.
