@@ -82,6 +82,7 @@ const PRIVACY: ExpectedPolicy[] = [
           "suivre l'envoi et la livraison des messages ;",
           "calculer des statistiques sur l'utilisation du service.",
           "Les renseignements des comptes permettent aux cliniques et à leur équipe d'utiliser ces fonctions.",
+          "Nous ne vendons aucun renseignement personnel et nous n'en transmettons aucun à des tiers à des fins de prospection ou de marketing.",
           "Certains de ces renseignements sont transmis aux fournisseurs de services énumérés ci-dessous afin de faire fonctionner le service."
         ]
       ],
@@ -186,6 +187,7 @@ const PRIVACY: ExpectedPolicy[] = [
           "track the sending and delivery of messages;",
           "calculate statistics on the use of the service.",
           "Account information lets clinics and their teams use these features.",
+          "We do not sell any personal information, and we do not share it with third parties for prospecting or marketing.",
           "Some of this information is transmitted to the service providers listed below in order to operate the service."
         ]
       ],
@@ -604,3 +606,33 @@ it.each([
   ).filter((text) => /Amsterdam|Pays-Bas|Netherlands/.test(text));
   expect(hostingParagraphs).toEqual([c.hosting + " " + c.cloudflare]);
 });
+
+it.each([
+  {
+    "lang": "fr",
+    "title": "Utilisation des renseignements",
+    "previous": "Les renseignements des comptes permettent aux cliniques et à leur équipe d'utiliser ces fonctions.",
+    "text": "Nous ne vendons aucun renseignement personnel et nous n'en transmettons aucun à des tiers à des fins de prospection ou de marketing."
+  },
+  {
+    "lang": "en",
+    "title": "How we use it",
+    "previous": "Account information lets clinics and their teams use these features.",
+    "text": "We do not sell any personal information, and we do not share it with third parties for prospecting or marketing."
+  }
+])(
+  "keeps the commitment not to sell personal information ($lang)",
+  (c) => {
+    const lang = c.lang as Lang;
+    const blocks = privacy[lang].sections.find((s) => s.title === c.title)?.blocks;
+    expect(blocks).toContain(c.text);
+    renderInLanguage(lang, <PrivacyContent />);
+    const paragraphs = Array.from(
+      section(c.title).querySelectorAll("p"),
+      (p) => p.textContent,
+    );
+    const index = paragraphs.indexOf(c.previous);
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(paragraphs[index + 1]).toBe(c.text);
+  },
+);
