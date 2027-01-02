@@ -61,7 +61,7 @@ it("is not indexed", () => {
 
 it("is described as being about one clinic", () => {
   expect(metadata.description).toBe(
-    "Ne plus recevoir de courriels de votre clinique au sujet des places libérées.",
+    "Ne plus recevoir de courriels de votre établissement au sujet des places libérées.",
   );
 });
 
@@ -84,7 +84,7 @@ describe.each(["fr", "en"] as const)("unsubscribe page (%s)", (lang) => {
     expect(getUnsubscribe).toHaveBeenCalledWith(TOKEN, expect.any(AbortSignal));
     expect(unsubscribeEmail).not.toHaveBeenCalled();
     // Nothing leads to the clinic space.
-    expect(screen.queryByRole("link", { name: /clini/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /clini|établissement|business|Espace professionnel/i })).toBeNull();
 
     await click(text.submit);
     expect(screen.getByRole("button", { name: text.submitting })).toBeDisabled();

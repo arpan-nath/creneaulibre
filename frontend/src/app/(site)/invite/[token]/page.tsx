@@ -8,7 +8,7 @@ import {
 export const metadata: Metadata = {
   title: "Rejoindre une équipe",
   description:
-    "Créez votre compte pour rejoindre l'équipe de votre clinique sur CréneauLibre.",
+    "Créez votre compte pour rejoindre l'équipe de votre établissement sur CréneauLibre.",
   // Personal link: it must not be indexed.
   robots: { index: false, follow: false },
 };

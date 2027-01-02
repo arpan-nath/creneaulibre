@@ -4,7 +4,7 @@ import { CalendarSync } from "@/components/calendar/CalendarSync";
 export const metadata: Metadata = {
   title: "Calendrier",
   description:
-    "Abonnez-vous au calendrier de votre clinique ou importez un fichier .ics.",
+    "Abonnez-vous au calendrier de votre établissement ou importez un fichier .ics.",
   robots: { index: false, follow: false },
 };
 
