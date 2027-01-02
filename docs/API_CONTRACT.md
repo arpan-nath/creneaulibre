@@ -364,7 +364,7 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
   - `unresolvedCount`: SMS rows that the reconciliation gave up, without a final status. Counted from the database, over all windows.
   - All percentile and percentage fields are `null` when no SMS has a final status. Aggregates only; never per patient.
 - `fillByCancellation` (same optional query param `?window=7d|30d`, default `7d`; any other value -> `400 INVALID_PARAMETER`):
-  - `{ "window": "7d", "totalCancelled": 4, "filled": 2, "unfilled": 2, "fillRatePct": 50.0, "byHour": [ { "hour": 0, "cancelled": 0, "filled": 0, "fillRatePct": null } ], "byLeadTime": [ { "bucket": "LT_2H", "cancelled": 1, "filled": 0, "fillRatePct": 0.0 } ], "fillRateGe2hPct": 66.7 }`
+  - `{ "window": "7d", "totalCancelled": 4, "filled": 2, "unfilled": 2, "fillRatePct": 50.0, "byHour": [ { "hour": 0, "cancelled": 0, "filled": 0, "fillRatePct": null } ], "byLeadTime": [ { "bucket": "LT_2H", "cancelled": 1, "filled": 0, "fillRatePct": 0.0, "eligibleCancelled": 1 } ], "fillRateGe2hPct": 66.7, "eligibleCancelled": 2, "fillRateGe2hEligiblePct": 100.0 }`
   - A cancellation is a `SLOT_CANCELLED` audit entry. The window is the rolling 7 or 30 days before the request, on the time of the cancellation. Demo clinics are left out.
   - **Filled**: the cancelled slot is now `CLAIMED`, that is, a waitlist offer for it was claimed. Otherwise it is unfilled (`OPEN`, or `EXPIRED` at the start of the appointment).
   - A slot cancelled at or after the start of its appointment is not counted.
@@ -372,6 +372,8 @@ The optional address and phone are shown to the patients (sections 6 and 8) and 
   - `byLeadTime`: always the 4 buckets, in this order: `LT_2H` (less than 2 h), `H2_6` (2 h included, less than 6 h), `H6_24` (6 h included, less than 24 h), `GE_24H` (24 h or more). The lead time is the time from the cancellation to the start of the appointment.
   - Every `fillRatePct` is filled / cancelled * 100, rounded to one decimal, and `null` when `cancelled` is 0.
   - `fillRateGe2hPct`: the same rate over the cancellations at least 2 hours ahead (`H2_6`, `H6_24`, `GE_24H`). Target: 40%.
+  - `eligibleCancelled` (top level): cancellations made at least 2 hours ahead whose slot has at least one offer in `slot_offers`, whatever the status of the offer. `fillRateGe2hEligiblePct`: filled slots among these eligible slots divided by `eligibleCancelled`, `null` when it is 0.
+  - Each bucket of `byLeadTime`, including `LT_2H`, has `eligibleCancelled`: the slots of that bucket with at least one offer. A slot counts once, even when several offers were created for it.
   - Aggregates over all the non-demo clinics; never a clinic name, a clinic id or patient data.
 - **No personal data**: the response never contains the name, email, phone or offer token of a patient, nor the email of a user.
 

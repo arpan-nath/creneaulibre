@@ -30,7 +30,8 @@ public class FillByCancellationRepository {
     public List<Cancellation> findCancellationsSince(Instant since) {
         return jdbc.query("""
                 SELECT a.created_at AS cancelled_at, s.starts_at, c.timezone,
-                       CASE WHEN s.status = 'CLAIMED' THEN 1 ELSE 0 END AS filled
+                       CASE WHEN s.status = 'CLAIMED' THEN 1 ELSE 0 END AS filled,
+                       CASE WHEN EXISTS (SELECT 1 FROM slot_offers o WHERE o.slot_id = s.id) THEN 1 ELSE 0 END AS has_offer
                 FROM audit_logs a
                 JOIN slots s ON s.id = a.entity_id AND s.clinic_id = a.clinic_id
                 JOIN clinics c ON c.id = a.clinic_id
@@ -41,7 +42,8 @@ public class FillByCancellationRepository {
                         instant(rs.getTimestamp("cancelled_at", utc())),
                         instant(rs.getTimestamp("starts_at", utc())),
                         rs.getInt("filled") == 1,
-                        rs.getString("timezone")),
+                        rs.getString("timezone"),
+                        rs.getInt("has_offer") == 1),
                 Timestamp.from(since));
     }
 

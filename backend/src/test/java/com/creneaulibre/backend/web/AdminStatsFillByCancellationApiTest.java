@@ -127,7 +127,95 @@ class AdminStatsFillByCancellationApiTest extends ApiTestSupport {
                 .andExpect(status().isUnauthorized());
     }
 
-    private void cancelled(Session clinic, String cancelledAt, Duration lead, String slotStatus) {
+    @Test
+    void withoutAnyOfferTheEligibleRateIsNull() throws Exception {
+        Session clinic = register("Clinique Rosemont", "owner@rosemont.example");
+        cancelled(clinic, "2027-01-14T15:00:00Z", Duration.ofHours(5), "EXPIRED");
+
+        stats()
+                .andExpect(jsonPath("$.fillByCancellation.totalCancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.eligibleCancelled").value(0))
+                .andExpect(jsonPath("$.fillByCancellation.fillRateGe2hPct").value(0.0))
+                .andExpect(jsonPath("$.fillByCancellation.fillRateGe2hEligiblePct").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[1].eligibleCancelled").value(0));
+    }
+
+    @Test
+    void aSlotWithOneOfferIsEligible() throws Exception {
+        Session clinic = register("Clinique Rosemont", "owner@rosemont.example");
+        long slot = cancelled(clinic, "2027-01-14T15:00:00Z", Duration.ofHours(2), "CLAIMED");
+        offer(clinic, slot, "CLAIMED");
+
+        stats()
+                .andExpect(jsonPath("$.fillByCancellation.eligibleCancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.fillRateGe2hEligiblePct").value(100.0))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[1].eligibleCancelled").value(1));
+    }
+
+    @Test
+    void aSlotWithSeveralOffersCountsOnce() throws Exception {
+        Session clinic = register("Clinique Rosemont", "owner@rosemont.example");
+        long slot = cancelled(clinic, "2027-01-14T15:00:00Z", Duration.ofHours(8), "CLAIMED");
+        offer(clinic, slot, "EXPIRED");
+        offer(clinic, slot, "CLAIMED");
+        offer(clinic, slot, "SUPERSEDED");
+
+        stats()
+                .andExpect(jsonPath("$.fillByCancellation.totalCancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.eligibleCancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.fillRateGe2hEligiblePct").value(100.0))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[2].cancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[2].eligibleCancelled").value(1));
+    }
+
+    @Test
+    void anOfferOnASlotCancelledLessThanTwoHoursAheadIsNotInTheEligibleTarget() throws Exception {
+        Session clinic = register("Clinique Rosemont", "owner@rosemont.example");
+        long late = cancelled(clinic, "2027-01-14T15:00:00Z", Duration.ofHours(2).minusSeconds(1), "CLAIMED");
+        offer(clinic, late, "CLAIMED");
+
+        stats()
+                .andExpect(jsonPath("$.fillByCancellation.eligibleCancelled").value(0))
+                .andExpect(jsonPath("$.fillByCancellation.fillRateGe2hEligiblePct").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[0].eligibleCancelled").value(1));
+
+        long unfilled = cancelled(clinic, "2027-01-14T16:00:00Z", Duration.ofHours(30), "EXPIRED");
+        offer(clinic, unfilled, "EXPIRED");
+        long filled = cancelled(clinic, "2027-01-14T16:00:00Z", Duration.ofHours(3), "CLAIMED");
+        offer(clinic, filled, "CLAIMED");
+        cancelled(clinic, "2027-01-14T17:00:00Z", Duration.ofHours(3), "EXPIRED");
+        cancelled(clinic, "2027-01-14T18:00:00Z", Duration.ofHours(7), "EXPIRED");
+
+        stats()
+                .andExpect(jsonPath("$.fillByCancellation.totalCancelled").value(5))
+                .andExpect(jsonPath("$.fillByCancellation.eligibleCancelled").value(2))
+                .andExpect(jsonPath("$.fillByCancellation.fillRateGe2hPct").value(25.0))
+                .andExpect(jsonPath("$.fillByCancellation.fillRateGe2hEligiblePct").value(50.0))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[0].eligibleCancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[1].eligibleCancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[2].eligibleCancelled").value(0))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[3].eligibleCancelled").value(1));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions stats() throws Exception {
+        return mockMvc.perform(get("/api/admin/stats").header("X-Admin-Token", ADMIN_TOKEN))
+                .andExpect(status().isOk());
+    }
+
+    private void offer(Session clinic, long slotId, String offerStatus) {
+        String token = java.util.UUID.randomUUID().toString().replace("-", "")
+                + java.util.UUID.randomUUID().toString().replace("-", "");
+        jdbc.update("""
+                INSERT INTO waitlist_entries (clinic_id, service_id, patient_name, unsubscribe_token)
+                VALUES (?, ?, 'Patient Fictif', ?)""", clinic.clinicId(), clinic.serviceId(), token);
+        Long entry = jdbc.queryForObject("SELECT id FROM waitlist_entries WHERE unsubscribe_token = ?", Long.class, token);
+        jdbc.update("""
+                INSERT INTO slot_offers (slot_id, waitlist_entry_id, token, status, expires_at, sent_at)
+                VALUES (?, ?, ?, ?, '2027-01-14 18:30:00', '2027-01-14 15:00:00')""",
+                slotId, entry, token, offerStatus);
+    }
+
+    private long cancelled(Session clinic, String cancelledAt, Duration lead, String slotStatus) {
         Instant cancelled = Instant.parse(cancelledAt);
         Instant starts = cancelled.plus(lead);
         jdbc.update("""
@@ -139,6 +227,7 @@ class AdminStatsFillByCancellationApiTest extends ApiTestSupport {
                 INSERT INTO audit_logs (clinic_id, action, entity_type, entity_id, created_at)
                 VALUES (?, 'SLOT_CANCELLED', 'SLOT', ?, ?)""",
                 clinic.clinicId(), slotId, sql(cancelled));
+        return slotId;
     }
 
     private static String sql(Instant instant) {

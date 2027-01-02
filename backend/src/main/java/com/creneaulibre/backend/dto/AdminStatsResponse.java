@@ -93,7 +93,9 @@ public record AdminStatsResponse(
             Double fillRatePct,
             List<FillByHour> byHour,
             List<FillByLeadTime> byLeadTime,
-            Double fillRateGe2hPct) {
+            Double fillRateGe2hPct,
+            long eligibleCancelled,
+            Double fillRateGe2hEligiblePct) {
     }
 
     /** {@code hour} from 0 to 23, in the time zone of the clinic. All 24 hours are always present. */
@@ -101,6 +103,8 @@ public record AdminStatsResponse(
     }
 
     /** {@code bucket}: LT_2H, H2_6, H6_24 or GE_24H. All four are always present, in this order. */
-    public record FillByLeadTime(String bucket, long cancelled, long filled, Double fillRatePct) {
+    /** {@code eligibleCancelled}: slots of this lead time with at least one offer, each slot counted once. */
+    public record FillByLeadTime(String bucket, long cancelled, long filled, Double fillRatePct,
+            long eligibleCancelled) {
     }
 }

@@ -25,8 +25,15 @@ public final class FillByCancellationCalculator {
     private FillByCancellationCalculator() {
     }
 
-    /** @param timezone time zone of the clinic; Toronto when it is missing or unknown */
-    public record Cancellation(Instant cancelledAt, Instant startsAt, boolean filled, String timezone) {
+    /**
+     * @param timezone time zone of the clinic; Toronto when it is missing or unknown
+     * @param hasOffer at least one waitlist offer was created for the slot, whatever its status
+     */
+    public record Cancellation(Instant cancelledAt, Instant startsAt, boolean filled, String timezone,
+            boolean hasOffer) {
+        public Cancellation(Instant cancelledAt, Instant startsAt, boolean filled, String timezone) {
+            this(cancelledAt, startsAt, filled, timezone, false);
+        }
     }
 
     /** A cancellation at or after the start of the appointment is left out: it could not be filled any more. */
@@ -35,6 +42,8 @@ public final class FillByCancellationCalculator {
         long[] hourFilled = new long[24];
         long[] bucketCancelled = new long[BUCKETS.size()];
         long[] bucketFilled = new long[BUCKETS.size()];
+        long[] bucketEligible = new long[BUCKETS.size()];
+        long[] bucketEligibleFilled = new long[BUCKETS.size()];
         for (Cancellation cancellation : cancellations) {
             Duration lead = Duration.between(cancellation.cancelledAt(), cancellation.startsAt());
             if (lead.isZero() || lead.isNegative()) {
@@ -44,6 +53,12 @@ public final class FillByCancellationCalculator {
             int bucket = bucketOf(lead);
             hourCancelled[hour]++;
             bucketCancelled[bucket]++;
+            if (cancellation.hasOffer()) {
+                bucketEligible[bucket]++;
+                if (cancellation.filled()) {
+                    bucketEligibleFilled[bucket]++;
+                }
+            }
             if (cancellation.filled()) {
                 hourFilled[hour]++;
                 bucketFilled[bucket]++;
@@ -57,22 +72,26 @@ public final class FillByCancellationCalculator {
         List<FillByLeadTime> byLeadTime = new ArrayList<>();
         for (int bucket = 0; bucket < BUCKETS.size(); bucket++) {
             byLeadTime.add(new FillByLeadTime(BUCKETS.get(bucket), bucketCancelled[bucket], bucketFilled[bucket],
-                    rate(bucketFilled[bucket], bucketCancelled[bucket])));
+                    rate(bucketFilled[bucket], bucketCancelled[bucket]), bucketEligible[bucket]));
         }
         long total = 0;
         long filled = 0;
         long aheadCancelled = 0;
         long aheadFilled = 0;
+        long eligible = 0;
+        long eligibleFilled = 0;
         for (int bucket = 0; bucket < BUCKETS.size(); bucket++) {
             total += bucketCancelled[bucket];
             filled += bucketFilled[bucket];
             if (bucket > 0) {
                 aheadCancelled += bucketCancelled[bucket];
                 aheadFilled += bucketFilled[bucket];
+                eligible += bucketEligible[bucket];
+                eligibleFilled += bucketEligibleFilled[bucket];
             }
         }
         return new FillByCancellation(window, total, filled, total - filled, rate(filled, total), byHour, byLeadTime,
-                rate(aheadFilled, aheadCancelled));
+                rate(aheadFilled, aheadCancelled), eligible, rate(eligibleFilled, eligible));
     }
 
     /** Lower bound included, upper bound excluded: exactly 2 h is H2_6, 6 h is H6_24, 24 h is GE_24H. */
