@@ -97,7 +97,7 @@ public class AdminStatsService {
                 internal,
                 latency,
                 FillByCancellationCalculator.compute(
-                        window, fillByCancellation.findCancellationsSince(now.minus(Duration.ofDays(latencyDays)))));
+                        window, fillByCancellation.findCancellationsSince(now.minus(Duration.ofDays(latencyDays)), now)));
     }
 
     /** Clinics owned by an administrator; a listed STAFF member does not make a clinic internal. */

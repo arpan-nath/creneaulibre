@@ -27,7 +27,7 @@ public class FillByCancellationRepository {
         this.jdbc = jdbc;
     }
 
-    public List<Cancellation> findCancellationsSince(Instant since) {
+    public List<Cancellation> findCancellationsSince(Instant since, Instant now) {
         return jdbc.query("""
                 SELECT a.created_at AS cancelled_at, s.starts_at, c.timezone,
                        CASE WHEN s.status = 'CLAIMED' THEN 1 ELSE 0 END AS filled,
@@ -36,15 +36,21 @@ public class FillByCancellationRepository {
                 JOIN slots s ON s.id = a.entity_id AND s.clinic_id = a.clinic_id
                 JOIN clinics c ON c.id = a.clinic_id
                 WHERE a.action = 'SLOT_CANCELLED' AND a.entity_type = 'SLOT'
-                  AND a.created_at >= ?
-                  AND c.is_demo = FALSE""",
+                  AND a.created_at >= ? AND a.created_at < ?
+                  AND c.is_demo = FALSE
+                  AND NOT EXISTS (
+                      SELECT 1 FROM audit_logs newer
+                      WHERE newer.clinic_id = a.clinic_id AND newer.entity_type = 'SLOT'
+                        AND newer.entity_id = a.entity_id AND newer.action = 'SLOT_CANCELLED'
+                        AND (newer.created_at > a.created_at
+                             OR (newer.created_at = a.created_at AND newer.id > a.id)))""",
                 (rs, row) -> new Cancellation(
                         instant(rs.getTimestamp("cancelled_at", utc())),
                         instant(rs.getTimestamp("starts_at", utc())),
                         rs.getInt("filled") == 1,
                         rs.getString("timezone"),
                         rs.getInt("has_offer") == 1),
-                Timestamp.from(since));
+                Timestamp.from(since), Timestamp.from(now));
     }
 
     private static Calendar utc() {

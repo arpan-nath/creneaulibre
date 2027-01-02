@@ -123,8 +123,82 @@ class AdminStatsFillByCancellationApiTest extends ApiTestSupport {
 
     @Test
     void withoutAdminCredentialsNothingIsReturned() throws Exception {
+        Session owner = register("Clinique Rosemont", "owner@rosemont.example");
+
+        for (String window : java.util.List.of("7d", "30d")) {
+            mockMvc.perform(get("/api/admin/stats").param("window", window))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.fillByCancellation").doesNotExist());
+            mockMvc.perform(get("/api/admin/stats").param("window", window)
+                            .header("Authorization", "Bearer " + owner.token()))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+                    .andExpect(jsonPath("$.fillByCancellation").doesNotExist());
+            mockMvc.perform(get("/api/admin/stats").param("window", window)
+                            .header("X-Admin-Token", "fake-admin-token-0123456789abcdef"))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+                    .andExpect(jsonPath("$.fillByCancellation").doesNotExist());
+        }
         mockMvc.perform(get("/api/admin/stats"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void aSlotWithTwoCancellationAuditsCountsOnceWithTheLatestOne() throws Exception {
+        Session clinic = register("Clinique Rosemont", "owner@rosemont.example");
+        // First audit: 2027-01-14 10:00 in Toronto, 8 h before the appointment.
+        long slot = cancelled(clinic, "2027-01-14T15:00:00Z", Duration.ofHours(8), "CLAIMED");
+        offer(clinic, slot, "CLAIMED");
+        // Latest audit: 2027-01-14 14:00 in Toronto, 4 h before the appointment.
+        audit(clinic, slot, "SLOT_CANCELLED", "2027-01-14T19:00:00Z");
+        // Inserted later, but dated earlier: the time decides which audit is the latest.
+        audit(clinic, slot, "SLOT_CANCELLED", "2027-01-14T16:00:00Z");
+        // Same time as the latest: the highest audit id decides, and there is still one row.
+        audit(clinic, slot, "SLOT_CANCELLED", "2027-01-14T19:00:00Z");
+
+        stats()
+                .andExpect(jsonPath("$.fillByCancellation.totalCancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.filled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.unfilled").value(0))
+                .andExpect(jsonPath("$.fillByCancellation.eligibleCancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byHour[10].cancelled").value(0))
+                .andExpect(jsonPath("$.fillByCancellation.byHour[11].cancelled").value(0))
+                .andExpect(jsonPath("$.fillByCancellation.byHour[14].cancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byHour[14].filled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[1].cancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[1].eligibleCancelled").value(1))
+                .andExpect(jsonPath("$.fillByCancellation.byLeadTime[2].cancelled").value(0));
+    }
+
+    @Test
+    void anAuditAtOrAfterNowIsNotCounted() throws Exception {
+        Session clinic = register("Clinique Rosemont", "owner@rosemont.example");
+        long before = cancelled(clinic, NOW.minusSeconds(1).toString(), Duration.ofHours(3), "CLAIMED");
+        offer(clinic, before, "CLAIMED");
+        long atNow = cancelled(clinic, NOW.toString(), Duration.ofHours(3), "CLAIMED");
+        offer(clinic, atNow, "CLAIMED");
+        long future = cancelled(clinic, NOW.plus(Duration.ofHours(2)).toString(), Duration.ofHours(30), "EXPIRED");
+        offer(clinic, future, "PENDING");
+
+        for (String window : java.util.List.of("7d", "30d")) {
+            mockMvc.perform(get("/api/admin/stats").param("window", window).header("X-Admin-Token", ADMIN_TOKEN))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.fillByCancellation.totalCancelled").value(1))
+                    .andExpect(jsonPath("$.fillByCancellation.filled").value(1))
+                    .andExpect(jsonPath("$.fillByCancellation.eligibleCancelled").value(1))
+                    // NOW is 07:00 in Toronto.
+                    .andExpect(jsonPath("$.fillByCancellation.byHour[6].cancelled").value(1))
+                    .andExpect(jsonPath("$.fillByCancellation.byHour[7].cancelled").value(0))
+                    .andExpect(jsonPath("$.fillByCancellation.byHour[9].cancelled").value(0))
+                    .andExpect(jsonPath("$.fillByCancellation.byLeadTime[3].cancelled").value(0));
+        }
+    }
+
+    private void audit(Session clinic, long slotId, String action, String at) {
+        jdbc.update("""
+                INSERT INTO audit_logs (clinic_id, action, entity_type, entity_id, created_at)
+                VALUES (?, ?, 'SLOT', ?, ?)""", clinic.clinicId(), action, slotId, sql(Instant.parse(at)));
     }
 
     @Test
