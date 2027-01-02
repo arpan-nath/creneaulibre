@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.creneaulibre.backend.FixedClockConfig;
 import com.creneaulibre.backend.TestData;
+import com.creneaulibre.backend.consent.ContactOptOuts;
 import com.creneaulibre.backend.consent.InboundOptOuts;
 import com.creneaulibre.backend.domain.Clinic;
 import com.creneaulibre.backend.domain.NotifyChannel;
@@ -45,7 +46,7 @@ class PublicUnsubscribeServiceTest {
         QueryTimeoutException failure = new QueryTimeoutException("busy");
         when(inbox.pendingUnsubscription(any(), any(), any())).thenThrow(failure);
 
-        assertThatThrownBy(() -> new PublicUnsubscribeService(entries, inbox, alerts).unsubscribe("token"))
+        assertThatThrownBy(() -> new PublicUnsubscribeService(entries, inbox, mock(ContactOptOuts.class), alerts).unsubscribe("token"))
                 .isSameAs(failure);
 
         var order = inOrder(inbox);

@@ -42,6 +42,19 @@ Newest first. Each entry says what was decided and why. One entry per choice set
 - **A busy API** (`503 SERVICE_BUSY` or `429`) is read again once, after its `Retry-After`, or 30 seconds after a `429` without one. The reads of the dashboard and of the offers hold for the same delay after a `429`. An action is never repeated. A restart does not shorten that wait, unless the user asks for it.
 - Proof: `DeliveryStatus.test.tsx`.
 
+## 2027-01-01 — An unsubscription that waits is answered 202, "recorded", not 503
+
+- Question: behind a row of an unknown type, the unsubscribe link answered `503 SERVICE_BUSY`, "try again in a few seconds". But the unsubscription is recorded, the emails are already refused, and only an administrator can unblock the row: trying again is useless. What should the patient see?
+- Options: A / `200` with a third state, which a client can take for "done". B / keep the `503`. C / `202` with a code of its own, `UNSUBSCRIBE_RECORDED_PENDING`.
+- Choice: C, with the texts approved by Arpan. It replaces the `503` of the entry "An unknown request is never shown as an unsubscription" below, whose other rules are unchanged.
+  - **Two conditions, both checked**: the `UNSUBSCRIBE` row is in the inbox, read again after its commit; and the emails are refused, asked to `ContactOptOuts#pendingStatus`, which the gate itself asks right before each email, rather than deduced from the unknown row. If a future version changed what an unknown row blocks, the patient would get a `503`, not a false promise.
+  - Anything else is a `503 SERVICE_BUSY`, as before: the `INSERT` fails, or one of these two reads does. Only the first is an `UNSUBSCRIBE_NOT_RECORDED`.
+  - `POST`: the second check is a step of its own under the same `OptOutDeadline`. As a second statement of the previous step, it would have made the worst case 14 seconds instead of 13.
+  - `GET`, read-only: `202` if an unsubscription already waits. With the unknown row only, still `200` and `false`, so the form: the emails are refused, but the patient asked for nothing, and "recorded" would be false.
+  - Body `{ code, message }`, in French like all the messages of the API; the frontend has its own texts, by code. No `clinicName`: the approved text does not name the clinic.
+- What is left: a frontend that does not know the `202` shows the `POST` as done, since it is a success, and the form for the `GET`. The frontend has to be deployed first, or with it. For the mail software that calls the link by itself, a `2xx` is a success, which it is.
+- Proof: `UnsubscribeRecordedApiTest`, whose `#whileTheUnsubscriptionWaitsNoEmailOfTheClinicLeaves` sends through the gate to a provider that receives nothing; `PublicUnsubscribeApiTest#anUnsubscriptionBehindAnUnknownRequestIsRecordedButNotShownAsDone`; `PublicUnsubscribeServiceTest`. Bugs planted on purpose, all caught, among others: refusal not checked (for the `GET` only, the `POST` only, or both), gate that ignores the unknown row, unknown row alone said to be recorded, failed `INSERT` or failed read answered `202`, pending said to be done.
+
 ## 2027-01-01 — A repeated unsubscription stays a second row
 
 - Question: a patient who clicks "unsubscribe" again adds another row to `inbound_opt_outs`, above all behind an unknown row, where the page answers "service busy" and offers to try again. Should the second one be skipped if the same contact already has a pending one in the same clinic?
