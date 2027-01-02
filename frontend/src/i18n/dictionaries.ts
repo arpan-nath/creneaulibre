@@ -320,6 +320,8 @@ const fr = {
     submitting: "Désinscription en cours…",
     doneTitle: "Vous êtes désinscrit des courriels de {clinic}.",
     doneText: "Vous n'avez rien d'autre à faire. Vous pouvez fermer cette page.",
+    /** Approved text: do not change without a green light. */
+    recorded: "Votre demande est enregistrée. Vous ne recevrez plus de courriels de cette clinique.",
     notFoundTitle: "Lien non valide",
     notFoundText: "Ce lien de désinscription n'est pas valide ou a expiré.",
     errorTitle: "Une erreur est survenue",
@@ -1368,6 +1370,8 @@ const en: Dictionary = {
     submitting: "Unsubscribing…",
     doneTitle: "You are unsubscribed from emails from {clinic}.",
     doneText: "There is nothing else you need to do. You can close this page.",
+    /** Approved text: do not change without a green light. */
+    recorded: "Your request has been recorded. You will no longer receive emails from this clinic.",
     notFoundTitle: "Invalid link",
     notFoundText: "This unsubscribe link is not valid or has expired.",
     errorTitle: "Something went wrong",
