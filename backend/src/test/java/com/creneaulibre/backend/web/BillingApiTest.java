@@ -277,13 +277,13 @@ class BillingApiTest extends StripeApiTestSupport {
         assertThat(((com.creneaulibre.backend.config.RecordingExit) exit).calls()).isEmpty();
     }
 
-    /** A real server that accepts the connections and never answers: Stripe's own read timeout of 20 seconds applies. */
+    /** A real server that accepts the connections and never answers: the configured short Stripe read timeout applies. */
     @Test
     void aTimeoutOfStripeIsABadGateway(CapturedOutput output) throws Exception {
         setStripeIds("cus_1", null);
         try (var server = com.creneaulibre.backend.billing.StripeClientErrorsTest.silentServer();
-                var ignored = com.creneaulibre.backend.billing.StripeClientErrorsTest.redirectToPort(
-                        billingService, server.port());
+                var ignored = com.creneaulibre.backend.billing.StripeClientErrorsTest.redirectToPortWithConfiguredTimeout(
+                        billingService, server.port(), "app.stripe.timeout=200ms");
                 var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             long start = System.nanoTime();
             var checkout = executor.submit(() -> checkout("{\"plan\": \"SOLO\"}")
@@ -295,7 +295,7 @@ class BillingApiTest extends StripeApiTestSupport {
 
             assertThat(server.accepted.get()).isEqualTo(2);
             assertThat(java.time.Duration.ofNanos(System.nanoTime() - start))
-                    .isGreaterThanOrEqualTo(java.time.Duration.ofSeconds(19));
+                    .isBetween(java.time.Duration.ofMillis(180), java.time.Duration.ofSeconds(10));
         }
 
         assertThat(output).contains("Stripe call /v1/checkout/sessions failed", "Stripe call /v1/billing_portal/sessions failed")

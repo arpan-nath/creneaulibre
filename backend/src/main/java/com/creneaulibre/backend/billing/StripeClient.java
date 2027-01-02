@@ -8,6 +8,7 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -22,18 +23,18 @@ class StripeClient {
     private static final Logger log = LoggerFactory.getLogger(StripeClient.class);
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
-    private static final Duration READ_TIMEOUT = Duration.ofSeconds(20);
 
     private final RestClient client;
     private final StripeProperties properties;
 
-    StripeClient(RestClient.Builder builder, StripeProperties properties) {
+    StripeClient(RestClient.Builder builder, StripeProperties properties,
+            @Value("${app.stripe.timeout}") Duration readTimeout) {
         // HttpClient does not follow redirects by default; HTTP/1.1 avoids the clear-text h2c negotiation.
         JdkClientHttpRequestFactory requests = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(CONNECT_TIMEOUT)
                 .build());
-        requests.setReadTimeout(READ_TIMEOUT);
+        requests.setReadTimeout(readTimeout);
         this.client = builder.clone().requestFactory(requests).build();
         this.properties = properties;
     }
