@@ -189,6 +189,41 @@ describe.each([
     expect(screen.getAllByText(label)).toHaveLength(1);
   });
 
+  it.each([
+    { erased: true, entry: REMOVED },
+    { erased: false, entry: NAMED },
+  ])("shows the notification channel only for a normal entry (erased: $erased)", ({ erased, entry }) => {
+    renderInLanguage(
+      lang,
+      <WaitlistPanel
+        session={SESSION}
+        services={[
+          { id: 1, clinicId: 1, name: "Nettoyage", durationMinutes: 30 },
+        ]}
+        entries={[entry]}
+        onError={toMessageKey}
+        onSaved={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+    if (erased) {
+      fireEvent.click(document.querySelector("details > summary")!);
+    }
+    const name = screen.getByText(erased ? label : NAMED.patientName);
+    expect(name).toBeVisible();
+    const item = name.closest("li")!;
+    const channelPattern =
+      lang === "fr"
+        ? /Prévenir\s+par\s*:\s*Courriel et SMS/
+        : /Notify by:\s*Email and text message/;
+    const prefix = lang === "fr" ? /Prévenir\s+par/ : /Notify by/;
+    if (erased) {
+      expect(item.textContent).not.toMatch(prefix);
+    } else {
+      expect(item.textContent).toMatch(channelPattern);
+    }
+  });
+
   it("explains on the privacy page that removed details are erased", () => {
     renderInLanguage(lang, <PrivacyContent />);
     const expected =

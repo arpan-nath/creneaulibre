@@ -425,11 +425,16 @@ export function WaitlistPanel({
             {entry.patientPhone}
           </p>
         )}
-        <p className="mt-1 text-sm text-stone-600">
-          {fill(d.channelSummary, {
-            channel: d[CHANNELS[entry.notifyChannel]],
-          })}
-        </p>
+        {entry.smsStatus === "NOT_PROVIDED" &&
+        entry.emailStatus === "NOT_PROVIDED" &&
+        entry.patientEmail === null &&
+        entry.patientPhone === null ? null : (
+          <p className="mt-1 text-sm text-stone-600">
+            {fill(d.channelSummary, {
+              channel: d[CHANNELS[entry.notifyChannel]],
+            })}
+          </p>
+        )}
         {consents.length > 0 && (
           <ul
             aria-label={d.consentList}
