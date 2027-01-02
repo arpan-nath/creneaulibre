@@ -363,6 +363,16 @@ it.each([401, 404])("keeps the existing behavior when changing window returns %s
   }
 });
 
+it.each([
+  ["fr", "Heure de l'annulation dans le fuseau horaire de l'établissement."],
+  ["en", "Hour of the cancellation in the business's time zone."],
+] as const)("shows the business time zone for cancellations (%s)", async (lang, expected) => {
+  renderPage(lang);
+  const note = await screen.findByText(expected, { exact: true });
+  expect(note).toBeVisible();
+  expect(note.textContent).toBe(expected);
+});
+
 it("requests the selected window without an admin token", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
