@@ -262,7 +262,9 @@ class OfferWaveTest {
         service.expireDue();
 
         assertThat(pendingFor(slot)).containsExactly("Paul");
-        assertThat(patientsWith(WaitlistStatus.CANCELLED)).containsExactly("Marie");
+        // The name of a removed entry is erased (issue #27): the entry itself is checked.
+        assertThat(entries.findById(last.getWaitlistEntry().getId()).orElseThrow().getStatus())
+                .isEqualTo(WaitlistStatus.CANCELLED);
     }
 
     @Test
